@@ -1,0 +1,159 @@
+using System;
+using System.IO;
+using System.Text;
+using SimpleWamp.Core;
+using Xunit;
+
+namespace SimpleWamp.Tests
+{
+    public class RoundTwoSettingsTests
+    {
+        [Theory]
+        [InlineData("cs-CZ", "cs")]
+        [InlineData("cs", "cs")]
+        [InlineData("en-US", "en")]
+        [InlineData("sk-SK", "en")]
+        public void FirstStartPersistsWindowsUiLanguageFallback(string uiCulture, string expected)
+        {
+            using var pkg = new TempPackage();
+            Assert.Equal(expected, LauncherSettings.LoadOrImport(pkg.Folder, uiLanguage: uiCulture).Language);
+            Assert.Equal(expected, LauncherSettings.LoadOrImport(pkg.Folder, uiLanguage: "fr-FR").Language);
+        }
+
+        [Fact]
+        public void AnsiLegacyIniImportsLanguageAndRootWithoutChangingOriginal()
+        {
+            using var pkg = new TempPackage();
+            pkg.Write("settings/usbwebserver.ini", "");
+            var path = pkg.PathFor("settings/usbwebserver.ini");
+            var bytes = Encoding.Latin1.GetBytes("[algemeen]\nlang=English\nroot={path}/Café\n");
+            File.WriteAllBytes(path, bytes);
+            Assert.Throws<DecoderFallbackException>(() => LauncherSettings.LoadOrImport(pkg.Folder));
+            var settings = LauncherSettings.LoadOrImport(pkg.Folder, Encoding.Latin1, "cs-CZ");
+            Assert.Equal("en", settings.Language);
+            Assert.Equal("{path}/Café", settings.RootDirectory);
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+        }
+
+        [Fact]
+        public void FirstStartIniWriteFailureNamesTheIntendedFile()
+        {
+            using var pkg = new TempPackage();
+            var ini = pkg.PathFor("settings/simplewamp.ini");
+            Directory.CreateDirectory(ini);
+            var failure = Assert.Throws<IOException>(() => LauncherSettings.LoadOrImport(pkg.Folder));
+            Assert.StartsWith(ini + ": ", failure.Message);
+        }
+
+        [Theory]
+        [InlineData("0", "3307", "PortRange")]
+        [InlineData("8080", "65536", "PortRange")]
+        [InlineData("8080", "8080", "DistinctPorts")]
+        [InlineData("abc", "3307", "PortRange")]
+        [InlineData("1", "65535", null)]
+        public void ValidatesPortsBeforeSave(string apache, string db, string error)
+        {
+            Assert.Equal(error, LauncherSettings.ValidatePorts(apache, db, out int a, out int b));
+            if (error == null) Assert.Equal((1, 65535), (a, b));
+        }
+
+        [Fact]
+        public void PackageRootIsRelativeButSiblingWithSamePrefixIsNot()
+        {
+            using var pkg = new TempPackage();
+            Assert.Equal("{path}", Configuration.StoreRoot(pkg.Folder, pkg.Folder));
+            Assert.Equal("{path}/www space/č", Configuration.StoreRoot(pkg.Folder, pkg.PathFor("www space/č")));
+            Assert.Equal((pkg.Folder + "-other").Replace('\\', '/'), Configuration.StoreRoot(pkg.Folder, pkg.Folder + "-other"));
+        }
+
+        [Theory]
+        [InlineData(@"C:\pkg\", "{path}", "C:/pkg")]
+        [InlineData(@"C:\pkg\", @"D:\www\", "D:/www")]
+        [InlineData(@"C:\", "{path}", "C:")]
+        [InlineData(@"\\host\share\", "{path}", "//host/share")]
+        [InlineData(@"C:\pkg\", "{path}//www//", "C:/pkg/www")]
+        [InlineData(@"C:\pkg\", "{path}/literal{path}", "C:/pkg/literal{path}")]
+        public void RootTemplateHasNoDuplicatePathSeparator(string folder, string root, string prefix)
+        {
+            Assert.Equal(prefix + "/cgi-bin/", Configuration.Render("{rootdir}/cgi-bin/", folder,
+                new LauncherSettings { RootDirectory = root }, 8080));
+        }
+
+        [Theory]
+        [InlineData(@"C:\", "C:/")]
+        [InlineData("/", "/")]
+        public void RootAtFilesystemRootStaysAbsoluteWhenUsedWithoutSuffix(string folder, string expected)
+        {
+            var settings = new LauncherSettings { RootDirectory = "{path}" };
+            Assert.Equal(expected + "|" + expected + "cgi-bin",
+                Configuration.Render("{rootdir}|{rootdir}/cgi-bin", folder, settings, 8080));
+        }
+
+        [Fact]
+        public void AnsiTemplateFallbackNamesFileAndWritesUtf8()
+        {
+            using var pkg = new TempPackage();
+            MakeTemplates(pkg);
+            File.WriteAllBytes(pkg.PathFor("settings/httpd.conf"), Encoding.Latin1.GetBytes("Café {port}"));
+            Assert.Throws<InvalidDataException>(() => Configuration.Generate(pkg.Folder, new LauncherSettings()));
+            string warning = null;
+            Configuration.Generate(pkg.Folder, new LauncherSettings(), Encoding.Latin1, name => warning = name);
+            Assert.Equal(pkg.PathFor("settings/httpd.conf"), warning);
+            Assert.Equal(Encoding.UTF8.GetBytes("Café 8080"), File.ReadAllBytes(pkg.PathFor("apache2/conf/httpd.conf")));
+        }
+
+        [Fact]
+        public void SavePersistsSettingsAndRegeneratesConfigsWithoutReimporting()
+        {
+            using var pkg = new TempPackage();
+            MakeTemplates(pkg);
+            LauncherSettings.LoadOrImport(pkg.Folder);
+            var settings = new LauncherSettings { ApachePort = 8022, MariaDbPort = 3322, Language = "cs",
+                Theme = "dark", RootDirectory = "{path}/public", AutoStart = false, OpenBrowser = true,
+                StartMinimized = true, CloseToTray = false };
+            Configuration.Save(pkg.Folder, settings);
+            var saved = LauncherSettings.LoadOrImport(pkg.Folder);
+            Assert.Equal((8022, 3322, "cs", "dark", "{path}/public"),
+                (saved.ApachePort, saved.MariaDbPort, saved.Language, saved.Theme, saved.RootDirectory));
+            Assert.Equal((false, true, true, false), (saved.AutoStart, saved.OpenBrowser, saved.StartMinimized, saved.CloseToTray));
+            Assert.Equal("8022|3322", File.ReadAllText(pkg.PathFor("apache2/conf/httpd.conf")));
+            Assert.Equal("3322|3322", File.ReadAllText(pkg.PathFor("mysql/my.ini")));
+        }
+
+        [Fact]
+        public void SaveDoesNotOverwriteIniOrConfigsWhenOutputCannotBeWritten()
+        {
+            using var pkg = new TempPackage();
+            MakeTemplates(pkg);
+            var settings = LauncherSettings.LoadOrImport(pkg.Folder);
+            Configuration.Generate(pkg.Folder, settings);
+            var php = pkg.PathFor("php/php.ini");
+            File.Delete(php);
+            Directory.CreateDirectory(php);
+            settings.ApachePort = 8022;
+            var error = Assert.Throws<IOException>(() => Configuration.Save(pkg.Folder, settings));
+            Assert.Contains(php, error.ToString());
+            Assert.Equal(8080, LauncherSettings.LoadOrImport(pkg.Folder).ApachePort);
+            Assert.Equal("8080|3307", File.ReadAllText(pkg.PathFor("apache2/conf/httpd.conf")));
+        }
+
+        [Theory]
+        [InlineData(false, false, false, false, false, false)]
+        [InlineData(true, false, false, false, true, false)]
+        [InlineData(true, false, true, true, false, false)]
+        [InlineData(false, true, true, false, false, true)]
+        [InlineData(true, true, true, true, false, true)]
+        public void RestartPlanNeverStartsAnOriginallyStoppedService(bool apache, bool db, bool apachePortChanged,
+            bool stopApache, bool reloadApache, bool stopDb)
+        {
+            var plan = new SettingsRestartPlan(apache, db, apachePortChanged);
+            Assert.Equal((stopApache, reloadApache, stopDb), (plan.StopApache, plan.ReloadApache, plan.RestartMariaDb));
+        }
+
+        private static void MakeTemplates(TempPackage pkg)
+        {
+            foreach (var name in new[] { "httpd.conf", "php.ini", "my.ini" })
+                pkg.Write("settings/" + name, "{port}|{mysqlport}");
+        }
+    }
+}

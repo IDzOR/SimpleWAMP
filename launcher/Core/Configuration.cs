@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -21,7 +23,10 @@ namespace SimpleWamp.Core
                 {
                     case "{path}": return path;
                     case "{port}": return port.ToString(CultureInfo.InvariantCulture);
-                    case "{rootdir}": return root;
+                    case "{rootdir}":
+                        int end = match.Index + match.Length;
+                        // A bare drive/POSIX root must remain absolute; a template suffix supplies its separator.
+                        return end < template.Length && (template[end] == '/' || template[end] == '\\') ? root.TrimEnd('/') : root;
                     default: return settings.MariaDbPort.ToString(CultureInfo.InvariantCulture);
                 }
             });
@@ -30,25 +35,139 @@ namespace SimpleWamp.Core
         public static string ResolveRoot(string folder, string rootDirectory)
         {
             var path = folder.Replace('\\', '/');
-            var root = rootDirectory.Replace('\\', '/').Replace("{path}", path.TrimEnd('/'));
-            if (rootDirectory == "{path}") return path;
-            if (root.StartsWith("/", System.StringComparison.Ordinal) || Regex.IsMatch(root, @"^[A-Za-z]:/")) return root;
-            return path.TrimEnd('/') + "/" + root;
+            var root = rootDirectory.Replace('\\', '/');
+            if (root == "{path}") root = path;
+            else if (root.StartsWith("{path}/", StringComparison.Ordinal)) root = path.TrimEnd('/') + root.Substring(6);
+            else if (!root.StartsWith("/", StringComparison.Ordinal) && !Regex.IsMatch(root, @"^[A-Za-z]:/"))
+                root = path.TrimEnd('/') + "/" + root;
+            int unc = root.StartsWith("//", StringComparison.Ordinal) ? 2 : 0;
+            root = root.Substring(0, unc) + Regex.Replace(root.Substring(unc), @"/+", "/");
+            var trimmed = root.TrimEnd('/');
+            return trimmed.Length == 0 || Regex.IsMatch(trimmed, @"^[A-Za-z]:$") ? root : trimmed;
         }
 
-        public static void Generate(string folder, LauncherSettings settings)
+        public static string StoreRoot(string folder, string selection)
+        {
+            var package = Path.GetFullPath(folder).Replace('\\', '/').TrimEnd('/');
+            var chosen = Path.GetFullPath(selection).Replace('\\', '/');
+            var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (string.Equals(chosen.TrimEnd('/'), package, comparison)) return "{path}";
+            return chosen.StartsWith(package + "/", comparison) ? "{path}" + chosen.Substring(package.Length).TrimEnd('/') : chosen;
+        }
+
+        public static void Generate(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null) =>
+            WriteConfigs(folder, settings, false, ansi, fallback);
+
+        public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null) =>
+            WriteConfigs(folder, settings, true, ansi, fallback);
+
+        private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback)
         {
             folder = Path.GetFullPath(folder);
-            Write("httpd.conf", "apache2/conf/httpd.conf", settings.ApachePort);
-            Write("my.ini", "mysql/my.ini", settings.MariaDbPort);
-            Write("php.ini", "php/php.ini", settings.ApachePort);
+            var files = new List<PendingFile>();
+            Add("httpd.conf", "apache2/conf/httpd.conf", settings.ApachePort);
+            Add("my.ini", "mysql/my.ini", settings.MariaDbPort);
+            Add("php.ini", "php/php.ini", settings.ApachePort);
+            if (save) files.Add(new PendingFile(Path.Combine(folder, "settings", "simplewamp.ini"), settings.Serialize()));
+            WriteFiles(files);
 
-            void Write(string template, string destination, int port)
+            void Add(string template, string destination, int port)
             {
-                var text = File.ReadAllText(Path.Combine(folder, "settings", template), Utf8);
-                var output = Path.Combine(folder, destination);
-                Directory.CreateDirectory(Path.GetDirectoryName(output));
-                File.WriteAllText(output, Render(text, folder, settings, port), Utf8);
+                var path = Path.Combine(folder, "settings", template);
+                byte[] bytes;
+                try { bytes = File.ReadAllBytes(path); }
+                catch (Exception e) when (IsIoError(e)) { throw FileError(path, e); }
+                string text;
+                try { text = Utf8.GetString(bytes).TrimStart('\uFEFF'); }
+                catch (DecoderFallbackException e)
+                {
+                    if (ansi == null) throw new InvalidDataException("Template is not UTF-8: " + path, e);
+                    text = ansi.GetString(bytes);
+                    fallback?.Invoke(path);
+                }
+                files.Add(new PendingFile(Path.Combine(folder, destination), Render(text, folder, settings, port)));
+            }
+        }
+
+        // Stage every output before replacing any. Restore earlier outputs if a later commit fails.
+        private static void WriteFiles(List<PendingFile> files)
+        {
+            bool success = false;
+            try
+            {
+                foreach (var file in files) file.Stage();
+                foreach (var file in files) file.Commit();
+                success = true;
+            }
+            catch (IOException failure)
+            {
+                var errors = new List<Exception> { failure };
+                for (int i = files.Count - 1; i >= 0; i--)
+                    try { files[i].Restore(); }
+                    catch (IOException e) { errors.Add(e); }
+                if (errors.Count != 1)
+                    throw new IOException(failure.Message + " Rollback failed: " + errors[1].Message, new AggregateException(errors));
+                throw;
+            }
+            finally { foreach (var file in files) file.Cleanup(success); }
+        }
+
+        public static bool IsIoError(Exception e) => e is IOException || e is UnauthorizedAccessException;
+
+        internal static IOException FileError(string path, Exception e) => new IOException(path + ": " + e.Message, e);
+
+        private sealed class PendingFile
+        {
+            private readonly string path, content, temp, backup;
+            private bool committed, hadOriginal;
+
+            internal PendingFile(string path, string content)
+            {
+                this.path = path;
+                this.content = content;
+                temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                backup = temp + ".bak";
+            }
+
+            internal void Stage() => AtPath(() =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = new StreamWriter(stream, Utf8)) writer.Write(content);
+            });
+
+            internal void Commit() => AtPath(() =>
+            {
+                hadOriginal = File.Exists(path);
+                if (hadOriginal) File.Replace(temp, path, backup);
+                else File.Move(temp, path);
+                committed = true;
+            });
+
+            internal void Restore() => AtPath(() =>
+            {
+                if (!committed) return;
+                if (hadOriginal) File.Replace(backup, path, null);
+                else File.Delete(path);
+                committed = false;
+            });
+
+            internal void Cleanup(bool success)
+            {
+                TryDelete(temp);
+                if (success || !committed) TryDelete(backup); // Keep a backup if rollback itself failed.
+            }
+
+            private static void TryDelete(string file)
+            {
+                try { File.Delete(file); }
+                catch (Exception e) when (IsIoError(e)) { /* Do not hide the original error. */ }
+            }
+
+            private void AtPath(Action action)
+            {
+                try { action(); }
+                catch (Exception e) when (IsIoError(e)) { throw FileError(path, e); }
             }
         }
     }

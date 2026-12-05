@@ -17,17 +17,28 @@ namespace SimpleWamp.Core
         public bool CloseToTray { get; set; } = true;
         public string Theme { get; set; } = "system";
 
-        public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null)
+        public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null, string uiLanguage = null)
         {
             var current = Path.Combine(folder, "settings", "simplewamp.ini");
             if (File.Exists(current)) return FromCurrent(Ini.Read(current));
             var legacy = Path.Combine(folder, "settings", "usbwebserver.ini");
-            var settings = File.Exists(legacy) ? FromLegacy(legacy, legacyEncoding) : new LauncherSettings();
+            var settings = new LauncherSettings { Language = DefaultLanguage(uiLanguage) };
+            if (File.Exists(legacy)) ImportLegacy(settings, legacy, legacyEncoding);
             WriteNew(current, settings);
             return settings;
         }
 
-        private static LauncherSettings FromLegacy(string legacy, Encoding legacyEncoding)
+        private static string DefaultLanguage(string uiLanguage) =>
+            string.Equals(uiLanguage?.Split('-')[0], "cs", StringComparison.OrdinalIgnoreCase) ? "cs" : "en";
+
+        public static string ValidatePorts(string apache, string mariaDb, out int apachePort, out int mariaDbPort)
+        {
+            apachePort = Port(apache, 0);
+            mariaDbPort = Port(mariaDb, 0);
+            return apachePort == 0 || mariaDbPort == 0 ? "PortRange" : apachePort == mariaDbPort ? "DistinctPorts" : null;
+        }
+
+        private static void ImportLegacy(LauncherSettings settings, string legacy, Encoding legacyEncoding)
         {
             Ini source;
             try { source = Ini.Read(legacy); }
@@ -45,35 +56,47 @@ namespace SimpleWamp.Core
                     case "english": language = "en"; break;
                 }
             }
-            var settings = new LauncherSettings();
             settings.ApachePort = Port(source.Get("apache", "port"), settings.ApachePort);
             settings.MariaDbPort = Port(source.Get("mysql", "port"), settings.MariaDbPort);
             settings.RootDirectory = Text(General("root"), settings.RootDirectory);
             settings.Language = Localizer.LanguageCode(language) ?? settings.Language;
             settings.OpenBrowser = Flag(General("slocal"), Flag(General("local"), settings.OpenBrowser));
             settings.StartMinimized = Flag(General("hide"), settings.StartMinimized);
-            return settings;
         }
 
         private static void WriteNew(string path, LauncherSettings settings)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
-            using (var writer = new StreamWriter(stream, Configuration.Utf8))
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = new StreamWriter(stream, Configuration.Utf8))
+                    writer.Write(settings.Serialize());
+            }
+            catch (Exception e) when (Configuration.IsIoError(e))
+            {
+                throw Configuration.FileError(path, e);
+            }
+        }
+
+        internal string Serialize()
+        {
+            using (var writer = new StringWriter(CultureInfo.InvariantCulture))
             {
                 string FlagValue(bool value) => value ? "1" : "0";
                 writer.WriteLine("[servers]");
-                writer.WriteLine("apache_port=" + settings.ApachePort.ToString(CultureInfo.InvariantCulture));
-                writer.WriteLine("mariadb_port=" + settings.MariaDbPort.ToString(CultureInfo.InvariantCulture));
+                writer.WriteLine("apache_port=" + ApachePort.ToString(CultureInfo.InvariantCulture));
+                writer.WriteLine("mariadb_port=" + MariaDbPort.ToString(CultureInfo.InvariantCulture));
                 writer.WriteLine();
                 writer.WriteLine("[launcher]");
-                writer.WriteLine("root_directory=" + settings.RootDirectory);
-                writer.WriteLine("language=" + settings.Language);
-                writer.WriteLine("auto_start=" + FlagValue(settings.AutoStart));
-                writer.WriteLine("open_browser=" + FlagValue(settings.OpenBrowser));
-                writer.WriteLine("start_minimized=" + FlagValue(settings.StartMinimized));
-                writer.WriteLine("close_to_tray=" + FlagValue(settings.CloseToTray));
-                writer.WriteLine("theme=" + settings.Theme);
+                writer.WriteLine("root_directory=" + RootDirectory);
+                writer.WriteLine("language=" + Language);
+                writer.WriteLine("auto_start=" + FlagValue(AutoStart));
+                writer.WriteLine("open_browser=" + FlagValue(OpenBrowser));
+                writer.WriteLine("start_minimized=" + FlagValue(StartMinimized));
+                writer.WriteLine("close_to_tray=" + FlagValue(CloseToTray));
+                writer.WriteLine("theme=" + Theme);
+                return writer.ToString();
             }
         }
 
