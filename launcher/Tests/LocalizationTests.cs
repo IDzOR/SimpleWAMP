@@ -18,8 +18,19 @@ namespace SimpleWamp.Tests
             var en = ReadKeys("en");
             Assert.Equal(en, ReadKeys("cs"));
             Assert.Equal(en.Length, en.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-            foreach (var key in new[] { "General", "Settings", "About", "Theme", "Save", "CloseToTray", "UnicodeComponentFailure", "AnsiTemplate" })
+            foreach (var key in new[] { "General", "Settings", "About", "Theme", "Save", "CloseToTray", "UnicodeComponentFailure", "AnsiTemplate", "AnsiSettings", "DistinctPortsAtStartup" })
                 Assert.Contains(key, en);
+        }
+
+        [Theory]
+        [InlineData("en", "in Settings")]
+        [InlineData("cs", "v Nastavení")]
+        public void StartupPortConflictDirectsUserToIniInsteadOfUnavailableGui(string language, string guiAdvice)
+        {
+            var text = Localizer.Load(AppContext.BaseDirectory, language);
+            Assert.Contains("settings/simplewamp.ini", text.Get("DistinctPortsAtStartup"));
+            Assert.DoesNotContain(guiAdvice, text.Get("DistinctPortsAtStartup"));
+            Assert.Contains(guiAdvice, text.Get("DistinctPorts"));
         }
 
         [Fact]

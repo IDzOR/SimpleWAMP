@@ -22,7 +22,7 @@ Motiv může být světlý, tmavý nebo podle nastavení aplikací ve Windows. S
 
 Cesty s mezerami fungují. Podpora diakritiky závisí na přibalených komponentách; při chybě jejich startu v takové cestě spouštěč doporučí přesun do složky bez diakritiky. Výsledek závisí na konkrétním sestavení: CI doplňuje následující řádek do kopie tohoto README v artefaktu `ac9-path-result` (bez změny souboru v gitu).
 
-<!-- AC9_RESULT --> AC-9 (Windows, `Složka Čeština`): pro R2 zatím neověřeno; viz artefakt z běhu CI pro dané sestavení.
+<!-- AC9_RESULT --> AC-9 (Windows, `Složka Čeština`): PASS – CI `windows-latest` run 47534717184, commit e5a1660 (Apache 2.4.71, PHP 8.4.28, MariaDB 11.4.14): oba servery, HTTP/PHP i přihlášení do MariaDB fungovaly. Hláška F-9 při selhání komponenty v takové cestě ověřena záměrně rozbitou šablonou Apache.
 
 Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
 

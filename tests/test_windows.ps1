@@ -1,12 +1,31 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Package')]
 param(
-    [Parameter(Mandatory)] [string] $PackageZip,
-    [Parameter(Mandatory)] [string] $WorkDirectory,
-    [string] $Readme = (Join-Path $PSScriptRoot '../README.md')
+    [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $PackageZip,
+    [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $WorkDirectory,
+    [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../README.md'),
+    [Parameter(Mandatory, ParameterSetName = 'Screenshots')] [string] $ScreenshotDirectory
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($PSCmdlet.ParameterSetName -eq 'Screenshots') {
+    if (@(Get-ChildItem -LiteralPath $ScreenshotDirectory -Filter '*.png' -File).Count -ne 36) {
+        throw 'Expected exactly 36 PNG screenshots'
+    }
+    foreach ($language in 'en','cs') {
+        foreach ($theme in 'light','dark') {
+            foreach ($dpi in 100,150,200) {
+                foreach ($page in 'general','settings','about') {
+                    $png = Join-Path $ScreenshotDirectory "$page-$theme-$dpi-$language.png"
+                    if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing screenshot $png" }
+                }
+            }
+        }
+    }
+    Write-Host 'PASS: 36 screenshots named <page>-<theme>-<dpi>-<language>.png (en/cs)'
+    exit 0
+}
+
 $PackageZip = (Resolve-Path -LiteralPath $PackageZip).Path
 $packageName = [IO.Path]::GetFileNameWithoutExtension($PackageZip)
 $WorkDirectory = (New-Item -ItemType Directory -Force -Path $WorkDirectory).FullName
@@ -322,6 +341,8 @@ public static class SimpleWampCiWindow
             $hwnd = Get-LoggedWindowHandle $activationLog 'Activation post-state'
             Test-LauncherWindow $hwnd $a.Id $true
         } 10
+        Select-String -LiteralPath $activationLog -Pattern ' Activation (signal received$|UI callback entered$|post-state:)' |
+            ForEach-Object { Write-Host $_.Line }
     } catch {
         Write-Host "AC-7 diagnostics for stack A (PID $($a.Id)):"
         if (Test-Path -LiteralPath $activationLog) {

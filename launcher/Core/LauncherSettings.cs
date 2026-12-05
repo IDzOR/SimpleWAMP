@@ -17,15 +17,28 @@ namespace SimpleWamp.Core
         public bool CloseToTray { get; set; } = true;
         public string Theme { get; set; } = "system";
 
-        public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null, string uiLanguage = null)
+        public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null, string uiLanguage = null,
+            Action<string> fallback = null)
         {
             var current = Path.Combine(folder, "settings", "simplewamp.ini");
-            if (File.Exists(current)) return FromCurrent(Ini.Read(current));
+            if (File.Exists(current)) return ReadCurrent(current, legacyEncoding ?? Encoding.Default, fallback);
             var legacy = Path.Combine(folder, "settings", "usbwebserver.ini");
             var settings = new LauncherSettings { Language = DefaultLanguage(uiLanguage) };
             if (File.Exists(legacy)) ImportLegacy(settings, legacy, legacyEncoding);
             WriteNew(current, settings);
             return settings;
+        }
+
+        private static LauncherSettings ReadCurrent(string path, Encoding ansi, Action<string> fallback)
+        {
+            Ini source;
+            try { source = Ini.Read(path); }
+            catch (DecoderFallbackException)
+            {
+                source = Ini.Parse(File.ReadAllText(path, ansi));
+                fallback?.Invoke(path);
+            }
+            return FromCurrent(source);
         }
 
         private static string DefaultLanguage(string uiLanguage) =>

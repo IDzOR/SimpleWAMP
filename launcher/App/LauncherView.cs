@@ -19,7 +19,6 @@ namespace SimpleWamp.App
         private readonly Localizer text;
         private readonly Action<string> action;
         private readonly Font normal, heading, brand;
-        private readonly Icon brandIcon;
         private readonly Dictionary<Page, Panel> pages = new Dictionary<Page, Panel>();
         private readonly Dictionary<Page, Button> navigation = new Dictionary<Page, Button>();
         private readonly Button[] serverButtons = new Button[2];
@@ -49,7 +48,6 @@ namespace SimpleWamp.App
 
             Font UiFont(float points, FontStyle style) => previewScale == 0 ? new Font("Segoe UI", points, style) :
                 new Font("Segoe UI", (float)(points * 96 / 72 * previewScale), style, GraphicsUnit.Pixel);
-            brandIcon = appIcon;
             Font = normal;
             Dock = DockStyle.Fill;
             Margin = Padding.Empty;
@@ -62,11 +60,23 @@ namespace SimpleWamp.App
             var sidebar = Grid(1, 7);
             sidebar.Tag = Style.Sidebar;
             sidebar.Padding = Pad(12, 14, 12, 10);
-            Row(sidebar, 38); Row(sidebar, 22); Row(sidebar, 18);
+            const int logoRowHeight = 38;
+            Row(sidebar, logoRowHeight); Row(sidebar, 22); Row(sidebar, 18);
             foreach (Page page in Enum.GetValues(typeof(Page))) Row(sidebar, 42);
             sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var logo = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            logo.Paint += (_, e) => e.Graphics.DrawIcon(brandIcon, new Rectangle(Px(8), Px(1), Px(32), Px(32)));
+            logo.SizeChanged += (_, __) => logo.Invalidate();
+            logo.Paint += (_, e) =>
+            {
+                // The row height already includes WinForms scaling, a rebuild, or the preview scale.
+                var logoScale = (double)logo.ClientSize.Height / logoRowHeight;
+                int size = (int)Math.Round(32 * logoScale);
+                if (size <= 0) return;
+                // Actual frames in app.ico: choose the smallest one that will not be upscaled.
+                int frame = size <= 32 ? 32 : size <= 40 ? 40 : size <= 48 ? 48 : size <= 64 ? 64 : 256;
+                using (var icon = new Icon(appIcon, frame, frame))
+                    e.Graphics.DrawIcon(icon, new Rectangle((int)Math.Round(8 * logoScale), (int)Math.Round(logoScale), size, size));
+            };
             sidebar.Controls.Add(logo, 0, 0);
             var identity = Caption("SimpleWAMP");
             identity.Font = brand;

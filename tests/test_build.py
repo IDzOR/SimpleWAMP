@@ -85,6 +85,15 @@ class DownloadTests(unittest.TestCase):
                 build.download('https://unused.invalid/cacert.pem', cache, ca.name, digest, refresh_mismatch=True)
                 fetch.assert_called_once()
 
+    def test_mismatch_in_cached_non_ca_component_stops_without_refetching(self):
+        digest = hashlib.sha256(b'expected').hexdigest()
+        with tempfile.TemporaryDirectory() as cache, patch.object(build, 'fetch', return_value=b'expected') as fetch:
+            archive = pathlib.Path(cache) / 'php.zip'
+            archive.write_bytes(b'wrong cached contents')
+            with self.assertRaisesRegex(SystemExit, 'SHA-256 mismatch for php\\.zip'):
+                build.download('https://unused.invalid/php.zip', cache, archive.name, digest)
+            fetch.assert_not_called()
+
     def test_mismatch_on_fresh_download_is_not_accepted(self):
         digest = hashlib.sha256(b'expected').hexdigest()
         with tempfile.TemporaryDirectory() as cache, patch.object(build, 'fetch', return_value=b'unexpected') as fetch:
@@ -114,6 +123,26 @@ class WindowsScriptTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+    def test_screenshot_matrix_requires_all_czech_and_english_names(self):
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            for lang in ('en', 'cs'):
+                for theme in ('light', 'dark'):
+                    for dpi in (100, 150, 200):
+                        for page in ('general', 'settings', 'about'):
+                            (directory / f'{page}-{theme}-{dpi}-{lang}.png').touch()
+            args = [pwsh, '-NoProfile', '-NonInteractive', '-File', str(self.script), '-ScreenshotDirectory', temp]
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            (directory / 'settings-dark-200-cs.png').rename(directory / 'unexpected.png')
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('settings-dark-200-cs.png', result.stderr)
 
 
 class WindowsRootHardeningTests(unittest.TestCase):

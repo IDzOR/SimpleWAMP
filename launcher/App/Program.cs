@@ -53,16 +53,20 @@ namespace SimpleWamp.App
                     log = new LauncherLog(folder, headless);
                     log.Write("SimpleWAMP started");
                     if (log.WriteFailed) throw new IOException(log.WriteError);
-                    settings = LauncherSettings.LoadOrImport(folder, Encoding.Default, culture.Name);
+                    string ansiIni = null;
+                    settings = LauncherSettings.LoadOrImport(folder, Encoding.Default, culture.Name, path => ansiIni = path);
                     text = Localizer.Load(folder, settings.Language);
-                    if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPorts"));
                     var warnings = new List<string>();
-                    Configuration.Generate(folder, settings, Encoding.Default, name =>
+                    if (ansiIni != null) Warn("AnsiSettings", ansiIni);
+                    if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));
+                    Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path));
+
+                    void Warn(string key, string path)
                     {
-                        var warning = text.Format("AnsiTemplate", name);
+                        var warning = text.Format(key, path);
                         log.Write("Warning: " + warning);
                         warnings.Add(warning);
-                    });
+                    }
                     using (var apache = new ServerController(folder, ServerKind.Apache, settings.ApachePort, text, log))
                     using (var db = new ServerController(folder, ServerKind.MariaDb, settings.MariaDbPort, text, log))
                     {
@@ -103,16 +107,19 @@ namespace SimpleWamp.App
         {
             InitializeWinForms();
             Directory.CreateDirectory(directory);
-            var localizer = Localizer.Load(folder, "en");
-            foreach (var theme in new[] { "light", "dark" })
-            foreach (int percent in new[] { 100, 150, 200 })
+            foreach (var language in new[] { "en", "cs" })
             {
-                var sample = new LauncherSettings { Theme = theme };
-                using (var window = new MainWindow(folder, sample, localizer, null, null, null, null,
-                    Array.Empty<string>(), previewScale: percent / 100.0))
-                    window.RenderPages(directory, percent);
+                var localizer = Localizer.Load(folder, language);
+                foreach (var theme in new[] { "light", "dark" })
+                foreach (int percent in new[] { 100, 150, 200 })
+                {
+                    var sample = new LauncherSettings { Theme = theme, Language = language };
+                    using (var window = new MainWindow(folder, sample, localizer, null, null, null, null,
+                        Array.Empty<string>(), previewScale: percent / 100.0))
+                        window.RenderPages(directory, percent);
+                }
             }
-            Console.WriteLine("PASS: seven tray commands; generated 18 client-area images with simulated DPI scaling.");
+            Console.WriteLine("PASS: seven tray commands; generated 36 en/cs client-area images with simulated DPI scaling.");
             return 0;
         }
     }

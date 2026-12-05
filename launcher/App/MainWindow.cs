@@ -52,7 +52,7 @@ namespace SimpleWamp.App
             this.testExit = testExit;
             this.startupWarnings = startupWarnings;
             this.previewScale = previewScale;
-            appIcon = TrayMenu.ReadIcon("app");
+            appIcon = TrayMenu.ReadAppIcon();
             if (!Preview)
             {
                 trayIcons = new[] { TrayMenu.ReadIcon("stopped"), TrayMenu.ReadIcon("running"), TrayMenu.ReadIcon("transition") };
@@ -134,7 +134,7 @@ namespace SimpleWamp.App
                     if (bitmap.GetPixel(Px(4), Px(4)).ToArgb() != theme.Sidebar.ToArgb() ||
                         bitmap.GetPixel(Px(150), Px(4)).ToArgb() != theme.Background.ToArgb())
                         throw new InvalidDataException("Screenshot does not contain the expected sidebar and page background.");
-                    bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}.png"),
+                    bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}-{settings.Language}.png"),
                         System.Drawing.Imaging.ImageFormat.Png);
                 }
             }

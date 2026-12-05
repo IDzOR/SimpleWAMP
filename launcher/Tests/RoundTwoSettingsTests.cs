@@ -36,6 +36,27 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
+        public void AnsiCurrentIniWarnsWithoutWritingUntilSave()
+        {
+            using var pkg = new TempPackage();
+            MakeTemplates(pkg);
+            var path = pkg.PathFor("settings/simplewamp.ini");
+            var bytes = Encoding.Latin1.GetBytes("[launcher]\nroot_directory={path}/Café\n");
+            File.WriteAllBytes(path, bytes);
+            var warnings = new System.Collections.Generic.List<string>();
+            var settings = LauncherSettings.LoadOrImport(pkg.Folder, Encoding.Latin1, fallback: warnings.Add);
+            Assert.Equal("{path}/Café", settings.RootDirectory);
+            Assert.Equal(path, Assert.Single(warnings));
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+
+            Configuration.Save(pkg.Folder, settings);
+            var saved = File.ReadAllBytes(path);
+            Assert.False(saved.AsSpan().StartsWith(Encoding.UTF8.GetPreamble()));
+            Assert.Contains("root_directory={path}/Café", new UTF8Encoding(false, true).GetString(saved));
+            Assert.Equal(settings.RootDirectory, LauncherSettings.LoadOrImport(pkg.Folder).RootDirectory);
+        }
+
+        [Fact]
         public void FirstStartIniWriteFailureNamesTheIntendedFile()
         {
             using var pkg = new TempPackage();
@@ -45,7 +66,28 @@ namespace SimpleWamp.Tests
             Assert.StartsWith(ini + ": ", failure.Message);
         }
 
+        [Fact]
+        public void ExistingIniWithoutStartFlagsDefaultsToAutoStartAndCloseToTray()
+        {
+            using var pkg = new TempPackage();
+            pkg.Write("settings/simplewamp.ini", "[launcher]\ntheme=dark\n");
+            var settings = LauncherSettings.LoadOrImport(pkg.Folder);
+            Assert.Equal("dark", settings.Theme);
+            Assert.True(settings.AutoStart);
+            Assert.True(settings.CloseToTray);
+        }
+
+        [Fact]
+        public void UnauthorizedAccessIsTreatedAsIoError()
+        {
+            Assert.True(Configuration.IsIoError(new UnauthorizedAccessException()));
+        }
+
         [Theory]
+        [InlineData(" 80", "3307", "PortRange")]
+        [InlineData("+80", "3307", "PortRange")]
+        [InlineData("8080", " 80", "PortRange")]
+        [InlineData("8080", "+80", "PortRange")]
         [InlineData("0", "3307", "PortRange")]
         [InlineData("8080", "65536", "PortRange")]
         [InlineData("8080", "8080", "DistinctPorts")]
@@ -102,20 +144,22 @@ namespace SimpleWamp.Tests
             Assert.Equal(Encoding.UTF8.GetBytes("Café 8080"), File.ReadAllBytes(pkg.PathFor("apache2/conf/httpd.conf")));
         }
 
-        [Fact]
-        public void SavePersistsSettingsAndRegeneratesConfigsWithoutReimporting()
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void SavePersistsSettingsAndRegeneratesConfigsWithoutReimporting(bool autoStart, bool closeToTray)
         {
             using var pkg = new TempPackage();
             MakeTemplates(pkg);
             LauncherSettings.LoadOrImport(pkg.Folder);
             var settings = new LauncherSettings { ApachePort = 8022, MariaDbPort = 3322, Language = "cs",
-                Theme = "dark", RootDirectory = "{path}/public", AutoStart = false, OpenBrowser = true,
-                StartMinimized = true, CloseToTray = false };
+                Theme = "dark", RootDirectory = "{path}/public", AutoStart = autoStart, OpenBrowser = true,
+                StartMinimized = true, CloseToTray = closeToTray };
             Configuration.Save(pkg.Folder, settings);
             var saved = LauncherSettings.LoadOrImport(pkg.Folder);
             Assert.Equal((8022, 3322, "cs", "dark", "{path}/public"),
                 (saved.ApachePort, saved.MariaDbPort, saved.Language, saved.Theme, saved.RootDirectory));
-            Assert.Equal((false, true, true, false), (saved.AutoStart, saved.OpenBrowser, saved.StartMinimized, saved.CloseToTray));
+            Assert.Equal((autoStart, true, true, closeToTray), (saved.AutoStart, saved.OpenBrowser, saved.StartMinimized, saved.CloseToTray));
             Assert.Equal("8022|3322", File.ReadAllText(pkg.PathFor("apache2/conf/httpd.conf")));
             Assert.Equal("3322|3322", File.ReadAllText(pkg.PathFor("mysql/my.ini")));
         }

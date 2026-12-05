@@ -43,11 +43,19 @@ namespace SimpleWamp.App
                 using (ReadIcon(name)) { }
         }
 
+        internal static Icon ReadAppIcon()
+        {
+            // Load the full ICO; WinForms can select its own large and small frames.
+            using (var stream = OpenIcon("app")) return new Icon(stream);
+        }
+
         internal static Icon ReadIcon(string name)
         {
-            using (var stream = typeof(TrayMenu).Assembly.GetManifestResourceStream("SimpleWamp.Artwork." + name + ".ico"))
-                return new Icon(stream, SystemInformation.SmallIconSize);
+            using (var stream = OpenIcon(name)) return new Icon(stream, SystemInformation.SmallIconSize);
         }
+
+        private static Stream OpenIcon(string name) =>
+            typeof(TrayMenu).Assembly.GetManifestResourceStream("SimpleWamp.Artwork." + name + ".ico");
 
         internal static TrayState StateOf(ServerStatus apache, ServerStatus db) =>
             IsTransition(apache) || IsTransition(db) ? TrayState.Transition :
