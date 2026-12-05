@@ -24,7 +24,7 @@ Mezery v cestě nejsou překážkou. U cesty s diakritikou spouštěč zkusí pr
 
 CI zkouší přes Apache skutečné `mysqli`, TCP přihlášení k MariaDB a `SELECT VERSION()`. Použitý mechanismus a systémovou kódovou stránku zapisuje do logů. Samostatný test bez aliasu ověřuje, že oba servery běží, HTTP vrací 200, spouštěč zobrazí a zaloguje varování a řádně skončí, přestože se `mysqli` nenačte. PASS tohoto testu potvrzuje očekávané omezení, nikoli funkčnost `mysqli`.
 
-<!-- AC9_RESULT --> AC-9: Na `windows-latest` bylo ověřeno funkční `mysqli` a SQL v cestě s mezerami, pod `Public/Documents` a v cestě s diakritikou přes ASCII junction i přes ASCII alias 8.3. U testované cesty s diakritikou bez jakéhokoli aliasu funguje HTTP, spouštěč zobrazí varování a `mysqli` se nenačte; viz CI artefakt `ac9-path-result`.
+<!-- AC9_RESULT --> AC-9: Na `windows-latest` bylo ověřeno funkční `mysqli` a SQL v cestě s mezerami, pod `Public/Documents` a v cestě s diakritikou přes ASCII junction i přes ASCII alias 8.3. U testované cesty s diakritikou bez jakéhokoli aliasu funguje HTTP, spouštěč zobrazí varování a `mysqli` se nenačte; CI běh 47554897600 (commit 77e4c96; Apache 2.4.71, PHP 8.4.28, MariaDB 11.4.14), viz CI artefakt `ac9-path-result`.
 
 Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
 
