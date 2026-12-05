@@ -209,7 +209,7 @@ function Get-PhpStartupWarnings([string] $Folder) {
 }
 
 function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
-    [string] $ExpectedMechanism = '') {
+    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded) {
     $ports = @(New-Ports 2)
     Set-Ports $Folder $ports[0] $ports[1]
     $probe = Join-Path $Folder 'root/r3-ci-mysqli.php'
@@ -261,6 +261,9 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
             # Do not dismiss anything until both servers are running and the start page works.
             Wait-Until 'the localized PHP path warning' { [SimpleWampCiWindow]::FindPhpPathWarning($proc.Id) -ne [IntPtr]::Zero } 15
             $warning = [SimpleWampCiWindow]::FindPhpPathWarning($proc.Id)
+            if (!(Select-String -LiteralPath $launcherLog -SimpleMatch 'Warning: PHP extensions such as mysqli may not load from a path with accents:' -Quiet)) {
+                throw 'The localized PHP path warning was not logged'
+            }
             Write-Host "PASS $Label`: HTTP works before dismissing the PHP path warning"
         }
         # Observe several idle timer ticks before the first DB client connects.
@@ -284,18 +287,22 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         if ($response.StatusCode -ne 200 -or $reply.sapi -ne 'apache2handler' -or
             ([string] $reply.loaded_ini).Replace('\', '/') -notin @($expectedAliasIni, $expectedRealIni) -or
             $expectedDir -ne $expectedAliasExt -or ([string] $reply.extension_dir).Replace('\', '/') -ne $expectedDir -or
-            $reply.mysqli_default_port -ne [string] $ports[1]) {
+            (!$ExpectDegraded -and $reply.mysqli_default_port -ne [string] $ports[1])) {
             throw 'Apache PHP did not load the generated package configuration on the selected path'
         }
-        $warnings = @(Get-PhpStartupWarnings $Folder)
-        if ($reply.mysqli_loaded -eq $true -and $reply.db_version -match 'MariaDB' -and !$reply.error -and $warnings.Count -eq 0) {
+        if ($ExpectDegraded) {
+            # Without mysqli, its ini settings are not registered (mysqli_default_port is false).
+            if (!$noAlias -or $reply.mysqli_loaded -isnot [bool] -or $reply.mysqli_loaded) {
+                throw 'Expected Apache PHP diagnostics to report mysqli_loaded:false without an ASCII alias'
+            }
+            $outcome = 'PASS (expected limitation: no alias, warning shown)'
+        } else {
+            $warnings = @(Get-PhpStartupWarnings $Folder)
+            if ($noAlias -or $reply.mysqli_loaded -ne $true -or $reply.db_version -notmatch 'MariaDB' -or $reply.error -or $warnings.Count -ne 0) {
+                throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
+            }
             Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION() ($mechanism)"
             $outcome = "PASS ($mechanism)"
-        } elseif ($noAlias -and $reply.mysqli_loaded -eq $false -and $reply.error -eq 'mysqli is not loaded') {
-            Write-Host "FAIL (known-limitation) $Label`: mysqli missing; both servers started and the actionable PHP path warning is visible"
-            $outcome = 'FAIL (known-limitation: bez ASCII aliasu, HTTP funguje, zobrazeno varování, mysqli chybí)'
-        } else {
-            throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
         }
         if ($noAlias) {
             if ($warning -eq [IntPtr]::Zero -or ![SimpleWampCiWindow]::ClosePhpPathWarning($warning)) { throw 'Could not acknowledge PHP path warning' }
@@ -341,7 +348,7 @@ function Invoke-BlockedAliasProbe {
     $folder = New-Copy 'Složka Čeština' $parent
     $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
     if ([SimpleWampCiWindow]::HasAsciiShortPath($folder)) {
-        return "NEOVĚŘENO (nelze odstranit krátkou cestu, Win32 $shortError)"
+        throw "Fallback fixture still has an ASCII short path (Win32 $shortError)"
     }
     # Block only the two exact, per-copy names, never the settings of the runner or other packages.
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -375,7 +382,7 @@ function Invoke-BlockedAliasProbe {
             [IO.File]::Open($blocker, [IO.FileMode]::CreateNew).Dispose()
             $blockers.Add($blocker)
         }
-        $result = Invoke-PhpPathProbe $folder 'řízený fallback' -Unicode -ExpectedMechanism 'original; alias nedostupný'
+        $result = Invoke-PhpPathProbe $folder 'řízený fallback' -Unicode -ExpectedMechanism 'original; alias nedostupný' -ExpectDegraded
         Assert-NoStackProcesses $folder
         foreach ($blocker in $blockers) {
             if (!(Test-Path -LiteralPath $blocker -PathType Leaf)) { throw "Launcher modified a foreign alias entry $blocker" }
@@ -451,7 +458,7 @@ function Invoke-Ac9Scenarios {
             $failed = $true
         }
     }
-    Write-AC9Result (($results -join '; ') + '. PASS = HTTP mysqli, přihlášení do MariaDB a SELECT VERSION().')
+    Write-AC9Result (($results -join '; ') + '. PASS u scénářů mezery, Složka Čeština (junction), Public/Documents a 8.3 potvrzuje skutečné HTTP mysqli, přihlášení do MariaDB a SELECT VERSION(); PASS u fallbacku potvrzuje varování při funkčním HTTP bez mysqli.')
     if ($failed) { throw 'At least one AC-9 path probe failed' }
 }
 
