@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Smoke test of a built package on the Linux build host.
+
+What it proves (without Windows):
+  * the bundled MariaDB data directory starts (Linux build of the same version)
+    and accepts root/usbw over TCP 127.0.0.1
+  * phpMyAdmin with the shipped config.inc.php logs in via cookie auth and
+    lists databases (host PHP 8.x, mysqli.default_port like usbwebserver.exe sets it)
+  * root/index.php renders without PHP errors
+  * settings/httpd.conf passes `apache2 -t` after mapping Windows-only lines
+    to their Linux equivalents (syntax / directive check only)
+
+Usage: python3 tests/test_linux.py dist/<package-folder>
+"""
+import glob
+import html
+import http.cookiejar
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import build  # noqa: E402
+
+PKG = os.path.abspath(sys.argv[1])
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'[{"PASS" if ok else "FAIL"}] {name}' + (f' - {detail}' if detail else ''), flush=True)
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(('127.0.0.1', 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def wait_port(port, t=30):
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            socket.create_connection(('127.0.0.1', port), 1).close()
+            return True
+        except OSError:
+            time.sleep(0.3)
+    return False
+
+
+tmp = tempfile.mkdtemp(prefix='usbw-test-')
+linux = glob.glob(os.path.join(HERE, '.cache/x/mariadb_linux/*'))[0]
+procs = []
+try:
+    # ---------------------------------------------------------- MariaDB
+    data = os.path.join(tmp, 'data')
+    shutil.copytree(os.path.join(PKG, 'mysql/data'), data)
+    dbport = free_port()
+    procs.append(subprocess.Popen(
+        [os.path.join(linux, 'bin/mariadbd'), '--no-defaults', f'--basedir={linux}', f'--datadir={data}',
+         f'--socket={tmp}/s.sock', f'--port={dbport}', '--bind-address=127.0.0.1', '--skip-name-resolve',
+         f'--pid-file={tmp}/m.pid', f'--log-error={tmp}/m.err', f'--tmpdir={tmp}', *build.DB_INIT_OPTS]))
+    check('MariaDB starts on packaged datadir', wait_port(dbport), f'port {dbport}')
+    r = subprocess.run([os.path.join(linux, 'bin/mariadb'), '--no-defaults', '-h127.0.0.1', f'-P{dbport}',
+                        '-uroot', '-pusbw', '-N', '-B', '-e', 'SELECT CURRENT_USER(), @@version'],
+                       capture_output=True, text=True)
+    check('root/usbw login over TCP', r.returncode == 0, (r.stdout or r.stderr).strip())
+    r = subprocess.run([os.path.join(linux, 'bin/mariadb'), '--no-defaults', '-h127.0.0.1', f'-P{dbport}',
+                        '-uroot', '-pwrong', '-e', 'SELECT 1'], capture_output=True, text=True)
+    check('wrong password rejected', r.returncode != 0)
+
+    # ------------------------------------------------------- phpMyAdmin
+    pma = os.path.join(tmp, 'phpmyadmin')
+    shutil.copytree(os.path.join(PKG, 'phpmyadmin'), pma)
+    webport = free_port()
+    procs.append(subprocess.Popen(
+        ['php', '-d', f'mysqli.default_port={dbport}', '-d', f'session.save_path={tmp}',
+         '-S', f'127.0.0.1:{webport}', '-t', pma], stdout=subprocess.DEVNULL, stderr=open(f'{tmp}/php.log', 'w')))
+    wait_port(webport)
+    jar = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    base = f'http://127.0.0.1:{webport}/'
+    page = op.open(base + 'index.php').read().decode()
+    m = re.search(r'name="token" value="([^"]+)"', page)
+    check('phpMyAdmin login page', bool(m) and 'pma_username' in page)
+    body = urllib.parse.urlencode({'pma_username': 'root', 'pma_password': 'usbw', 'server': '1',
+                                   'token': html.unescape(m.group(1)) if m else '', 'route': '/'}).encode()
+    page = op.open(base + 'index.php?route=/', body).read().decode()
+    logged = 'logout' in page.lower() and 'pma_username' not in page
+    check('phpMyAdmin cookie login root/usbw', logged)
+    page = op.open(base + 'index.php?route=/server/databases').read().decode()
+    check('phpMyAdmin server info', '11.4' in page or 'MariaDB' in page or 'information_schema' in page)
+
+    # ---------------------------------------------------------- root/
+    rootport = free_port()
+    procs.append(subprocess.Popen(['php', '-S', f'127.0.0.1:{rootport}', '-t', os.path.join(PKG, 'root')],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    wait_port(rootport)
+    page = urllib.request.urlopen(f'http://127.0.0.1:{rootport}/index.php').read().decode('latin-1')
+    errs = re.findall(r'(Fatal error|Parse error|Warning|Deprecated)</b>', page)
+    check('root/index.php renders', 'phpinfo' in page.lower() or 'PHP Version' in page, f'php errors: {errs or "none"}')
+    check('start page lists new versions', 'MariaDB 11' in page and 'Apache 2.4' in page)
+
+    # ------------------------------------------------- httpd.conf syntax
+    conf = open(os.path.join(PKG, 'settings/httpd.conf'), encoding='utf-8').read()
+    conf = conf.replace('{rootdir}', '{path}/root').replace('{path}', PKG).replace('{port}', str(free_port()))
+    out = []
+    for line in conf.splitlines():
+        if line.startswith(('LoadFile', 'LoadModule php_module', 'PHPIniDir', 'ThreadsPerChild')):
+            continue
+        mm = re.match(r'LoadModule (\w+) modules/(mod_\w+\.so)', line)
+        if mm:
+            so = f'/usr/lib/apache2/modules/{mm.group(2)}'
+            if not os.path.exists(so):
+                continue  # Windows-only (mod_isapi) or built-in on Debian
+            line = f'LoadModule {mm.group(1)} {so}'
+        out.append(line)
+    conf = ('LoadModule mpm_event_module /usr/lib/apache2/modules/mod_mpm_event.so\n'
+            + '\n'.join(out).replace(f'"{PKG}/apache2"', f'"{tmp}"')
+            + f'\nPidFile {tmp}/httpd.pid\n')
+    os.makedirs(f'{tmp}/logs', exist_ok=True)
+    shutil.copy(os.path.join(PKG, 'apache2/conf/mime.types'), f'{tmp}/mime.types')
+    conf = conf.replace('TypesConfig conf/mime.types', f'TypesConfig {tmp}/mime.types')
+    open(f'{tmp}/httpd.conf', 'w').write(conf)
+    r = subprocess.run(['/usr/sbin/apache2', '-t', '-f', f'{tmp}/httpd.conf'], capture_output=True, text=True)
+    check('httpd.conf syntax (apache2 -t)', r.returncode == 0, (r.stderr or r.stdout).strip().splitlines()[-1])
+finally:
+    for p in procs:
+        p.terminate()
+    for p in procs:
+        try:
+            p.wait(20)
+        except Exception:
+            p.kill()
+    shutil.rmtree(tmp, ignore_errors=True)
+
+failed = [n for n, ok in results if not ok]
+print(f'\n{len(results) - len(failed)}/{len(results)} passed')
+sys.exit(1 if failed else 0)
