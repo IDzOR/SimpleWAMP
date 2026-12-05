@@ -68,5 +68,9 @@ namespace SimpleWamp.Core
         public string PortConflict(int port, string executable, int? pid) => pid.HasValue
             ? Format("PortConflict", port, executable ?? Get("UnknownOwner"), pid.Value)
             : Format("PortUnavailable", port);
+
+        public string PortConflictShort(int port, string executable, int? pid) => pid.HasValue
+            ? Format("PortConflictShort", port, executable ?? Get("UnknownOwner"), pid.Value)
+            : Format("PortUnavailableShort", port);
     }
 }

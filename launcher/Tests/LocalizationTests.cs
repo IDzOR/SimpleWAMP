@@ -71,5 +71,17 @@ namespace SimpleWamp.Tests
             Assert.Contains("8080", cs.PortConflict(8080, null, null));
             Assert.Contains("PID 1234", cs.PortConflict(8080, null, 1234));
         }
+
+        [Fact]
+        public void PortConflictShortOmitsSettingsSuffixForInlineCard()
+        {
+            var cs = Localizer.Load(AppContext.BaseDirectory, "cs");
+            var en = Localizer.Load(AppContext.BaseDirectory, "en");
+            Assert.Equal("Port 8080 používá skype.exe (PID 1234)", cs.PortConflictShort(8080, "skype.exe", 1234));
+            Assert.Equal("Port 8080 is used by skype.exe (PID 1234)", en.PortConflictShort(8080, "skype.exe", 1234));
+            Assert.Equal("Port 8080 používá neznámý proces (PID 77)", cs.PortConflictShort(8080, null, 77));
+            Assert.Equal("Port 8080 není dostupný", cs.PortConflictShort(8080, null, null));
+            Assert.Equal("Port 8080 is unavailable", en.PortConflictShort(8080, null, null));
+        }
     }
 }

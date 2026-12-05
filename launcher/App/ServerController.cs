@@ -9,6 +9,23 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
+    internal sealed class PortConflictException : InvalidOperationException
+    {
+        internal int Port { get; }
+        internal string OwnerName { get; }
+        internal int? Pid { get; }
+        internal string ShortMessage { get; }
+
+        internal PortConflictException(int port, string ownerName, int? pid, string fullMessage, string shortMessage)
+            : base(fullMessage)
+        {
+            Port = port;
+            OwnerName = ownerName;
+            Pid = pid;
+            ShortMessage = shortMessage;
+        }
+    }
+
     internal sealed class ServerController : IDisposable
     {
         private readonly string executable;
@@ -23,6 +40,10 @@ namespace SimpleWamp.App
         private ChildProcess process;
         private ServerPhase phase;
         private readonly ServerState state = new ServerState();
+        private int cachedConflictPort, cachedConflictPid;
+        private string cachedConflictExe;
+        private string latchedConflict;
+        private int latchedConflictPort;
 
         internal ServerController(string folder, ServerKind kind, int port, Localizer text, LauncherLog log)
         {
@@ -50,8 +71,42 @@ namespace SimpleWamp.App
         internal void Reconfigure(int newPort, Localizer localizer)
         {
             if (newPort != port && HasProcesses) throw new InvalidOperationException("Stop the server before changing its port.");
+            if (newPort != port)
+            {
+                latchedConflict = null;
+                cachedConflictPort = 0;
+            }
             port = newPort;
             text = localizer;
+        }
+
+        internal string DetectStoppedPortConflict()
+        {
+            if (HasProcesses)
+            {
+                latchedConflict = null;
+                return null;
+            }
+            var pid = Ports.ListeningOwner(port);
+            if (pid.HasValue)
+            {
+                string exe;
+                if (cachedConflictPort == port && cachedConflictPid == pid.Value) exe = cachedConflictExe;
+                else
+                {
+                    exe = Ports.ExecutableName(pid.Value);
+                    cachedConflictPort = port;
+                    cachedConflictPid = pid.Value;
+                    cachedConflictExe = exe;
+                }
+                return text.PortConflictShort(port, exe, pid);
+            }
+            if (latchedConflict != null && latchedConflictPort == port)
+            {
+                if (Ports.IsAvailable(port)) latchedConflict = null;
+                else return latchedConflict;
+            }
+            return null;
         }
 
         internal long ErrorLogStart { get; private set; }
@@ -89,8 +144,13 @@ namespace SimpleWamp.App
             if (!Ports.IsAvailable(port))
             {
                 var pid = Ports.ListeningOwner(port);
-                throw new InvalidOperationException(text.PortConflict(port, pid.HasValue ? Ports.ExecutableName(pid.Value) : null, pid));
+                var exe = pid.HasValue ? Ports.ExecutableName(pid.Value) : null;
+                var shortMessage = text.PortConflictShort(port, exe, pid);
+                latchedConflict = shortMessage;
+                latchedConflictPort = port;
+                throw new PortConflictException(port, exe, pid, text.PortConflict(port, exe, pid), shortMessage);
             }
+            latchedConflict = null;
             RotateLogs();
             ErrorLogStart = LogFiles.Length(errorLog);
             phase = ServerPhase.Starting;

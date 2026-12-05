@@ -37,6 +37,8 @@ namespace SimpleWamp.App
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
         private LauncherSettings queuedSettings;
+        private readonly string[] serverConflicts = new string[2];
+        private int conflictTick;
         private double currentScale = 1.0;
         private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
@@ -408,7 +410,21 @@ namespace SimpleWamp.App
         }
 
         private Task ToggleAsync(ServerController server) => server.HasProcesses ? StopCheckedAsync(server) : Start(server);
-        private Task Start(ServerController server) => server.StartAsync(closingToken.Token);
+        private async Task Start(ServerController server)
+        {
+            try
+            {
+                await server.StartAsync(closingToken.Token);
+            }
+            catch (PortConflictException conflict)
+            {
+                // D-R3-10: show the port conflict inline in the affected server card (not a blocking dialog).
+                log.Write("Warning: " + conflict.Message);
+                int idx = ReferenceEquals(server, apache) ? 0 : 1;
+                serverConflicts[idx] = conflict.ShortMessage;
+                if (!closing) RefreshStatus();
+            }
+        }
         private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
 
         private async Task StopCheckedAsync(ServerController server)
@@ -490,10 +506,10 @@ namespace SimpleWamp.App
             public bool MariaDbHasProcesses => owner.db.HasProcesses;
             public bool ApacheCanReload => owner.apache.Status() == ServerStatus.Running;
             public Task StopApacheAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.apache);
-            public Task StartApacheAsync(CancellationToken cancel) => owner.apache.StartAsync(cancel);
+            public Task StartApacheAsync(CancellationToken cancel) => owner.Start(owner.apache);
             public Task ReloadApacheAsync(CancellationToken cancel) => owner.apache.RestartApacheAsync(cancel);
             public Task StopMariaDbAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.db);
-            public Task StartMariaDbAsync(CancellationToken cancel) => owner.db.StartAsync(cancel);
+            public Task StartMariaDbAsync(CancellationToken cancel) => owner.Start(owner.db);
 
             public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback) =>
                 Configuration.Save(owner.folder, choice, System.Text.Encoding.Default, ansiFallback, owner.phpFolder);
@@ -561,14 +577,25 @@ namespace SimpleWamp.App
         {
             try
             {
-                if (sample) { apache.SampleStatus(); db.SampleStatus(); }
+                if (sample)
+                {
+                    apache.SampleStatus();
+                    db.SampleStatus();
+                    if (++conflictTick % 3 == 0) ProbeStoppedConflicts();
+                }
+                else if (!Preview)
+                {
+                    ProbeStoppedConflicts();
+                }
                 var active = !closing && pending.IsCompleted;
                 var web = apache.Status();
                 var sql = db.Status();
                 var hasApache = apache.HasProcesses;
                 var hasDb = db.HasProcesses;
-                view.SetServer(0, web, hasApache, active, settings.ApachePort, null);
-                view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, null);
+                if (hasApache) serverConflicts[0] = null;
+                if (hasDb) serverConflicts[1] = null;
+                view.SetServer(0, web, hasApache, active, settings.ApachePort, serverConflicts[0]);
+                view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, serverConflicts[1]);
                 view.SetBusy(!active);
                 trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
                 trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);
@@ -582,6 +609,12 @@ namespace SimpleWamp.App
                 }
             }
             catch (Exception e) { timer.Stop(); Report(Describe(e)); }
+        }
+
+        private void ProbeStoppedConflicts()
+        {
+            serverConflicts[0] = apache.DetectStoppedPortConflict();
+            serverConflicts[1] = db.DetectStoppedPortConflict();
         }
 
         private void Exit()
