@@ -562,7 +562,11 @@ def main():
     if not a.no_zip:
         z = out + '.zip'
         with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            for r, _, fs in os.walk(out):
+            for r, ds, fs in os.walk(out):
+                ds.sort()
+                # explicit directory entries, otherwise empty folders (apache2/logs,
+                # phpmyadmin/tmp) are lost and Apache refuses to start
+                zf.writestr(zipfile.ZipInfo(os.path.join(name, os.path.relpath(r, out), '').replace('/./', '/')), b'')
                 for f in sorted(fs):
                     p = os.path.join(r, f)
                     zf.write(p, os.path.join(name, os.path.relpath(p, out)))

@@ -58,6 +58,20 @@ def wait_port(port, t=30):
     return False
 
 
+# ------------------------------------------------------------- zip completeness
+zpath = PKG.rstrip('/') + '.zip'
+if os.path.exists(zpath):
+    import zipfile
+    name = os.path.basename(PKG.rstrip('/'))
+    with zipfile.ZipFile(zpath) as zf:
+        entries = set(zf.namelist())
+    want_dirs = {os.path.join(name, os.path.relpath(r, PKG), '').replace('/./', '/') for r, _, _ in os.walk(PKG)}
+    want_files = {os.path.join(name, os.path.relpath(os.path.join(r, f), PKG)) for r, _, fs in os.walk(PKG) for f in fs}
+    missing = sorted((want_dirs | want_files) - entries)
+    check('zip contains every folder and file (incl. empty apache2/logs, phpmyadmin/tmp)',
+          not missing, f'missing: {missing[:5]}' if missing else f'{len(entries)} entries')
+    check('zip has apache2/logs/', f'{name}/apache2/logs/' in entries)
+
 tmp = tempfile.mkdtemp(prefix='usbw-test-')
 linux = glob.glob(os.path.join(HERE, '.cache/x/mariadb_linux/*'))[0]
 procs = []
