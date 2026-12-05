@@ -1,4 +1,4 @@
-# USBWebserver modern
+# SimpleWAMP (dříve USBWebserver modern)
 
 Sestavovací skript, který vezme původní **USBWebserver 8.6** a nahradí jeho
 zastaralé komponenty (rok 2013) aktuálními oficiálními x64 buildy. Do balíku

@@ -1,0 +1,62 @@
+# HANDOFF – SimpleWAMP
+
+Aktualizováno: 5. 12. 2026 (plánovací relace, Opus 5.5). Další relace: **koordinátor na výchozím Sonnetu 5.5** (rozhodnutí uživatele Q-5).
+
+## Co je SimpleWAMP
+Přenosný all-in-one vývojový balík Apache + PHP + MariaDB + phpMyAdmin pro Windows po vzoru
+USBWebserveru 8.6 (2013, opuštěný). Má dvě části:
+1. **Sestavovací skript balíku** (`build.py`): hotový a funkční. Uživatel balík ověřil na Windows („funguje vše parádně“).
+2. **Nový spouštěč `SimpleWAMP.exe`** (C# WinForms, .NET Framework 4.8, x64, GPL-3.0): zatím neexistuje, má ho vyrobit round R1/R2 podle SPEC.
+
+## Stav repozitáře (`/home/iggi/projects/SimpleWAMP`, git, větev master)
+- HEAD před commitem plánovacích dokumentů: `f845505`. Po této relaci následuje commit s `docs/SPEC-launcher-v1.md` + `HANDOFF.md`; ověř `git log -1`.
+- `build.py`: stáhne oficiální buildy (ověří SHA-256), vybere minimální sadu souborů podle PE importů (`peimports.py`), vytáhne VC++ runtime z vc_redist (`cab.py`), inicializuje datadir MariaDB **linuxovým bintarem stejné verze**, vygeneruje šablony `settings/*`, ZIP s explicitními záznamy složek.
+- `tests/test_linux.py`: smoke test balíku na serveru (11/11 PASS na posledním buildu).
+- Aktuální balík: `dist/USBWebserver-modern-php8.4.28-mariadb11.4.14.zip` (+ kopie v `~/.hermes/attachments/`). Stále používá **původní** `usbwebserver.exe` a přejmenované binárky `httpd_usbwv8.exe` / `mysqld_usbwv8.exe`.
+- Komponenty: Apache 2.4.71 VS18 x64, PHP 8.4.28 TS x64, MariaDB 11.4.14, phpMyAdmin 5.2.3, VC++ 14.52.
+- `.cache/` a `dist/` jsou v `.gitignore`.
+
+## SPEC
+- `docs/SPEC-launcher-v1.md`, **SHA-256 `ff51f07868aba81ad8bb824c021b3802aaac957c139d32bf918efeb93361c39b`**, schválená uživatelem (Q-1 až Q-5 rozhodnuty, žádné `[Q-` nezbylo).
+- SPEC neměnit. Konflikty řešit otázkou na uživatele nebo zapsat do addenda.
+
+## Toolchain
+- .NET SDK 10.0.404 v `~/.dotnet` (bez sudo). Spike: WinForms net48 x64 exe se na Linuxu sestaví (detail v SPEC D-11; spike v `~/.hermes/cache/scratch/spike-net48`, smazatelný).
+- Na serveru jsou k dispozici PHP 8.4, apache2 a mariadb (systémové; pro datadir se ale **nesmí** použít systémová MariaDB 11.8, protože nejde downgradovat).
+- Windows GUI tu není. Windows se ověřuje v CI `windows-latest` (až bude repo a token) a ručně u uživatele.
+
+## GitHub (D-3d, SPEC kap. 9)
+- **Čeká se na uživatele:** založí repo `SimpleWAMP` a fine-grained PAT jen pro toto repo (Contents RW, Workflows RW, Actions R, Metadata R). Token uloží přes SSH do `~/.config/simplewamp/github-token` (0600). Token nikdy nevypisovat, necommitovat, nepsat do chatu.
+- R1 může začít bez GitHubu. CI workflow se napíše v R1 a ověří se po prvním push.
+
+## Role a trasy (live `hermes delegation config --show` z 5. 12. 2026)
+| Role | option | Model |
+|---|---|---|
+| Developer | `developer` (M) / `dev-heavy` (L: proces/Job Object/eventy) | openai-codex gpt-6.2-sol medium/high |
+| Tester | `tester` | anthropic claude-sonnet-5-5 high |
+| Reviewer | `reviewer` | antigravity-subscription-directsdk claude-opus-5-5 medium (reliability watch, logovat do `~/.hermes/delegation-reliability.md`) |
+
+Pozor: koordinátor (Sonnet 5.5 na `anthropic`) sdílí model i předplatné s testerem. Testerovi dávat oracle ze SPEC, ne z dev reportu.
+
+## Doporučené rozdělení
+- **R1 (backend + CI):**
+  - přesun skriptu do `build/`, repo layout podle SPEC kap. 6
+  - `launcher/Core`, `launcher/Tests`, `launcher/App`: F-1 až F-5, F-8, F-10 a minimální okno
+  - přepínač `build.py` pro nový spouštěč (standardní názvy binárek, D-6)
+  - inicializace datadiru Windows buildem pro CI
+  - workflows, `LICENSE` (GPL-3.0), `THIRD-PARTY.md`, `README.md`
+  - AC-1 až AC-5, AC-7, AC-8, AC-11
+- **R2 (GUI):** F-6, F-7, F-9, motivy a DPI, nové ikony. AC-6, AC-9, AC-10 + ruční checklist pro uživatele.
+
+## Kroky další relace
+1. `/home/iggi/.hermes/scripts/prework-disk-clean.sh`.
+2. Ověřit trasy (`hermes delegation config --show`) a kvóty Codexu (`~/.local/state/agentsmon/usage/codex.json`).
+3. Ověřit SHA-256 SPEC a HEAD.
+4. Napsat `runs/R1/BRIEF-dev.md` (rozsah R1, AC, invarianty → testy) a dispatch `developer`/`dev-heavy`. Následně tester → reviewer podle skillu.
+5. V každém reportu uživateli uvést model každého subagenta.
+
+## Ověřená fakta pro implementaci
+- MariaDB na Windows vytváří event `MySQLShutdown<PID>` (`sql/handle_connections_win.cc`, `create_shutdown_event()`, 11.4). `SetEvent` znamená ladné vypnutí bez hesla.
+- Apache mpm_winnt: eventy `ap<PID rodiče>_shutdown` / `_restart` (`server/mpm/winnt/mpm_winnt.c`, `setup_signal_names`).
+- Původní spouštěč (pro srovnání chování, NEKOPÍROVAT, D-4): VB6 zdroják 8.5 na `github.com/eltima-software/USB-Web-Server`, `Source - 8.5/`.
+- Pasti z buildu balíku: viz skill `legacy-app-modernization-assessment`, `references/portable-wamp-stack.md`.
