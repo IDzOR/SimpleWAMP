@@ -104,6 +104,7 @@ function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
     foreach ($check in $checks) {
         $reply = & $client @dbArgs $check.Argument '--execute=SELECT CURRENT_USER()' 2>&1
         $code = $LASTEXITCODE
+        $global:LASTEXITCODE = 0
         if ($code -ne 0 -and ($reply -join "`n") -match '(?m)^ERROR 1045\b') {
             Write-Host "diagnostic: TCP root $($check.Label): access denied (1045)"
         } else {
@@ -247,3 +248,5 @@ try {
         $proc.Dispose()
     }
 }
+
+exit 0

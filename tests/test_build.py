@@ -4,6 +4,7 @@ import io
 from importlib import import_module
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -66,6 +67,28 @@ class BuildModeTests(unittest.TestCase):
                 self.assertEqual(set(z.namelist()), {'Package With Spaces/', 'Package With Spaces/apache2/',
                                  'Package With Spaces/apache2/logs/', 'Package With Spaces/php/',
                                  'Package With Spaces/php/php.ini'})
+
+
+class WindowsScriptTests(unittest.TestCase):
+    script = ROOT / 'tests/test_windows.ps1'
+
+    def test_windows_script_ends_with_explicit_success(self):
+        last_line = self.script.read_text(encoding='utf-8').rstrip().splitlines()[-1]
+        self.assertEqual(last_line, 'exit 0')
+
+    def test_windows_script_parses_offline(self):
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command',
+             '$tokens = $errors = $null; '
+             '[void][System.Management.Automation.Language.Parser]::ParseFile('
+             "'./tests/test_windows.ps1', [ref]$tokens, [ref]$errors); "
+             'if ($errors) { $errors | Out-String; exit 1 }'],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class WindowsRootHardeningTests(unittest.TestCase):
