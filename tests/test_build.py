@@ -131,7 +131,7 @@ class WindowsScriptTests(unittest.TestCase):
         pwsh = shutil.which('pwsh')
         if pwsh is None:
             self.skipTest('pwsh not available')
-        for script in ('test_windows.ps1', 'test_windows_ui.ps1'):
+        for script in ('test_windows.ps1', 'test_windows_ui.ps1', 'test_windows_smoke.ps1'):
             with self.subTest(script=script):
                 result = subprocess.run(
                     [pwsh, '-NoProfile', '-NonInteractive', '-Command',

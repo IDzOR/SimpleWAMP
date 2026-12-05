@@ -345,9 +345,9 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         if ($CheckOverviewCards) {
             $clientOffsetX = $origin.X - $rect.Left
             $clientOffsetY = $origin.Y - $rect.Top
-            # Light card=#FFFFFF, page=#F4F5F7; Dark "Stredni" card=#272930, page=#1E1F24.
-            $cardRgb = if ($IsDark) { [int]0x272930 } else { [int]0xFFFFFF }
-            $pageRgb = if ($IsDark) { [int]0x1E1F24 } else { [int]0xF4F5F7 }
+            # Exact UiTheme.cs tokens: Light card=#FFFFFF, page=#F1F4F8; Dark "Stredni" card=#30353F, page=#262A32.
+            $cardRgb = if ($IsDark) { [int]0x30353F } else { [int]0xFFFFFF }
+            $pageRgb = if ($IsDark) { [int]0x262A32 } else { [int]0xF1F4F8 }
             $report = ''
             $cardsOk = [RealLauncherWindow]::VerifyOverviewCardsNotBlank($bitmap, $clientOffsetX, $clientOffsetY,
                 $client.Right, $client.Bottom, $scale, $cardRgb, $pageRgb, [ref] $report)
@@ -406,6 +406,7 @@ try {
                         -ArgumentList @('--ci-exit-event', $exitId) -PassThru
                     Wait-Until "first-start launcher [$tag] and both servers" {
                         $proc.Refresh()
+                        if ($proc.HasExited) { throw "Launcher exited prematurely during first-start [$tag] (exit $($proc.ExitCode))" }
                         $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $matrixLog) -and
                             (Select-String -LiteralPath $matrixLog -SimpleMatch "Apache: ready on 127.0.0.1:$($ports[0])" -Quiet) -and
                             (Select-String -LiteralPath $matrixLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$($ports[1])" -Quiet)
@@ -438,6 +439,8 @@ try {
                         throw "Matrix launcher [$tag] did not exit gracefully"
                     }
                 } catch {
+                    $matrixCrash = Join-Path $matrixFolder 'logs/crash.log'
+                    if (Test-Path -LiteralPath $matrixCrash) { Write-Host '--- logs/crash.log ---'; Get-Content -LiteralPath $matrixCrash | Write-Host }
                     if (Test-Path -LiteralPath $matrixLog) { Get-Content -LiteralPath $matrixLog | Write-Host }
                     $failures.Add("matrix[$tag]: $_")
                     Write-Host "Real-window matrix failure [$tag]: $_"
@@ -490,6 +493,7 @@ echo json_encode($out);
             -ArgumentList @('--ci-exit-event', $exitId) -PassThru
         Wait-Until 'the auto-apply launcher and both servers to start' {
             $proc.Refresh()
+            if ($proc.HasExited) { throw "Auto-apply launcher exited prematurely (exit $($proc.ExitCode))" }
             $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $log) -and
                 (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort1" -Quiet) -and
                 (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort1" -Quiet)
@@ -607,6 +611,8 @@ echo json_encode($out);
             throw 'Auto-apply launcher did not exit gracefully'
         }
     } catch {
+        $applyCrash = Join-Path $folder 'logs/crash.log'
+        if (Test-Path -LiteralPath $applyCrash) { Write-Host '--- logs/crash.log ---'; Get-Content -LiteralPath $applyCrash | Write-Host }
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
         $failures.Add("auto-apply: $_")
         Write-Host "Real-window auto-apply failure: $_"

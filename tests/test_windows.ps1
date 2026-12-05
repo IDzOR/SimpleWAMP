@@ -325,7 +325,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         if (!$reply) { Write-Host 'No valid apache2handler diagnostics response (loaded ini and extension_dir unavailable)' }
         $proc.Refresh()
         Write-Host "Launcher PID $($proc.Id), exited=$($proc.HasExited), inspected PHP warning HWND=$warning"
-        foreach ($path in 'logs/simplewamp.log','logs/apache-console.log','logs/mariadb-console.log','apache2/logs/error.log','mysql/data/mysql_error.log') {
+        foreach ($path in 'logs/crash.log','logs/simplewamp.log','logs/apache-console.log','logs/mariadb-console.log','apache2/logs/error.log','mysql/data/mysql_error.log') {
             $detail = Join-Path $Folder $path
             if (Test-Path -LiteralPath $detail) {
                 Write-Host "--- $path (last 60 lines) ---"

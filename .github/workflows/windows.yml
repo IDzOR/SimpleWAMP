@@ -54,7 +54,12 @@ jobs:
         with:
           path: ${{ env.COMPONENT_CACHE_PATHS }}
           key: ${{ steps.download-cache.outputs.cache-primary-key }}
+      - name: Smoke start real launcher window (>= 5s alive, First render, zero crash events)
+        if: always() && steps.package.outcome == 'success'
+        shell: pwsh
+        run: ./tests/test_windows_smoke.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/smoke
       - name: Render 36 English and Czech launcher screenshots and inspect tray commands (simulated DPI)
+        if: always() && steps.package.outcome == 'success'
         shell: pwsh
         run: |
           $images = 'ci-output/ui-screenshots'
