@@ -8,8 +8,8 @@ USBWebserveru 8.6 (2013, opuštěný). Má dvě části:
 1. **Sestavovací skript balíku** (`build.py`): hotový a funkční. Uživatel balík ověřil na Windows („funguje vše parádně“).
 2. **Nový spouštěč `SimpleWAMP.exe`** (C# WinForms, .NET Framework 4.8, x64, GPL-3.0): zatím neexistuje, má ho vyrobit round R1/R2 podle SPEC.
 
-## Stav repozitáře (`/home/iggi/projects/SimpleWAMP`, git, větev master)
-- HEAD před commitem plánovacích dokumentů: `f845505`. Po této relaci následuje commit s `docs/SPEC-launcher-v1.md` + `HANDOFF.md`; ověř `git log -1`.
+## Stav repozitáře (`/home/iggi/projects/SimpleWAMP`, git, větev `main`)
+- Remote `origin` = https://github.com/IDzOR/SimpleWAMP (veřejné). Historie přepsána na autora `IDzOR <10334196+IDzOR@users.noreply.github.com>` (repo-local `user.name`/`user.email`) a pushnuta. Commit se SPEC: `3ea98c0`; HEAD = commit „HANDOFF: GitHub connected“ hned po něm (ověř `git log -1` a `git status`).
 - `build.py`: stáhne oficiální buildy (ověří SHA-256), vybere minimální sadu souborů podle PE importů (`peimports.py`), vytáhne VC++ runtime z vc_redist (`cab.py`), inicializuje datadir MariaDB **linuxovým bintarem stejné verze**, vygeneruje šablony `settings/*`, ZIP s explicitními záznamy složek.
 - `tests/test_linux.py`: smoke test balíku na serveru (11/11 PASS na posledním buildu).
 - Aktuální balík: `dist/USBWebserver-modern-php8.4.28-mariadb11.4.14.zip` (+ kopie v `~/.hermes/attachments/`). Stále používá **původní** `usbwebserver.exe` a přejmenované binárky `httpd_usbwv8.exe` / `mysqld_usbwv8.exe`.
@@ -26,8 +26,8 @@ USBWebserveru 8.6 (2013, opuštěný). Má dvě části:
 - Windows GUI tu není. Windows se ověřuje v CI `windows-latest` (až bude repo a token) a ručně u uživatele.
 
 ## GitHub (D-3d, SPEC kap. 9)
-- **Čeká se na uživatele:** založí repo `SimpleWAMP` a fine-grained PAT jen pro toto repo (Contents RW, Workflows RW, Actions R, Metadata R). Token uloží přes SSH do `~/.config/simplewamp/github-token` (0600). Token nikdy nevypisovat, necommitovat, nepsat do chatu.
-- R1 může začít bez GitHubu. CI workflow se napíše v R1 a ověří se po prvním push.
+- **Připojeno 5. 12. 2026.** Fine-grained PAT jen pro `IDzOR/SimpleWAMP` (Contents RW, Workflows RW, Actions R) v `~/.config/simplewamp/github-token` (0600, 94 B). Repo-local credential helper ho čte ze souboru; v `.git/config` ani v historii token není (ověřeno grepem). Token nikdy nevypisovat, necommitovat, nepsat do chatu. Při volání API ho číst `$(tr -d '\r\n' < soubor)` a proměnnou hned `unset`.
+- Ověřeno: push na `main` a čtení Actions API (0 běhů). CI workflow se napíše v R1 a ověří se po jeho push. Token má expiraci (uživatel volil při vytváření); HTTP 401 = požádat uživatele o nový token stejným postupem.
 
 ## Role a trasy (live `hermes delegation config --show` z 5. 12. 2026)
 | Role | option | Model |
@@ -51,7 +51,7 @@ Pozor: koordinátor (Sonnet 5.5 na `anthropic`) sdílí model i předplatné s t
 ## Kroky další relace
 1. `/home/iggi/.hermes/scripts/prework-disk-clean.sh`.
 2. Ověřit trasy (`hermes delegation config --show`) a kvóty Codexu (`~/.local/state/agentsmon/usage/codex.json`).
-3. Ověřit SHA-256 SPEC a HEAD.
+3. Ověřit SHA-256 SPEC, HEAD a `git status` (čistý, `main` = `origin/main`).
 4. Napsat `runs/R1/BRIEF-dev.md` (rozsah R1, AC, invarianty → testy) a dispatch `developer`/`dev-heavy`. Následně tester → reviewer podle skillu.
 5. V každém reportu uživateli uvést model každého subagenta.
 
