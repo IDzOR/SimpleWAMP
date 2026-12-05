@@ -131,15 +131,17 @@ class WindowsScriptTests(unittest.TestCase):
         pwsh = shutil.which('pwsh')
         if pwsh is None:
             self.skipTest('pwsh not available')
-        result = subprocess.run(
-            [pwsh, '-NoProfile', '-NonInteractive', '-Command',
-             '$tokens = $errors = $null; '
-             '[void][System.Management.Automation.Language.Parser]::ParseFile('
-             "'./tests/test_windows.ps1', [ref]$tokens, [ref]$errors); "
-             'if ($errors) { $errors | Out-String; exit 1 }'],
-            cwd=ROOT, capture_output=True, text=True, timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for script in ('test_windows.ps1', 'test_windows_ui.ps1'):
+            with self.subTest(script=script):
+                result = subprocess.run(
+                    [pwsh, '-NoProfile', '-NonInteractive', '-Command',
+                     '$tokens = $errors = $null; '
+                     '[void][System.Management.Automation.Language.Parser]::ParseFile('
+                     f"'./tests/{script}', [ref]$tokens, [ref]$errors); "
+                     'if ($errors) { $errors | Out-String; exit 1 }'],
+                    cwd=ROOT, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
     def test_screenshot_matrix_requires_all_czech_and_english_names(self):

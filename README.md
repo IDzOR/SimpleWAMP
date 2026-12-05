@@ -6,11 +6,11 @@ Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apach
 
 1. Rozbalte celý ZIP do zapisovatelné složky a spusťte `SimpleWAMP.exe`.
 2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `usbw`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
-3. V části **Obecné** spouštějte a zastavujte servery samostatně. Zelená znamená běžící server, žlutá přechod a červená neaktivní nebo neodpovídající server. Odtud otevřete také localhost, phpMyAdmin, kořenovou složku webu a **Logy**. K dispozici je i ruční restart běžícího Apache. Log větší než 10 MiB se před startem archivuje do `.1`.
+3. V části **Obecné** spouštějte a zastavujte servery samostatně. Zelená znamená běžící server, žlutá přechod nebo neodpovídající běžící proces a červená zastavený server. Odtud otevřete také localhost, phpMyAdmin, kořenovou složku webu a **Logy**. K dispozici je i ruční restart běžícího Apache. Log větší než 10 MiB se před startem archivuje do `.1`.
 
 ### Nastavení
 
-V části **Nastavení** lze změnit porty, složku webu, jazyk (čeština / angličtina), motiv a volby startu či zavírání. Porty musí být různé a v rozsahu 1–65535. Vyberete-li složku uvnitř balíku, uloží se relativně (např. `root_directory={path}/root`), aby šel balík přesunout. **Uložit** zapíše `settings/simplewamp.ini`, přegeneruje konfigurace a restartuje jen ty servery, které do té doby běžely. Apache při nezměněném portu použije vlastní restart; při změně portu se vypne a znovu nastartuje stejně jako MariaDB. Upravujete-li konfiguraci ručně, měňte šablony v `settings/`, ne vygenerované soubory v adresářích komponent.
+V části **Nastavení** lze změnit porty, složku webu, jazyk (čeština / angličtina), motiv a volby startu či zavírání. Porty musí být různé a v rozsahu 1–65535. Vyberete-li složku uvnitř balíku, uloží se relativně (např. `root_directory={path}/root`), aby šel balík přesunout. **Uložit** zapíše `settings/simplewamp.ini`, přegeneruje konfigurace a restartuje jen dotčený běžící server: Apache při změně portu nebo kořene webu, MariaDB jen při změně jejího portu. Jazyk, motiv a volby startu či traye servery nerestartují. Toto je rozhodnutí uživatele R3 (varianta A) místo doslovného pravidla F-6 v původní SPEC. Po změně portu databáze použije phpMyAdmin nový port hned; jiné PHP aplikace závislé na `mysqli.default_port` uvidí novou výchozí hodnotu až po příštím načtení PHP konfigurace v Apache. Upravujete-li konfiguraci ručně, měňte šablony v `settings/`, ne vygenerované soubory v adresářích komponent.
 
 ### Oznamovací oblast (tray)
 
@@ -18,11 +18,11 @@ Ikona je zelená, pokud běží oba servery, žlutá při přechodu a červená,
 
 ### Motivy, DPI a známá omezení
 
-Motiv může být světlý, tmavý nebo podle nastavení aplikací ve Windows. Spouštěč je nastavený na PerMonitorV2. Pro ověření skutečného DPI, titulního pruhu a traye použijte [ruční checklist](docs/MANUAL-CHECKLIST.md). Artefakt `ui-screenshots` obsahuje snímky klientské plochy při **simulovaném** škálování 100, 150 a 200 %, nikoli důkaz skutečného DPI.
+Motiv může být světlý, tmavý nebo podle nastavení aplikací ve Windows. Spouštěč je nastavený na PerMonitorV2. Pro ověření skutečného DPI, titulního pruhu a traye použijte [ruční checklist](docs/MANUAL-CHECKLIST.md). Artefakt `ui-screenshots` obsahuje snímky klientské plochy při **simulovaném** škálování 100, 150 a 200 %, nikoli důkaz skutečného DPI. Artefakt `ui-real` zachycuje skutečné okno na runneru při 100 % DPI, při prvním spuštění a po Uložit, ve světlém i tmavém motivu.
 
-Cesty s mezerami fungují. Podpora diakritiky závisí na přibalených komponentách; při chybě jejich startu v takové cestě spouštěč doporučí přesun do složky bez diakritiky. Výsledek závisí na konkrétním sestavení: CI doplňuje následující řádek do kopie tohoto README v artefaktu `ac9-path-result` (bez změny souboru v gitu).
+Mezery v cestě nejsou překážkou. Obsahuje-li cesta diakritiku, spouštěč zkusí pro PHP použít krátkou (8.3) cestu. Pokud není dostupná, doporučí přesun do složky bez diakritiky, protože rozšíření jako `mysqli` se nemusejí načíst. Dřívější samotest (HTTP, verze PHP a klient MariaDB) neověřoval rozšíření PHP. Nová sonda běží přes Apache: vyžaduje `mysqli`, přihlášení k MariaDB a `SELECT VERSION()` v cestě s mezerami, v cestě s diakritikou a pod `Public/Documents`. CI doplňuje výsledek do kopie tohoto README v artefaktu `ac9-path-result`.
 
-<!-- AC9_RESULT --> AC-9 (Windows, `Složka Čeština`): PASS – CI `windows-latest` run 47534717184, commit e5a1660 (Apache 2.4.71, PHP 8.4.28, MariaDB 11.4.14): oba servery, HTTP/PHP i přihlášení do MariaDB fungovaly. Hláška F-9 při selhání komponenty v takové cestě ověřena záměrně rozbitou šablonou Apache.
+<!-- AC9_RESULT --> AC-9: čeká na ověření novou sondou ve Windows CI.
 
 Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
 

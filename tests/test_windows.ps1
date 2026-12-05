@@ -31,9 +31,10 @@ $packageName = [IO.Path]::GetFileNameWithoutExtension($PackageZip)
 $WorkDirectory = (New-Item -ItemType Directory -Force -Path $WorkDirectory).FullName
 $launchers = [Collections.Generic.List[Diagnostics.Process]]::new()
 $exitSignals = [Collections.Generic.List[Threading.EventWaitHandle]]::new()
+$publicCopy = $null
 
-function New-Copy([string] $Scenario) {
-    $destination = Join-Path $WorkDirectory $Scenario
+function New-Copy([string] $Scenario, [string] $Parent = $WorkDirectory) {
+    $destination = Join-Path $Parent $Scenario
     Expand-Archive -LiteralPath $PackageZip -DestinationPath $destination
     $folder = Join-Path $destination $packageName
     if (!(Test-Path -LiteralPath (Join-Path $folder 'SimpleWAMP.exe') -PathType Leaf)) {
@@ -74,9 +75,8 @@ function Test-LauncherWindow([IntPtr] $Hwnd, [int] $LauncherId, [bool] $Shown) {
     return [SimpleWampCiWindow]::IsWindowVisible($Hwnd) -and -not [SimpleWampCiWindow]::IsIconic($Hwnd)
 }
 
-function Start-Launcher([string] $Folder, [string] $ExitId) {
-    # The configured working directory is intentionally not the package path.
-    $options = @{ FilePath = (Join-Path $Folder 'SimpleWAMP.exe'); PassThru = $true }
+function Start-Launcher([string] $Folder, [string] $ExitId, [string] $WorkingDirectory = $WorkDirectory) {
+    $options = @{ FilePath = (Join-Path $Folder 'SimpleWAMP.exe'); WorkingDirectory = $WorkingDirectory; PassThru = $true }
     if ($ExitId) { $options.ArgumentList = @('--ci-exit-event', $ExitId) }
     $proc = Start-Process @options
     $launchers.Add($proc)
@@ -194,38 +194,136 @@ function Write-AC9Result([string] $Outcome) {
     $marker = '<!-- AC9_RESULT -->'
     $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Readme).Path)
     if (!$source.Contains($marker)) { throw 'README.md lacks the AC-9 result placeholder' }
-    $summary = "AC-9 (Windows, ``Složka Čeština``): $Outcome"
+    $summary = "AC-9 (Windows): $Outcome"
     [IO.File]::WriteAllText($resultPath, "$summary`n")
     [IO.File]::WriteAllText($document, ($source -replace '(?m)^<!-- AC9_RESULT -->.*$', $summary))
     Write-Host $summary
     if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary }
 }
 
-function Invoke-UnicodeScenario {
-    $unicode = New-Copy 'Složka Čeština'
+function Get-PhpStartupWarnings([string] $Folder) {
+    $log = Join-Path $Folder 'apache2/logs/php_error.log'
+    if (Test-Path -LiteralPath $log) {
+        Select-String -LiteralPath $log -SimpleMatch 'PHP Startup:' | ForEach-Object { $_.Line }
+    }
+}
+
+function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory) {
     $ports = @(New-Ports 2)
-    Set-Ports $unicode $ports[0] $ports[1]
-    $advice = 'failed in a path containing non-ASCII characters. Try moving the package or document root to a folder without accents'
-    $result = Run-SelfTest $unicode 'unicode'
-    if ($result.Code -eq 0 -and $result.Out.Contains('Self-test passed')) {
-        Write-AC9Result 'PASS – oba servery, HTTP/PHP i přihlášení do MariaDB fungovaly v tomto běhu.'
-    } elseif ($result.Code -eq 1 -and $result.Error.Contains($advice)) {
-        Write-AC9Result 'FAIL (omezení komponenty) – samotest selhal, spouštěč doporučil cestu bez diakritiky; viz logy.'
-    } else {
-        Write-AC9Result 'FAIL (chyba scénáře nebo spouštěče) – chybí úspěch či očekávaná diagnostika; viz logy.'
-        throw 'Unicode scenario neither succeeded nor reported a component limitation with a useful message'
-    }
-    if ($result.Code -eq 0) {
-        # Exercise the diagnostic even when all bundled components happen to support this path.
-        Add-Content -LiteralPath (Join-Path $unicode 'settings/httpd.conf') -Value "`nSimpleWampCiInvalidDirective On"
-        $ports = @(New-Ports 2)
-        Set-Ports $unicode $ports[0] $ports[1]
-        $negative = Run-SelfTest $unicode 'unicode-diagnostic'
-        if ($negative.Code -ne 1 -or !$negative.Error.Contains("Apache $advice")) {
-            throw 'Failed Apache start in a Unicode path did not provide the expected advice'
+    Set-Ports $Folder $ports[0] $ports[1]
+    $probe = Join-Path $Folder 'root/r3-ci-mysqli.php'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
+    $exitId = [Guid]::NewGuid().ToString('N')
+    $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+    $exitSignals.Add($signal)
+    $cwd = if ($ExplorerDirectory) { $Folder } else { $WorkDirectory }
+    $proc = Start-Launcher $Folder $exitId $cwd
+    $launcherLog = Join-Path $Folder 'logs/simplewamp.log'
+    $reply = $null
+    $noAlias = $false
+    try {
+        if ($Unicode) {
+            Wait-Until 'the PHP short path decision' {
+                (Test-Path -LiteralPath $launcherLog) -and
+                (Select-String -LiteralPath $launcherLog -Pattern 'PHP: using ASCII 8\.3 package path|PHP: no ASCII 8\.3 package path available' -Quiet)
+            }
+            $noAlias = Select-String -LiteralPath $launcherLog -SimpleMatch 'PHP: no ASCII 8.3 package path available' -Quiet
+            if ($noAlias) {
+                # Assert the real localized GUI warning; dismiss only this specific dialog owned by this launcher.
+                Wait-Until 'the PHP 8.3 warning dialog' { [SimpleWampCiWindow]::DismissPhpPathWarning($proc.Id) } 15
+            }
         }
-        Write-Host 'PASS F-9: confirmed the Unicode-path error message with an intentionally invalid Apache template'
+        Wait-StackReady $Folder $ports[0] $ports[1]
+        # Observe several idle timer ticks before the first DB client connects.
+        Start-Sleep -Seconds 4
+        $dbLog = Join-Path $Folder 'mysql/data/mysql_error.log'
+        $aborts = @(Select-String -LiteralPath $dbLog -Pattern 'Aborted connection.*unauthenticated')
+        if ($aborts.Count -ne 0) {
+            $aborts | ForEach-Object { Write-Host $_.Line }
+            throw 'Idle status probes created unauthenticated MariaDB connections'
+        }
+        Write-Host "PASS $Label`: zero unauthenticated MariaDB abort warnings after idle polling"
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/r3-ci-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 10
+        $reply = $response.Content | ConvertFrom-Json
+        Write-Host ("PHP via Apache [{0}, cwd {1}]: {2}" -f $Label, $cwd, ($reply | ConvertTo-Json -Compress))
+        $expectedDir = (Select-String -LiteralPath (Join-Path $Folder 'php/php.ini') -Pattern '^extension_dir\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+        if ($response.StatusCode -ne 200 -or $reply.sapi -ne 'apache2handler' -or
+            $reply.loaded_ini -notmatch '[/\\]php[/\\]php\.ini$' -or
+            ([string] $reply.extension_dir).Replace('\', '/') -ne $expectedDir -or
+            $reply.mysqli_default_port -ne [string] $ports[1]) {
+            throw 'Apache PHP did not load the generated package configuration'
+        }
+        $warnings = @(Get-PhpStartupWarnings $Folder)
+        if ($reply.mysqli_loaded -eq $true -and $reply.db_version -match 'MariaDB' -and !$reply.error -and $warnings.Count -eq 0) {
+            Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION()"
+            $outcome = 'PASS'
+        } elseif ($noAlias -and $reply.mysqli_loaded -eq $false -and $reply.error -eq 'mysqli is not loaded') {
+            Write-Host "LIMIT $Label`: mysqli missing and the launcher displayed the actionable PHP path warning"
+            $outcome = 'OMEZENÍ (bez 8.3 aliasu, zobrazena hláška)'
+        } else {
+            throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
+        }
+        if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
+            throw 'Path-probe launcher did not exit gracefully'
+        }
+        return $outcome
+    } catch {
+        Write-Host "AC-9 failure [$Label] – PHP diagnostics ($Folder): $_"
+        if (!$reply) { Write-Host 'No valid apache2handler diagnostics response (loaded ini and extension_dir unavailable)' }
+        if (Test-Path -LiteralPath $launcherLog) { Get-Content -LiteralPath $launcherLog | Write-Host }
+        throw
+    } finally {
+        $warnings = @(Get-PhpStartupWarnings $Folder)
+        if ($warnings.Count) { $warnings | Write-Host }
+        else { Write-Host "No PHP Startup warnings found in apache2/logs/php_error.log [$Label]" }
+        Remove-Item -LiteralPath $probe -Force
+        # Clicking away a genuine server failure is not part of the oracle. If the launcher
+        # is stuck in a dialog, the outer finally will clean it up without masking the failure.
+        if (!$proc.HasExited) { [void] $signal.Set() }
     }
+}
+
+function Invoke-Ac9Scenarios {
+    $cases = @(
+        @{ Scenario = 'path with spaces'; Label = 'mezery'; Parent = $WorkDirectory; Unicode = $false; Explorer = $false },
+        @{ Scenario = 'Složka Čeština'; Label = 'Složka Čeština'; Parent = $WorkDirectory; Unicode = $true; Explorer = $false },
+        @{ Scenario = 'SimpleWAMP R2 test'; Label = 'Public/Documents'; Parent = $publicCopy; Unicode = $false; Explorer = $true }
+    )
+    $results = [Collections.Generic.List[string]]::new()
+    $failed = $false
+    foreach ($case in $cases) {
+        $folder = $null
+        try {
+            $folder = New-Copy $case.Scenario $case.Parent
+            $result = Invoke-PhpPathProbe $folder $case.Label -Unicode:$case.Unicode -ExplorerDirectory:$case.Explorer
+            Assert-NoStackProcesses $folder
+            if ($case.Unicode) {
+                # Retain the unrelated F-9 diagnostic for an actual Apache start failure.
+                Add-Content -LiteralPath (Join-Path $folder 'settings/httpd.conf') -Value "`nSimpleWampCiInvalidDirective On"
+                $negative = Run-SelfTest $folder 'unicode-diagnostic'
+                if ($negative.Code -ne 1 -or $negative.Error -notmatch 'Apache failed in a path containing non-ASCII characters') {
+                    throw 'Failed Apache start in a Unicode path did not provide the expected advice'
+                }
+                Write-Host 'PASS F-9: confirmed the Unicode-path error message with an intentionally invalid Apache template'
+            }
+            $results.Add("$($case.Label): $result")
+        } catch {
+            Write-Host "AC-9 $($case.Label): $_"
+            $results.Add("$($case.Label): FAIL (viz logy)")
+            $failed = $true
+        } finally {
+            if ($case.Explorer -and $folder) {
+                $artifacts = (New-Item -ItemType Directory -Force -Path (Join-Path $WorkDirectory 'Public Documents logs')).FullName
+                foreach ($log in 'logs/simplewamp.log','apache2/logs/php_error.log','apache2/logs/error.log','mysql/data/mysql_error.log') {
+                    $source = Join-Path $folder $log
+                    if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $artifacts }
+                }
+            }
+        }
+    }
+    Write-AC9Result (($results -join '; ') + '. PASS = HTTP mysqli, přihlášení do MariaDB a SELECT VERSION().')
+    if ($failed) { throw 'At least one AC-9 path probe failed' }
 }
 
 function Assert-NoStackProcesses([string] $Folder) {
@@ -233,6 +331,59 @@ function Assert-NoStackProcesses([string] $Folder) {
 }
 
 try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class SimpleWampCiWindow
+{
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hwnd);
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumProc callback, IntPtr param);
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr param);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, StringBuilder text,
+        uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static bool DismissPhpPathWarning(uint launcherId)
+    {
+        bool dismissed = false;
+        EnumWindows((dialog, _) =>
+        {
+            uint owner;
+            GetWindowThreadProcessId(dialog, out owner);
+            if (owner != launcherId || !IsWindowVisible(dialog)) return true;
+            var className = new StringBuilder(128);
+            GetClassName(dialog, className, className.Capacity);
+            if (className.ToString() != "#32770") return true;
+            EnumChildWindows(dialog, (child, unused) =>
+            {
+                var text = new StringBuilder(4096);
+                IntPtr ignored;
+                SendMessageTimeout(child, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out ignored); // WM_GETTEXT
+                var message = text.ToString();
+                if (!message.Contains("PHP extensions such as mysqli") || !message.Contains("spaces are fine")) return true;
+                dismissed = PostMessage(dialog, 0x0111, (IntPtr)1, IntPtr.Zero); // WM_COMMAND/IDOK
+                return false;
+            }, IntPtr.Zero);
+            return !dismissed;
+        }, IntPtr.Zero);
+        return dismissed;
+    }
+}
+'@
     # AC-3/AC-11: first headless start imports free ports into a fresh ZIP copy with a space in its path.
     $self = New-Copy 'self test'
     $currentIni = Join-Path $self 'settings/simplewamp.ini'
@@ -271,7 +422,8 @@ try {
     }
     Write-Host 'PASS AC-4: second MariaDB startup did not perform crash recovery'
 
-    Invoke-UnicodeScenario
+    $publicCopy = Join-Path (Join-Path $env:PUBLIC 'Documents') ("SimpleWAMP CI " + [Guid]::NewGuid().ToString('N'))
+    Invoke-Ac9Scenarios
 
     # AC-5: kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'
@@ -303,20 +455,6 @@ try {
     }
 
     # AC-7: one instance per folder, plus two independent live stacks at the same time.
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-
-public static class SimpleWampCiWindow
-{
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-    [DllImport("user32.dll")]
-    public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")]
-    public static extern bool IsIconic(IntPtr hwnd);
-}
-'@
     $first = New-Copy 'concurrent stack A'
     $other = New-Copy 'concurrent stack B'
     $ports = @(New-Ports 4)
@@ -379,6 +517,7 @@ public static class SimpleWampCiWindow
         $proc.Dispose()
     }
     foreach ($signal in $exitSignals) { $signal.Dispose() }
+    if ($publicCopy -and (Test-Path -LiteralPath $publicCopy)) { Remove-Item -LiteralPath $publicCopy -Recurse -Force }
 }
 
 exit 0
