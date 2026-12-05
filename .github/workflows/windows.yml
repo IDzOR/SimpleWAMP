@@ -78,7 +78,7 @@ jobs:
         if: always() && steps.package.outcome == 'success'
         shell: pwsh
         run: ./tests/test_windows.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/scenarios
-      - name: Capture actual launcher windows before and after Save at 100% DPI
+      - name: Capture real launcher windows (DPI 100/125/150/200, light/dark, en/cs, non-blank cards, F-01 auto-apply)
         if: always() && steps.package.outcome == 'success'
         shell: powershell
         run: |

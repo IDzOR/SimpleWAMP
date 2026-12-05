@@ -8,8 +8,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies 'System.Drawing' -TypeDefinition @'
 using System;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -17,7 +18,12 @@ public static class RealLauncherWindow
 {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativePoint { public int X, Y; }
+
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect bounds);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
@@ -132,7 +138,7 @@ public static class RealLauncherWindow
         IntPtr ignored;
         if (SendMessageTimeout(edit, 0x000C, IntPtr.Zero, value, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_SETTEXT
         if (SendMessageTimeout(edit, 0x0100, (IntPtr)0x0D, (IntPtr)0x001C0001, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_KEYDOWN VK_RETURN
-        SendMessageTimeout(edit, 0x0101, (IntPtr)0x0D, unchecked((IntPtr)0xC01C0001), 2, 5000, out ignored); // WM_KEYUP VK_RETURN
+        SendMessageTimeout(edit, 0x0101, (IntPtr)0x0D, new IntPtr(unchecked((int)0xC01C0001)), 2, 5000, out ignored); // WM_KEYUP VK_RETURN
         return true;
     }
 
@@ -146,6 +152,86 @@ public static class RealLauncherWindow
         IntPtr wParam = (IntPtr)((1 << 16) | (id & 0xFFFF)); // CBN_SELCHANGE
         IntPtr ignored;
         return SendMessageTimeout(parent, 0x0111, wParam, combo, 2, 5000, out ignored) != IntPtr.Zero; // WM_COMMAND
+    }
+
+    private static int Px(int units, double scale) { return (int)Math.Round(units * scale); }
+
+    private static int ColorDistance(Color a, Color b)
+    {
+        return Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+    }
+
+    private static int CountNonBackground(Bitmap bmp, int x0, int y0, int x1, int y1, Color bg)
+    {
+        int left = Math.Max(0, x0);
+        int top = Math.Max(0, y0);
+        int right = Math.Min(bmp.Width - 1, x1);
+        int bottom = Math.Min(bmp.Height - 1, y1);
+        int count = 0;
+        for (int y = top; y <= bottom; y++)
+        {
+            for (int x = left; x <= right; x++)
+            {
+                if (ColorDistance(bmp.GetPixel(x, y), bg) > 24) count++;
+            }
+        }
+        return count;
+    }
+
+    // Automated regression guard for the R3a first-start blank-server-rows bug:
+    // verifies both Apache and MariaDB cards paint text + controls, match the theme card token, and quick-action tiles render.
+    public static bool VerifyOverviewCardsNotBlank(Bitmap bmp, int clientX, int clientY, int clientW, int clientH,
+        double scale, int expectedCardRgb, int expectedPageRgb, out string report)
+    {
+        int stripH = Px(28, scale);
+        int railW = Px(52, scale);
+        int padX = Px(12, scale);
+        int padY = Px(10, scale);
+        int gap = Px(8, scale);
+        int cardH = Px(54, scale);
+        int cardX = clientX + railW + padX;
+        int cardW = Math.Max(100, (clientW - railW) - padX * 2);
+        Color expectedCard = Color.FromArgb(expectedCardRgb);
+        Color expectedPage = Color.FromArgb(expectedPageRgb);
+
+        int minText = Math.Max(30, (int)Math.Round(45 * scale * scale));
+        int minCtrl = Math.Max(60, (int)Math.Round(100 * scale * scale));
+        int minTiles = Math.Max(80, (int)Math.Round(120 * scale * scale));
+
+        int[] textCounts = new int[2];
+        int[] ctrlCounts = new int[2];
+        int[] bgDiffs = new int[2];
+        bool ok = true;
+
+        for (int i = 0; i < 2; i++)
+        {
+            int cy = clientY + stripH + padY + i * (cardH + gap);
+            Color sampleBg = bmp.GetPixel(Math.Min(bmp.Width - 1, cardX + Px(6, scale)), Math.Min(bmp.Height - 1, cy + Px(6, scale)));
+            bgDiffs[i] = ColorDistance(sampleBg, expectedCard);
+            if (bgDiffs[i] > 18) ok = false;
+
+            int textLeft = cardX + Px(46, scale);
+            int textRight = Math.Min(cardX + cardW - Px(195, scale), cardX + Px(200, scale));
+            if (textRight <= textLeft + 10) textRight = cardX + cardW / 2;
+            textCounts[i] = CountNonBackground(bmp, textLeft, cy + Px(8, scale), textRight, cy + cardH - Px(8, scale), sampleBg);
+
+            int ctrlLeft = Math.Max(textRight, cardX + cardW - Px(195, scale));
+            int ctrlRight = cardX + cardW - Px(8, scale);
+            ctrlCounts[i] = CountNonBackground(bmp, ctrlLeft, cy + Px(10, scale), ctrlRight, cy + cardH - Px(10, scale), sampleBg);
+
+            if (textCounts[i] < minText || ctrlCounts[i] < minCtrl) ok = false;
+        }
+
+        int tilesTop = clientY + stripH + padY + 2 * cardH + gap + Px(30, scale);
+        int tilesBottom = tilesTop + Px(54, scale);
+        int tilePixels = CountNonBackground(bmp, cardX, tilesTop, cardX + cardW, tilesBottom, expectedPage);
+        if (tilePixels < minTiles) ok = false;
+
+        report = string.Format(
+            "Apache(text={0}/{1}, ctrl={2}/{3}, bgDiff={4}) MariaDB(text={5}/{1}, ctrl={6}/{3}, bgDiff={7}) Tiles({8}/{9})",
+            textCounts[0], minText, ctrlCounts[0], minCtrl, bgDiffs[0],
+            textCounts[1], ctrlCounts[1], bgDiffs[1], tilePixels, minTiles);
+        return ok;
     }
 }
 '@
@@ -224,12 +310,21 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [switch] $CheckOverviewCards) {
     $rect = New-Object RealLauncherWindow+Rect
+    $client = New-Object RealLauncherWindow+Rect
+    $origin = New-Object RealLauncherWindow+NativePoint
     $dpi = [RealLauncherWindow]::GetDpiForWindow($Hwnd)
-    if ($dpi -ne 96 -or ![RealLauncherWindow]::IsWindowVisible($Hwnd) -or [RealLauncherWindow]::IsIconic($Hwnd) -or
-        ![RealLauncherWindow]::GetWindowRect($Hwnd, [ref] $rect)) {
-        throw "Expected a visible, non-minimized real window at 96 DPI, got $dpi DPI"
+    if (![RealLauncherWindow]::IsWindowVisible($Hwnd) -or [RealLauncherWindow]::IsIconic($Hwnd) -or
+        ![RealLauncherWindow]::GetWindowRect($Hwnd, [ref] $rect) -or
+        ![RealLauncherWindow]::GetClientRect($Hwnd, [ref] $client) -or
+        ![RealLauncherWindow]::ClientToScreen($Hwnd, [ref] $origin)) {
+        throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
+    }
+    $scale = $TestDpi / 100.0
+    $expectedH = [int][Math]::Round(330 * $scale)
+    if ([Math]::Abs($client.Bottom - $expectedH) -gt 24) {
+        throw "Client height $($client.Bottom) did not match expected scaled height $expectedH for test DPI $TestDpi"
     }
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
@@ -246,7 +341,20 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName) {
         }
         if ($colors.Count -lt 3) { throw 'PrintWindow returned a blank launcher client area' }
         $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
-        Write-Host "Captured $FileName ($dpi DPI, $($bitmap.Width)x$($bitmap.Height), actual launcher HWND $Hwnd)"
+        $cardInfo = ''
+        if ($CheckOverviewCards) {
+            $clientOffsetX = $origin.X - $rect.Left
+            $clientOffsetY = $origin.Y - $rect.Top
+            # Light card=#FFFFFF, page=#F4F5F7; Dark "Stredni" card=#272930, page=#1E1F24.
+            $cardRgb = if ($IsDark) { [int]0x272930 } else { [int]0xFFFFFF }
+            $pageRgb = if ($IsDark) { [int]0x1E1F24 } else { [int]0xF4F5F7 }
+            $report = ''
+            $cardsOk = [RealLauncherWindow]::VerifyOverviewCardsNotBlank($bitmap, $clientOffsetX, $clientOffsetY,
+                $client.Right, $client.Bottom, $scale, $cardRgb, $pageRgb, [ref] $report)
+            $cardInfo = " | cards: $report"
+            if (!$cardsOk) { throw "Blank or misthemed server cards detected in $FileName`: $report" }
+        }
+        Write-Host "Captured $FileName (osDpi=$dpi, testDpi=$TestDpi, win=$($bitmap.Width)x$($bitmap.Height), client=$($client.Right)x$($client.Bottom), HWND $Hwnd$cardInfo)"
     } finally { $bitmap.Dispose() }
 }
 
@@ -265,24 +373,99 @@ if ($hadPreference) {
     $oldKind = $registry.GetValueKind($preferenceName)
     $oldValue = $registry.GetValue($preferenceName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 }
-$themeFailures = [Collections.Generic.List[string]]::new()
+$oldTestDpi = $env:SIMPLEWAMP_TEST_DPI
+$failures = [Collections.Generic.List[string]]::new()
+$expectedPngs = [Collections.Generic.List[string]]::new()
 try {
+    # Part A: Real-window first-start evidence across DPI 100/125/150/200 x light/dark x en/cs + non-blank card verification.
+    $matrixDest = Join-Path $WorkDirectory 'real-matrix'
+    Expand-Archive -LiteralPath $PackageZip -DestinationPath $matrixDest
+    $matrixFolder = Join-Path $matrixDest ([IO.Path]::GetFileNameWithoutExtension($PackageZip))
+    $matrixIni = Join-Path $matrixFolder 'settings/simplewamp.ini'
+    $matrixLegacy = Join-Path $matrixFolder 'settings/usbwebserver.ini'
+    $matrixLog = Join-Path $matrixFolder 'logs/simplewamp.log'
+
     foreach ($theme in 'light','dark') {
         $isDark = $theme -eq 'dark'
         $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
-        $dest = Join-Path $WorkDirectory "real window $theme"
-        Expand-Archive -LiteralPath $PackageZip -DestinationPath $dest
-        $folder = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($PackageZip))
-        $ports = @(Get-FreePorts 4)
-        $apachePort1 = $ports[0]; $dbPort1 = $ports[1]; $apachePort2 = $ports[2]; $dbPort2 = $ports[3]
-        $ini = Join-Path $folder 'settings/simplewamp.ini'
-        if (Test-Path -LiteralPath $ini) { throw 'Expected a fresh package with no simplewamp.ini' }
-        # Import free ports on the real first start without seeding a SimpleWAMP INI.
-        [IO.File]::WriteAllText((Join-Path $folder 'settings/usbwebserver.ini'),
-            "[apache]`nport=$apachePort1`n[mysql]`nport=$dbPort1`n[algemeen]`nlang=English`n")
-        # Prepare probes for F-01 / D-R3-12 verification (default mysqli port + alternate document root).
-        $dbProbe = Join-Path $folder 'root/r3b-db-default.php'
-        [IO.File]::WriteAllText($dbProbe, @'
+        foreach ($lang in 'en','cs') {
+            $legacyLang = if ($lang -eq 'cs') { 'Czech' } else { 'English' }
+            foreach ($dpi in 100,125,150,200) {
+                $tag = "$theme-$dpi-$lang"
+                $exitId = [Guid]::NewGuid().ToString('N')
+                $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+                $proc = $null
+                try {
+                    if (Test-Path -LiteralPath $matrixIni) { Remove-Item -LiteralPath $matrixIni -Force }
+                    if (Test-Path -LiteralPath $matrixLog) { Remove-Item -LiteralPath $matrixLog -Force }
+                    $ports = @(Get-FreePorts 2)
+                    [IO.File]::WriteAllText($matrixLegacy,
+                        "[apache]`nport=$($ports[0])`n[mysql]`nport=$($ports[1])`n[algemeen]`nlang=$legacyLang`n")
+                    $env:SIMPLEWAMP_TEST_DPI = [string] $dpi
+                    $proc = Start-Process -FilePath (Join-Path $matrixFolder 'SimpleWAMP.exe') -WorkingDirectory $matrixFolder `
+                        -ArgumentList @('--ci-exit-event', $exitId) -PassThru
+                    Wait-Until "first-start launcher [$tag] and both servers" {
+                        $proc.Refresh()
+                        $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $matrixLog) -and
+                            (Select-String -LiteralPath $matrixLog -SimpleMatch "Apache: ready on 127.0.0.1:$($ports[0])" -Quiet) -and
+                            (Select-String -LiteralPath $matrixLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$($ports[1])" -Quiet)
+                    } 60
+                    $hwnd = $proc.MainWindowHandle
+                    if (!(Test-TitleTheme $hwnd $isDark)) { throw "DWM title bar theme at first start [$tag] is not $theme" }
+                    $scaleText = [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.00}', ($dpi / 100.0))
+                    if (!(Select-String -LiteralPath $matrixLog -SimpleMatch "First render scale: $scaleText" -Quiet)) {
+                        throw "Launcher log did not record expected First render scale: $scaleText [$tag]"
+                    }
+                    $outFile = Join-Path $OutputDirectory "first-start-$tag.png"
+                    Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards
+                    $expectedPngs.Add([IO.Path]::GetFileName($outFile))
+
+                    if ($dpi -eq 100 -and $lang -eq 'en') {
+                        Invoke-Button $hwnd 'Settings'
+                        Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero }
+                        $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
+                        Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
+                        $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
+
+                        Invoke-Button $hwnd 'About'
+                        Wait-Until "About page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'GitHub', $true) -ne [IntPtr]::Zero }
+                        $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
+                        Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark
+                        $expectedPngs.Add([IO.Path]::GetFileName($aboutFile))
+                    }
+
+                    if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
+                        throw "Matrix launcher [$tag] did not exit gracefully"
+                    }
+                } catch {
+                    if (Test-Path -LiteralPath $matrixLog) { Get-Content -LiteralPath $matrixLog | Write-Host }
+                    $failures.Add("matrix[$tag]: $_")
+                    Write-Host "Real-window matrix failure [$tag]: $_"
+                } finally {
+                    if ($proc) {
+                        if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
+                        $proc.Dispose()
+                    }
+                    $signal.Dispose()
+                }
+            }
+        }
+    }
+
+    # Part B: F-01 real auto-apply flow (toggle, theme, language, DB port + D-R3-12 reload, root, Apache port) + live System theme switch.
+    $env:SIMPLEWAMP_TEST_DPI = $null
+    $registry.SetValue($preferenceName, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+    $applyDest = Join-Path $WorkDirectory 'real-auto-apply'
+    Expand-Archive -LiteralPath $PackageZip -DestinationPath $applyDest
+    $folder = Join-Path $applyDest ([IO.Path]::GetFileNameWithoutExtension($PackageZip))
+    $ports = @(Get-FreePorts 4)
+    $apachePort1 = $ports[0]; $dbPort1 = $ports[1]; $apachePort2 = $ports[2]; $dbPort2 = $ports[3]
+    $ini = Join-Path $folder 'settings/simplewamp.ini'
+    if (Test-Path -LiteralPath $ini) { throw 'Expected a fresh package with no simplewamp.ini' }
+    [IO.File]::WriteAllText((Join-Path $folder 'settings/usbwebserver.ini'),
+        "[apache]`nport=$apachePort1`n[mysql]`nport=$dbPort1`n[algemeen]`nlang=English`n")
+    $dbProbe = Join-Path $folder 'root/r3b-db-default.php'
+    [IO.File]::WriteAllText($dbProbe, @'
 <?php
 header('Content-Type: application/json');
 $out = ['default_port' => (string)ini_get('mysqli.default_port'), 'version' => null, 'error' => null];
@@ -294,155 +477,156 @@ try {
 } catch (Throwable $e) { $out['error'] = $e->getMessage(); }
 echo json_encode($out);
 '@)
-        $altRoot = Join-Path $folder 'altroot'
-        [void](New-Item -ItemType Directory -Force -Path $altRoot)
-        [IO.File]::WriteAllText((Join-Path $altRoot 'r3b-root.txt'), 'R3B-ALT-ROOT-OK')
+    $altRoot = Join-Path $folder 'altroot'
+    [void](New-Item -ItemType Directory -Force -Path $altRoot)
+    [IO.File]::WriteAllText((Join-Path $altRoot 'r3b-root.txt'), 'R3B-ALT-ROOT-OK')
 
-        $exitId = [Guid]::NewGuid().ToString('N')
-        $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
-        $proc = $null
-        $log = Join-Path $folder 'logs/simplewamp.log'
-        try {
-            $proc = Start-Process -FilePath (Join-Path $folder 'SimpleWAMP.exe') -WorkingDirectory $folder `
-                -ArgumentList @('--ci-exit-event', $exitId) -PassThru
-            Wait-Until 'the real launcher and both servers to start' {
-                $proc.Refresh()
-                $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $log) -and
-                    (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort1" -Quiet) -and
-                    (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort1" -Quiet)
-            } 60
-            $hwnd = $proc.MainWindowHandle
-            if (!(Test-TitleTheme $hwnd $isDark)) { throw "System theme at first start is not $theme" }
-            Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-first-start.png")
-            $before = @(Get-ServerStartLines $log)
-            if ($before.Count -ne 2) { throw 'Expected exactly two original server starts' }
+    $exitId = [Guid]::NewGuid().ToString('N')
+    $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+    $proc = $null
+    $log = Join-Path $folder 'logs/simplewamp.log'
+    try {
+        $proc = Start-Process -FilePath (Join-Path $folder 'SimpleWAMP.exe') -WorkingDirectory $folder `
+            -ArgumentList @('--ci-exit-event', $exitId) -PassThru
+        Wait-Until 'the auto-apply launcher and both servers to start' {
+            $proc.Refresh()
+            $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $log) -and
+                (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort1" -Quiet) -and
+                (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort1" -Quiet)
+        } 60
+        $hwnd = $proc.MainWindowHandle
+        if (!(Test-TitleTheme $hwnd $false)) { throw 'System theme at auto-apply start is not light' }
+        $before = @(Get-ServerStartLines $log)
+        if ($before.Count -ne 2) { throw 'Expected exactly two original server starts' }
 
-            # Navigate to Settings via icon rail button and test auto-apply without any Save button.
-            Invoke-Button $hwnd 'Settings'
-            Invoke-Button $hwnd 'Close to tray'
-            Wait-Until 'auto-apply to persist close_to_tray=0' {
-                Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
-            }
-            Wait-Until 'Settings idle after close_to_tray toggle' {
-                [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero
-            }
-            $afterUi = @(Get-ServerStartLines $log)
-            if (($before -join "`n") -cne ($afterUi -join "`n")) { throw 'Toggling Close to tray restarted or reloaded a server' }
-
-            if (!$isDark) {
-                # F-01: Theme and Language changes must NOT restart or reload either server.
-                Set-SettingCombo $hwnd 'System' 2
-                Wait-Until 'theme=dark persisted and DWM updated' {
-                    (Select-String -LiteralPath $ini -Pattern '^theme=dark$' -Quiet) -and (Test-TitleTheme $hwnd $true)
-                }
-                Set-SettingCombo $hwnd 'Dark' 0
-                Wait-Until 'theme=system persisted and DWM restored' {
-                    (Select-String -LiteralPath $ini -Pattern '^theme=system$' -Quiet) -and (Test-TitleTheme $hwnd $false)
-                }
-                Set-SettingCombo $hwnd 'English' 1
-                Wait-Until 'language=cs persisted and Czech nav visible' {
-                    (Select-String -LiteralPath $ini -Pattern '^language=cs$' -Quiet) -and
-                    ([RealLauncherWindow]::FindVisibleButton($hwnd, ('P' + [string][char]0x0159 + 'ehled'), $true) -ne [IntPtr]::Zero)
-                }
-                Set-SettingCombo $hwnd ([string][char]0x010C + 'e' + [string][char]0x0161 + 'tina') 0
-                Wait-Until 'language=en restored and English nav visible' {
-                    (Select-String -LiteralPath $ini -Pattern '^language=en$' -Quiet) -and
-                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Overview', $true) -ne [IntPtr]::Zero)
-                }
-                $afterLook = @(Get-ServerStartLines $log)
-                if (($before -join "`n") -cne ($afterLook -join "`n")) { throw 'Changing Theme or Language restarted or reloaded a server' }
-                Write-Host 'PASS F-01: toggle, theme and language auto-apply restarted zero servers'
-
-                # F-01 + D-R3-12: MariaDB port change restarts MariaDB AND gracefully reloads Apache so mysqli.default_port updates.
-                $apacheStartsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count
-                $dbStartsBefore = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
-                $reloadsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
-                Set-SettingField $hwnd 'MariaDbPort' ([string] $dbPort2)
-                Wait-Until 'MariaDB port change applied and both services ready' {
-                    (Select-String -LiteralPath $ini -Pattern "^mariadb_port=$dbPort2$" -Quiet) -and
-                    (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2" -Quiet) -and
-                    (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBefore + 1)) -and
-                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
-                } 60
-                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne ($dbStartsBefore + 1)) {
-                    throw 'Expected MariaDB to restart with a new PID on port change'
-                }
-                if (@(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count -ne $apacheStartsBefore) {
-                    throw 'Expected Apache graceful reload (not cold restart) on MariaDB port change'
-                }
-                Wait-Until 'Apache PHP worker to observe new mysqli.default_port (D-R3-12)' {
-                    try {
-                        $json = (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-db-default.php") | ConvertFrom-Json
-                        return ($json.default_port -eq [string] $dbPort2) -and ($json.version -match 'MariaDB') -and (!$json.error)
-                    } catch { return $false }
-                } 30
-                Write-Host "PASS F-01 / D-R3-12: MariaDB moved to $dbPort2 and Apache reloaded with updated mysqli.default_port"
-
-                # F-01: DocumentRoot change gracefully reloads Apache and leaves MariaDB untouched.
-                $dbStartsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
-                $reloadsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
-                Set-SettingField $hwnd 'DocumentRoot' '{path}/altroot'
-                Wait-Until 'DocumentRoot change persisted and Apache reloaded' {
-                    (Select-String -LiteralPath $ini -Pattern '^root_directory=\{path\}/altroot$' -Quiet) -and
-                    (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBeforeRoot + 1)) -and
-                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
-                } 60
-                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
-                    throw 'DocumentRoot change unexpectedly restarted MariaDB'
-                }
-                Wait-Until 'Apache to serve content from the new DocumentRoot' {
-                    try { return (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-root.txt").Trim() -eq 'R3B-ALT-ROOT-OK' }
-                    catch { return $false }
-                } 30
-                Write-Host 'PASS F-01: DocumentRoot auto-apply reloaded Apache and served altroot without restarting MariaDB'
-
-                # F-01: Apache port change restarts Apache on new port and leaves MariaDB untouched.
-                Set-SettingField $hwnd 'ApachePort' ([string] $apachePort2)
-                Wait-Until 'Apache port change applied and serving on new port' {
-                    (Select-String -LiteralPath $ini -Pattern "^apache_port=$apachePort2$" -Quiet) -and
-                    (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort2" -Quiet) -and
-                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
-                } 60
-                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
-                    throw 'Apache port change unexpectedly restarted MariaDB'
-                }
-                if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
-                    throw 'Apache did not serve altroot on its new port'
-                }
-                Write-Host "PASS F-01: Apache moved to $apachePort2 without restarting MariaDB"
-            }
-
-            Invoke-Button $hwnd 'Overview'
-            Wait-Until 'the Overview page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
-            Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-after-apply.png")
-            if (!$isDark) {
-                $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
-                $settingResult = [IntPtr]::Zero
-                [void] [RealLauncherWindow]::SendMessageTimeout([IntPtr] 0xffff, 0x001A, [IntPtr]::Zero,
-                    'ImmersiveColorSet', 2, 1000, [ref] $settingResult)
-                Wait-Until 'a running System-theme launcher to apply dark mode' {
-                    (Test-TitleTheme $hwnd $true) -and (Select-String -LiteralPath $log -SimpleMatch 'Theme applied: dark' -Quiet)
-                }
-                Write-Host 'PASS: active System theme followed AppsUseLightTheme and ImmersiveColorSet'
-            }
-            if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
-                throw 'Real-window launcher did not exit gracefully'
-            }
-        } catch {
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
-            $themeFailures.Add("${theme}: $_")
-            Write-Host "Real-window failure [$theme]: $_"
-        } finally {
-            if ($proc) {
-                if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
-                $proc.Dispose()
-            }
-            $signal.Dispose()
+        Invoke-Button $hwnd 'Settings'
+        Invoke-Button $hwnd 'Close to tray'
+        Wait-Until 'auto-apply to persist close_to_tray=0' {
+            Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
         }
+        Wait-Until 'Settings idle after close_to_tray toggle' {
+            [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero
+        }
+        Set-SettingCombo $hwnd 'System' 2
+        Wait-Until 'theme=dark persisted and DWM updated' {
+            (Select-String -LiteralPath $ini -Pattern '^theme=dark$' -Quiet) -and (Test-TitleTheme $hwnd $true)
+        }
+        Set-SettingCombo $hwnd 'Dark' 0
+        Wait-Until 'theme=system persisted and DWM restored' {
+            (Select-String -LiteralPath $ini -Pattern '^theme=system$' -Quiet) -and (Test-TitleTheme $hwnd $false)
+        }
+        Set-SettingCombo $hwnd 'English' 1
+        Wait-Until 'language=cs persisted and Czech nav visible' {
+            (Select-String -LiteralPath $ini -Pattern '^language=cs$' -Quiet) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, ('P' + [string][char]0x0159 + 'ehled'), $true) -ne [IntPtr]::Zero)
+        }
+        Set-SettingCombo $hwnd ([string][char]0x010C + 'e' + [string][char]0x0161 + 'tina') 0
+        Wait-Until 'language=en restored and English nav visible' {
+            (Select-String -LiteralPath $ini -Pattern '^language=en$' -Quiet) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Overview', $true) -ne [IntPtr]::Zero)
+        }
+        $afterLook = @(Get-ServerStartLines $log)
+        if (($before -join "`n") -cne ($afterLook -join "`n")) { throw 'UI-only settings (toggle/theme/language) restarted or reloaded a server' }
+        Write-Host 'PASS F-01: toggle, theme and language auto-apply restarted zero servers'
+
+        # F-01 + D-R3-12: MariaDB port change restarts MariaDB AND gracefully reloads Apache.
+        $apacheStartsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count
+        $dbStartsBefore = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
+        $reloadsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
+        Set-SettingField $hwnd 'MariaDbPort' ([string] $dbPort2)
+        Wait-Until 'MariaDB port change applied and both services ready' {
+            (Select-String -LiteralPath $ini -Pattern "^mariadb_port=$dbPort2$" -Quiet) -and
+            (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2" -Quiet) -and
+            (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBefore + 1)) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+        } 60
+        if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne ($dbStartsBefore + 1)) {
+            throw 'Expected MariaDB to restart with a new PID on port change'
+        }
+        if (@(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count -ne $apacheStartsBefore) {
+            throw 'Expected Apache graceful reload (not cold restart) on MariaDB port change'
+        }
+        Wait-Until 'Apache PHP worker to observe new mysqli.default_port (D-R3-12)' {
+            try {
+                $json = (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-db-default.php") | ConvertFrom-Json
+                return ($json.default_port -eq [string] $dbPort2) -and ($json.version -match 'MariaDB') -and (!$json.error)
+            } catch { return $false }
+        } 30
+        Write-Host "PASS F-01 / D-R3-12: MariaDB moved to $dbPort2 and Apache reloaded with updated mysqli.default_port"
+
+        # F-01: DocumentRoot change gracefully reloads Apache and leaves MariaDB untouched.
+        $dbStartsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
+        $reloadsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
+        Set-SettingField $hwnd 'DocumentRoot' '{path}/altroot'
+        Wait-Until 'DocumentRoot change persisted and Apache reloaded' {
+            (Select-String -LiteralPath $ini -Pattern '^root_directory=\{path\}/altroot$' -Quiet) -and
+            (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBeforeRoot + 1)) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+        } 60
+        if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
+            throw 'DocumentRoot change unexpectedly restarted MariaDB'
+        }
+        Wait-Until 'Apache to serve content from the new DocumentRoot' {
+            try { return (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-root.txt").Trim() -eq 'R3B-ALT-ROOT-OK' }
+            catch { return $false }
+        } 30
+        Write-Host 'PASS F-01: DocumentRoot auto-apply reloaded Apache and served altroot without restarting MariaDB'
+
+        # F-01: Apache port change restarts Apache on new port and leaves MariaDB untouched.
+        Set-SettingField $hwnd 'ApachePort' ([string] $apachePort2)
+        Wait-Until 'Apache port change applied and serving on new port' {
+            (Select-String -LiteralPath $ini -Pattern "^apache_port=$apachePort2$" -Quiet) -and
+            (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort2" -Quiet) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+        } 60
+        if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
+            throw 'Apache port change unexpectedly restarted MariaDB'
+        }
+        if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
+            throw 'Apache did not serve altroot on its new port'
+        }
+        Write-Host "PASS F-01: Apache moved to $apachePort2 without restarting MariaDB"
+
+        Invoke-Button $hwnd 'Overview'
+        Wait-Until 'the Overview page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
+        $afterFile = Join-Path $OutputDirectory 'after-apply-light-100-en.png'
+        Save-WindowPng $hwnd $afterFile -TestDpi 100 -IsDark $false -CheckOverviewCards
+        $expectedPngs.Add([IO.Path]::GetFileName($afterFile))
+
+        # Runtime System theme change via ImmersiveColorSet.
+        $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $settingResult = [IntPtr]::Zero
+        [void] [RealLauncherWindow]::SendMessageTimeout([IntPtr] 0xffff, 0x001A, [IntPtr]::Zero,
+            'ImmersiveColorSet', 2, 1000, [ref] $settingResult)
+        Wait-Until 'a running System-theme launcher to apply dark mode' {
+            (Test-TitleTheme $hwnd $true) -and (Select-String -LiteralPath $log -SimpleMatch 'Theme applied: dark' -Quiet)
+        }
+        Write-Host 'PASS: active System theme followed AppsUseLightTheme and ImmersiveColorSet'
+
+        if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
+            throw 'Auto-apply launcher did not exit gracefully'
+        }
+    } catch {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
+        $failures.Add("auto-apply: $_")
+        Write-Host "Real-window auto-apply failure: $_"
+    } finally {
+        if ($proc) {
+            if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
+            $proc.Dispose()
+        }
+        $signal.Dispose()
     }
-    if ($themeFailures.Count) { throw ('Real-window checks failed: ' + ($themeFailures -join '; ')) }
-    if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File).Count -ne 4) { throw 'Expected four real-window PNGs' }
+
+    if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
+    $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
+    $wantedPngs = @($expectedPngs | Sort-Object)
+    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 21) {
+        throw "Expected 21 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
+    }
+    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 multi-DPI/theme/lang first-start + 4 Settings/About + 1 after-apply)"
 } finally {
+    $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }
     else { $registry.DeleteValue($preferenceName, $false) }
     $empty = $registry.SubKeyCount -eq 0 -and $registry.ValueCount -eq 0
