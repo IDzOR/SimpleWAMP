@@ -70,9 +70,18 @@ namespace SimpleWamp.App.Ui
             var next = Create(UiFontPolicy.DefaultFamilyPreferences, px, style);
             var previous = field;
             field = next;
-            if (target != null) target.Font = next;
-            if (previous != null && (target == null || !ReferenceEquals(target.Font, previous)))
-                previous.Dispose();
+            if (target != null)
+            {
+                target.Font = next;
+                if (previous != null && ReferenceEquals(target.Font, previous))
+                {
+                    // WinForms Control.set_Font kept 'previous' because next.Equals(previous) was true; keep it live.
+                    field = previous;
+                    next.Dispose();
+                    return;
+                }
+            }
+            previous?.Dispose();
         }
 
         // Safely updates a paint-only owned Font (never attached to Control.Font).
@@ -98,6 +107,8 @@ namespace SimpleWamp.App.Ui
             if (font == null) return false;
             try
             {
+                // Reading Height touches the native GDI+ handle (unlike Size/Unit/Style metadata), rejecting disposed Fonts.
+                if (font.Height <= 0) return false;
                 return font.Unit == GraphicsUnit.Pixel && font.Style == style && Math.Abs(font.Size - sizePx) < 0.01f;
             }
             catch (ArgumentException) { return false; }

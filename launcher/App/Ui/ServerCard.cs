@@ -81,12 +81,9 @@ namespace SimpleWamp.App.Ui
             scale = uiScale;
             text = localizer;
             BackColor = HasConflict ? theme.AmberBg : theme.Card;
-            nameFont?.Dispose();
-            subFont?.Dispose();
-            pillFont?.Dispose();
-            nameFont = DrawHelpers.MakeFont(13f, scale, FontStyle.Bold);
-            subFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Regular);
-            pillFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
+            UiFonts.ReplaceOwned(ref nameFont, 13f, scale, FontStyle.Bold);
+            UiFonts.ReplaceOwned(ref subFont, 11f, scale, FontStyle.Regular);
+            UiFonts.ReplaceOwned(ref pillFont, 11f, scale, FontStyle.Bold);
             SyncButtons();
             LayoutChildren();
             Invalidate();
@@ -250,14 +247,14 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
+            base.Dispose(disposing);
             if (disposing)
             {
-                nameFont?.Dispose();
-                subFont?.Dispose();
-                pillFont?.Dispose();
+                UiFonts.DisposeOwned(ref nameFont);
+                UiFonts.DisposeOwned(ref subFont);
+                UiFonts.DisposeOwned(ref pillFont);
                 tip.Dispose();
             }
-            base.Dispose(disposing);
         }
     }
 }

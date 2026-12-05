@@ -64,9 +64,7 @@ namespace SimpleWamp.App.Ui
         {
             theme = palette;
             scale = uiScale;
-            font?.Dispose();
-            font = DrawHelpers.MakeFont(12f, scale, FontStyle.Regular);
-            Input.Font = font;
+            UiFonts.Replace(ref font, Input, 12f, scale, FontStyle.Regular);
             Input.BackColor = theme.Field;
             Input.ForeColor = theme.Text;
             LayoutInput();
@@ -108,8 +106,8 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) font?.Dispose();
             base.Dispose(disposing);
+            if (disposing) UiFonts.DisposeOwned(ref font);
         }
     }
 }

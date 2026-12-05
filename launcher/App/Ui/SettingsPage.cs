@@ -173,12 +173,9 @@ namespace SimpleWamp.App.Ui
             scale = uiScale;
             text = localizer;
             BackColor = theme.Page;
-            sectionFont?.Dispose();
-            labelFont?.Dispose();
-            statusFont?.Dispose();
-            sectionFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
-            labelFont = DrawHelpers.MakeFont(12f, scale, FontStyle.Regular);
-            statusFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
+            UiFonts.ReplaceOwned(ref sectionFont, 11f, scale, FontStyle.Bold);
+            UiFonts.ReplaceOwned(ref labelFont, 12f, scale, FontStyle.Regular);
+            UiFonts.ReplaceOwned(ref statusFont, 11f, scale, FontStyle.Bold);
             LayoutChildren();
             Invalidate();
         }
@@ -472,13 +469,13 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
+            base.Dispose(disposing);
             if (disposing)
             {
-                sectionFont?.Dispose();
-                labelFont?.Dispose();
-                statusFont?.Dispose();
+                UiFonts.DisposeOwned(ref sectionFont);
+                UiFonts.DisposeOwned(ref labelFont);
+                UiFonts.DisposeOwned(ref statusFont);
             }
-            base.Dispose(disposing);
         }
     }
 }

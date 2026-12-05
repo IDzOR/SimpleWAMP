@@ -73,8 +73,7 @@ namespace SimpleWamp.App.Ui
             scale = uiScale;
             text = localizer;
             BackColor = theme.Page;
-            sectionFont?.Dispose();
-            sectionFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
+            UiFonts.ReplaceOwned(ref sectionFont, 11f, scale, FontStyle.Bold);
             LayoutChildren();
             Invalidate();
         }
@@ -130,8 +129,8 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) sectionFont?.Dispose();
             base.Dispose(disposing);
+            if (disposing) UiFonts.DisposeOwned(ref sectionFont);
         }
     }
 }

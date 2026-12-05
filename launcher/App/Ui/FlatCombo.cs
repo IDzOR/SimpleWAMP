@@ -25,9 +25,7 @@ namespace SimpleWamp.App.Ui
         {
             theme = palette;
             scale = uiScale;
-            font?.Dispose();
-            font = DrawHelpers.MakeFont(12f, scale, FontStyle.Regular);
-            Font = font;
+            UiFonts.Replace(ref font, this, 12f, scale, FontStyle.Regular);
             BackColor = theme.Field;
             ForeColor = theme.Text;
             // ItemHeight directly determines ComboBox rendered height (+6px native border). Keep exact 26px@100%.
@@ -85,8 +83,8 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) font?.Dispose();
             base.Dispose(disposing);
+            if (disposing) UiFonts.DisposeOwned(ref font);
         }
     }
 }

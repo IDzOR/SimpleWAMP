@@ -29,9 +29,7 @@ namespace SimpleWamp.App.Ui
         {
             theme = palette;
             scale = uiScale;
-            font?.Dispose();
-            font = DrawHelpers.MakeFont(12f, scale, FontStyle.Regular);
-            Font = font;
+            UiFonts.Replace(ref font, this, 12f, scale, FontStyle.Regular);
             Invalidate();
         }
 
@@ -86,8 +84,8 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) font?.Dispose();
             base.Dispose(disposing);
+            if (disposing) UiFonts.DisposeOwned(ref font);
         }
     }
 }

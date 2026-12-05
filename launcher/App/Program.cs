@@ -82,7 +82,7 @@ namespace SimpleWamp.App
                         if (log.WriteFailed) throw new IOException(log.WriteError);
                         if (headless) return SelfTest.RunAsync(folder, settings, apache, db, log, password).GetAwaiter().GetResult();
 
-                        InitializeWinForms();
+                        InitializeWinForms(folder, log);
                         // Opt-in integration hook: wait on a per-run event created by the test. Ordinary launches have no exit event.
                         using (var exitSignal = integrationWindow ? EventWaitHandle.OpenExisting(@"Local\SimpleWAMP.CI.Exit." + args[1]) : null)
                         using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal,
@@ -98,22 +98,42 @@ namespace SimpleWamp.App
             {
                 var message = ComponentFailure.Describe(e, folder, settings, text);
                 log?.Write("Error: " + message);
-                if (headless) Console.Error.WriteLine("Error: " + message);
-                else MessageBox.Show(message, "SimpleWAMP", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!headless) WriteCrashLog(folder, log, e);
+                if (headless || integrationWindow) Console.Error.WriteLine("Error: " + message);
+                if (integrationWindow) Console.Error.WriteLine(e.ToString());
+                if (!headless && !integrationWindow) MessageBox.Show(message, "SimpleWAMP", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }
 
-        private static void InitializeWinForms()
+        private static void InitializeWinForms(string folder, LauncherLog log)
         {
+            AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            {
+                if (args.ExceptionObject is Exception ex) WriteCrashLog(folder, log, ex);
+            };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         }
 
+        private static void WriteCrashLog(string folder, LauncherLog log, Exception e)
+        {
+            try
+            {
+                var detail = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz} Unhandled exception:{Environment.NewLine}{e}{Environment.NewLine}";
+                var logDir = Path.Combine(folder, "logs");
+                Directory.CreateDirectory(logDir);
+                File.AppendAllText(Path.Combine(logDir, "crash.log"), detail, new UTF8Encoding(false));
+                log?.Write("Crash: " + e.GetType().FullName + ": " + e.Message);
+            }
+            catch { /* Best-effort crash trace. */ }
+            try { Console.Error.WriteLine(e.ToString()); } catch { }
+        }
+
         private static int RenderScreenshots(string folder, string directory)
         {
-            InitializeWinForms();
+            InitializeWinForms(folder, null);
             Directory.CreateDirectory(directory);
             foreach (var language in new[] { "en", "cs" })
             {

@@ -1,37 +1,14 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
-using System.Linq;
 using System.Windows.Forms;
 
 namespace SimpleWamp.App.Ui
 {
     internal static class DrawHelpers
     {
-        private static readonly string FontFamilyName = PickFontFamily();
-
-        private static string PickFontFamily()
-        {
-            try
-            {
-                using (var installed = new InstalledFontCollection())
-                {
-                    var names = installed.Families.Select(f => f.Name).ToArray();
-                    foreach (var candidate in new[] { "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI" })
-                        if (names.Any(n => string.Equals(n, candidate, StringComparison.OrdinalIgnoreCase)))
-                            return candidate;
-                }
-            }
-            catch { /* Fall back to Segoe UI. */ }
-            return "Segoe UI";
-        }
-
-        internal static Font MakeFont(float pxAt100, double scale, FontStyle style = FontStyle.Regular)
-        {
-            float px = Math.Max(8f, (float)Math.Round(pxAt100 * scale));
-            return new Font(FontFamilyName, px, style, GraphicsUnit.Pixel);
-        }
+        internal static Font MakeFont(float pxAt100, double scale, FontStyle style = FontStyle.Regular) =>
+            UiFonts.CreateScaled(pxAt100, scale, style);
 
         internal static int Px(double units, double scale) => (int)Math.Round(units * scale);
 

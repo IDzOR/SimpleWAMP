@@ -37,11 +37,9 @@ namespace SimpleWamp.App.Ui
         {
             theme = palette;
             scale = uiScale;
-            font?.Dispose();
-            font = Kind == FlatButtonKind.Tile
-                ? DrawHelpers.MakeFont(11f, scale, FontStyle.Regular)
-                : DrawHelpers.MakeFont(12f, scale, Kind == FlatButtonKind.Default ? FontStyle.Regular : FontStyle.Bold);
-            Font = font;
+            float px = Kind == FlatButtonKind.Tile ? 11f : 12f;
+            FontStyle style = Kind == FlatButtonKind.Tile || Kind == FlatButtonKind.Default ? FontStyle.Regular : FontStyle.Bold;
+            UiFonts.Replace(ref font, this, px, scale, style);
             Invalidate();
         }
 
@@ -193,8 +191,8 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) font?.Dispose();
             base.Dispose(disposing);
+            if (disposing) UiFonts.DisposeOwned(ref font);
         }
     }
 }

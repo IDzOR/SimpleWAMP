@@ -62,9 +62,7 @@ namespace SimpleWamp.App.Ui
             theme = palette;
             scale = uiScale;
             BackColor = theme.AmberBg;
-            font?.Dispose();
-            font = DrawHelpers.MakeFont(11f, scale, FontStyle.Regular);
-            messageLabel.Font = font;
+            UiFonts.Replace(ref font, messageLabel, 11f, scale, FontStyle.Regular);
             messageLabel.BackColor = theme.AmberBg;
             messageLabel.ForeColor = theme.Amber;
             LayoutChildren();
@@ -96,12 +94,12 @@ namespace SimpleWamp.App.Ui
 
         protected override void Dispose(bool disposing)
         {
+            base.Dispose(disposing);
             if (disposing)
             {
-                font?.Dispose();
+                UiFonts.DisposeOwned(ref font);
                 tip.Dispose();
             }
-            base.Dispose(disposing);
         }
     }
 }
