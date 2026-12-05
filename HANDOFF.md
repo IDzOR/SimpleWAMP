@@ -1,6 +1,14 @@
 # HANDOFF – SimpleWAMP
 
-Aktualizováno: 5. 12. 2026 (plánovací relace, Opus 5.5). Další relace: **koordinátor na výchozím Sonnetu 5.5** (rozhodnutí uživatele Q-5).
+Aktualizováno: 5. 12. 2026 (konec R1; předtím plánovací relace, Opus 5.5). Další relace: **koordinátor na výchozím Sonnetu 5.5** (rozhodnutí uživatele Q-5).
+
+## Stav po R1 (5. 12. 2026) – HEAD `c9586f6` na `main` = `origin/main`
+- R1 hotov, schválen reviewem (Opus 5.5) a **prošel Windows CI** (`windows-latest`, run 47529117039): AC-3, AC-4, AC-5, AC-7, AC-11 a F-10 (špatné/prázdné heslo selže) ověřeny na skutečném Windows. Nová cesta: `launcher/{Core,App,Tests}`, `build/`, `.github/workflows/`.
+- Rozhodnutí uživatele Q-R1-1 (D-8 × AC-11): balík je bez `settings/simplewamp.ini`; první start importuje `usbwebserver.ini`, jinak vytvoří výchozí.
+- Nález z CI: Windows `mariadb-install-db.exe` nechává u root účtů alternativní `gssapi` a roli `PUBLIC` + DB `test` (libovolné heslo projde). `build.py` to po instalaci zabezpečí (R1a2); hesla `usbw`.
+- Správa kola: `runs/R1/` (BRIEFy, ADDENDUM-1..3, reporty dev/tester/review) je mimo git a zůstává na disku.
+- **Do R2 (odložené):** T2-02 `tests/test_linux.py` hledá `mariadb_linux` (nový režim `mariadb_linux-<digest>`); T2-01 cache `cacert.pem` při změně CA; T2-03/04 `{rootdir}`; ANSI šablony a neošetřené I/O při startu (T-02/T-03); test ANSI fallbacku legacy INI; N-01 diagnostika `mysql.user` bez sloupce alternativní autentizace; N-02 `PUBLIC` mazán přímo v tabulkách (jen 11.4.14); N-03 mutace hardeningu; R-12 scénář AC-7 po přidání „zavřít do trayi“ (CloseMainWindow); R-03 heslo v příkazové řádce samotestu.
+- **R2 (GUI):** F-6, F-7, F-9, motivy a DPI, ikony; AC-6, AC-9, AC-10 + ruční checklist. Trasy beze změny; Antigravity Claude kvóta se resetuje cca 17:52 SEČ (reviewer buď `reviewer`, nebo `reviewer-opus`, zeptat se uživatele).
 
 ## Co je SimpleWAMP
 Přenosný all-in-one vývojový balík Apache + PHP + MariaDB + phpMyAdmin pro Windows po vzoru
