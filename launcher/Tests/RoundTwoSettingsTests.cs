@@ -121,6 +121,24 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
+        public void SavingAnUnchangedDefaultRootKeepsTheIniPortable()
+        {
+            using var pkg = new TempPackage();
+            MakeTemplates(pkg);
+            Directory.CreateDirectory(pkg.PathFor("root"));
+            var settings = LauncherSettings.LoadOrImport(pkg.Folder);
+            Assert.Equal("{path}/root", settings.RootDirectory);
+            Assert.True(Configuration.TryStoreExistingRoot(pkg.Folder, settings.RootDirectory, out var stored));
+            settings.RootDirectory = stored;
+            settings.ApachePort = 8022;
+            Configuration.Save(pkg.Folder, settings);
+
+            Assert.Equal("{path}/root", Ini.Read(pkg.PathFor("settings/simplewamp.ini")).Get("launcher", "root_directory"));
+            Assert.Equal(8022, LauncherSettings.LoadOrImport(pkg.Folder).ApachePort);
+            Assert.False(Configuration.TryStoreExistingRoot(pkg.Folder, "{path}/missing", out _));
+        }
+
+        [Fact]
         public void SaveDoesNotOverwriteIniOrConfigsWhenOutputCannotBeWritten()
         {
             using var pkg = new TempPackage();

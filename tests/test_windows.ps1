@@ -39,6 +39,22 @@ function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seco
     throw "Timed out waiting for $Description"
 }
 
+function Get-LoggedWindowHandle([string] $Log, [string] $State) {
+    $entry = Select-String -LiteralPath $Log -Pattern ("{0}: .*; HWND=0x([0-9A-F]+);" -f [regex]::Escape($State)) |
+        Select-Object -Last 1
+    if ($entry) { return [IntPtr][Convert]::ToInt64($entry.Matches[0].Groups[1].Value, 16) }
+    return [IntPtr]::Zero
+}
+
+function Test-LauncherWindow([IntPtr] $Hwnd, [int] $LauncherId, [bool] $Shown) {
+    [uint32] $ownerId = 0
+    if ($Hwnd -eq [IntPtr]::Zero -or
+        [SimpleWampCiWindow]::GetWindowThreadProcessId($Hwnd, [ref] $ownerId) -eq 0 -or
+        $ownerId -ne $LauncherId) { return $false }
+    if (!$Shown) { return -not [SimpleWampCiWindow]::IsWindowVisible($Hwnd) }
+    return [SimpleWampCiWindow]::IsWindowVisible($Hwnd) -and -not [SimpleWampCiWindow]::IsIconic($Hwnd)
+}
+
 function Start-Launcher([string] $Folder, [string] $ExitId) {
     # The configured working directory is intentionally not the package path.
     $options = @{ FilePath = (Join-Path $Folder 'SimpleWAMP.exe'); PassThru = $true }
@@ -268,6 +284,20 @@ try {
     }
 
     # AC-7: one instance per folder, plus two independent live stacks at the same time.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class SimpleWampCiWindow
+{
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hwnd);
+}
+'@
     $first = New-Copy 'concurrent stack A'
     $other = New-Copy 'concurrent stack B'
     $ports = @(New-Ports 4)
@@ -277,17 +307,30 @@ try {
     $exitA = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitIdA")
     $exitSignals.Add($exitA)
     $a = Start-Launcher $first $exitIdA
-    Wait-StackReady $first $ports[0] $ports[1]
-    if (!(Select-String -LiteralPath (Join-Path $first 'logs/simplewamp.log') -SimpleMatch 'Started minimized to the tray' -Quiet)) {
-        throw 'Stack A did not start minimized to the tray'
+    $activationLog = Join-Path $first 'logs/simplewamp.log'
+    try {
+        Wait-StackReady $first $ports[0] $ports[1]
+        $hiddenHwnd = Get-LoggedWindowHandle $activationLog 'Started minimized to the tray'
+        if (!(Test-LauncherWindow $hiddenHwnd $a.Id $false)) { throw 'Stack A did not start with its window hidden' }
+        $duplicate = Start-Launcher $first
+        if (!$duplicate.WaitForExit(15000) -or $duplicate.ExitCode -ne 0 -or $a.HasExited) { throw 'Duplicate did not exit without replacing the first launcher' }
+        $same = @(Get-StackProcesses $first | Where-Object Name -eq 'SimpleWAMP.exe')
+        if ($same.Count -ne 1 -or $same[0].ProcessId -ne $a.Id) { throw 'Expected exactly the original launcher' }
+        # Focus can be denied on a hosted desktop. Independently query the actual HWND of the
+        # original launcher: showing the window is required, receiving the event alone is not enough.
+        Wait-Until 'the existing window to become visible and non-minimized' {
+            $hwnd = Get-LoggedWindowHandle $activationLog 'Activation post-state'
+            Test-LauncherWindow $hwnd $a.Id $true
+        } 10
+    } catch {
+        Write-Host "AC-7 diagnostics for stack A (PID $($a.Id)):"
+        if (Test-Path -LiteralPath $activationLog) {
+            Get-Content -LiteralPath $activationLog -ErrorAction Continue | Write-Host
+        } else {
+            Write-Host "No launcher log at $activationLog"
+        }
+        throw
     }
-    $duplicate = Start-Launcher $first
-    if (!$duplicate.WaitForExit(15000) -or $duplicate.ExitCode -ne 0 -or $a.HasExited) { throw 'Duplicate did not exit without replacing the first launcher' }
-    $same = @(Get-StackProcesses $first | Where-Object Name -eq 'SimpleWAMP.exe')
-    if ($same.Count -ne 1 -or $same[0].ProcessId -ne $a.Id) { throw 'Expected exactly the original launcher' }
-    Wait-Until 'the existing window to receive activation' {
-        Select-String -LiteralPath (Join-Path $first 'logs/simplewamp.log') -SimpleMatch 'Activated existing window' -Quiet
-    } 10
     $exitIdB = [Guid]::NewGuid().ToString('N')
     $exitB = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitIdB")
     $exitSignals.Add($exitB)

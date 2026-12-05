@@ -16,8 +16,8 @@ namespace SimpleWamp.App
         internal Color Border => ColorOf(0xafbdd0, 0x54647a);
         internal Color Selected => ColorOf(0xd6e6ff, 0x233d61);
         internal Color Accent => ColorOf(0x234f97, 0xa8caff);
-        internal Color Primary => ColorOf(0x234f97, 0xa8caff);
-        internal Color PrimaryText => ColorOf(0xffffff, 0x10213e);
+        internal Color Primary => ColorOf(0x234f97, 0x335b91);
+        internal Color PrimaryText => ColorOf(0xffffff, 0xe9eff9);
         internal Color Green => ColorOf(0x177449, 0x67dc9b);
         internal Color Amber => ColorOf(0x875b00, 0xf3cb72);
         internal Color Red => ColorOf(0xb72d45, 0xff8d9d);

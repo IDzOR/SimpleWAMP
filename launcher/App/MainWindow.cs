@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,7 +34,7 @@ namespace SimpleWamp.App
         private ContextMenuStrip trayMenu, logs;
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
-        private bool closing, forceExit, canClose, waitingToHide, resourcesDisposed;
+        private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
         internal int ExitCode { get; private set; }
 
@@ -73,21 +74,13 @@ namespace SimpleWamp.App
                 AutoScaleDimensions = new SizeF(96, 96);
                 AutoScaleMode = AutoScaleMode.Dpi;
                 MinimumSize = new Size(592, 438);
-                waitingToHide = settings.StartMinimized;
-                if (waitingToHide)
-                {
-                    ShowInTaskbar = false;
-                    WindowState = FormWindowState.Minimized;
-                }
             }
             ClientSize = new Size(Px(640), Px(474));
             RebuildView(Page.General);
             ResumeLayout(true);
             if (!Preview)
             {
-                tray.Visible = true;
                 timer.Tick += (_, __) => RefreshStatus();
-                Shown += (_, __) => StartWindow();
                 FormClosing += StopBeforeClose;
                 RefreshStatus();
             }
@@ -95,7 +88,32 @@ namespace SimpleWamp.App
 
         private bool Preview => previewScale != 0;
         private int Px(int units) => (int)Math.Round(units * (Preview ? previewScale : 1));
-        protected override bool ShowWithoutActivation => Preview || waitingToHide;
+        protected override bool ShowWithoutActivation => Preview;
+
+        internal void Run()
+        {
+            using (var context = new ApplicationContext())
+            {
+                // Application.Run(Form) always shows its main form at startup. Bind the lifetime
+                // to this form after the pump starts, without showing it if starting in the tray.
+                Application.Idle += Start;
+                try { Application.Run(context); }
+                finally { Application.Idle -= Start; }
+
+                void Start(object sender, EventArgs e)
+                {
+                    Application.Idle -= Start;
+                    context.MainForm = this;
+                    if (!settings.StartMinimized) Show();
+                    else
+                    {
+                        if (!IsHandleCreated) CreateHandle();
+                        LogWindowState("Started minimized to the tray");
+                    }
+                    StartWindow();
+                }
+            }
+        }
 
         internal void RenderPages(string directory, int percent)
         {
@@ -175,19 +193,15 @@ namespace SimpleWamp.App
 
         private void StartWindow()
         {
-            if (waitingToHide)
+            var ui = SynchronizationContext.Current;
+            activationWait = Watch(ui, activation, () =>
             {
-                Hide();
-                waitingToHide = false;
-                log.Write("Started minimized to the tray");
-            }
-            activationWait = Watch(activation, () =>
-            {
-                if (closing) return;
-                ShowWindow();
-                if (Visible && WindowState == FormWindowState.Normal) log.Write("Activated existing window");
-            });
-            if (testExit != null) testExitWait = Watch(testExit, Exit);
+                log.Write("Activation UI callback entered");
+                try { ShowWindow(); }
+                finally { LogWindowState("Activation post-state"); }
+            }, traceActivation: true);
+            if (testExit != null) testExitWait = Watch(ui, testExit, Exit);
+            tray.Visible = true;
             timer.Start();
             BeginOperation(async () =>
             {
@@ -199,21 +213,45 @@ namespace SimpleWamp.App
             });
         }
 
-        private RegisteredWaitHandle Watch(EventWaitHandle signal, Action callback) =>
-            ThreadPool.RegisterWaitForSingleObject(signal, (_, __) =>
+        private RegisteredWaitHandle Watch(SynchronizationContext ui, EventWaitHandle signal, Action callback,
+            bool traceActivation = false) => ThreadPool.RegisterWaitForSingleObject(signal, (_, __) =>
             {
-                try { BeginInvoke(callback); }
-                catch (InvalidOperationException) { /* The form was closed while the event arrived. */ }
+                if (traceActivation) log.Write("Activation signal received");
+                try { ui.Post(_ => { if (!IsDisposed) callback(); }, null); }
+                catch (InvalidOperationException e)
+                {
+                    if (traceActivation) log.Write("Activation UI dispatch failed: " + e.Message);
+                }
             }, null, Timeout.Infinite, false);
+
+        private void LogWindowState(string label)
+        {
+            var created = IsHandleCreated;
+            var hwnd = created ? Handle : IntPtr.Zero;
+            log.Write($"{label}: Visible={Visible}; WindowState={WindowState}; ShowInTaskbar={ShowInTaskbar}; " +
+                $"Handle created={created}; HWND=0x{hwnd.ToInt64():X}; NativeVisible={IsWindowVisible(hwnd)}; Iconic={IsIconic(hwnd)}");
+        }
 
         private void ShowWindow()
         {
             if (closing) return;
-            ShowInTaskbar = true;
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Show();
-            Activate();
+            var hwnd = Handle;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            // Restore the native window even if WinForms' managed state is out of sync.
+            if (IsIconic(hwnd)) NativeShowWindow(hwnd, 9); // SW_RESTORE
+            else if (!IsWindowVisible(hwnd)) NativeShowWindow(hwnd, 5); // SW_SHOW
+            Activate(); // Foreground focus is best-effort; visibility does not depend on it.
         }
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll", EntryPoint = "ShowWindow")]
+        private static extern bool NativeShowWindow(IntPtr hwnd, int command);
 
         private string Localhost => "http://localhost:" + settings.ApachePort.ToString(CultureInfo.InvariantCulture) + "/";
 

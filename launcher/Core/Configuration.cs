@@ -46,6 +46,13 @@ namespace SimpleWamp.Core
             return trimmed.Length == 0 || Regex.IsMatch(trimmed, @"^[A-Za-z]:$") ? root : trimmed;
         }
 
+        public static bool TryStoreExistingRoot(string folder, string rootDirectory, out string stored)
+        {
+            var resolved = ResolveRoot(folder, rootDirectory);
+            stored = Directory.Exists(resolved) ? StoreRoot(folder, resolved) : null;
+            return stored != null;
+        }
+
         public static string StoreRoot(string folder, string selection)
         {
             var package = Path.GetFullPath(folder).Replace('\\', '/').TrimEnd('/');

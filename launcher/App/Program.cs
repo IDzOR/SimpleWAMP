@@ -76,7 +76,7 @@ namespace SimpleWamp.App
                         using (var exitSignal = integrationWindow ? EventWaitHandle.OpenExisting(@"Local\SimpleWAMP.CI.Exit." + args[1]) : null)
                         using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal))
                         {
-                            Application.Run(window);
+                            window.Run();
                             return window.ExitCode;
                         }
                     }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
-using System.IO;
 using System.Windows.Forms;
 using SimpleWamp.Core;
 
@@ -104,7 +103,7 @@ namespace SimpleWamp.App
             apachePort.Width = databasePort.Width = Px(102);
             AddField("ApachePort", apachePort, 0);
             AddField("MySqlPort", databasePort, 1);
-            root.Text = Configuration.ResolveRoot(folder, settings.RootDirectory);
+            root.Text = settings.RootDirectory;
             var picker = Grid(2, 1);
             picker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             picker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Px(108)));
@@ -176,12 +175,13 @@ namespace SimpleWamp.App
         {
             result = null;
             var key = LauncherSettings.ValidatePorts(apachePort.Text, databasePort.Text, out int a, out int b);
-            if (key == null && !Directory.Exists(root.Text)) key = "InvalidRoot";
+            string storedRoot = null;
+            if (key == null && !Configuration.TryStoreExistingRoot(folder, root.Text, out storedRoot)) key = "InvalidRoot";
             error = key == null ? null : text.Get(key);
             if (error != null) return false;
             result = new LauncherSettings
             {
-                ApachePort = a, MariaDbPort = b, RootDirectory = Configuration.StoreRoot(folder, root.Text),
+                ApachePort = a, MariaDbPort = b, RootDirectory = storedRoot,
                 Language = languages[language.SelectedIndex], Theme = ThemeValues[theme.SelectedIndex],
                 OpenBrowser = browser.Checked, StartMinimized = minimized.Checked, CloseToTray = closeToTray.Checked, AutoStart = autoStart.Checked
             };
@@ -330,8 +330,13 @@ namespace SimpleWamp.App
 
         private void Browse()
         {
-            using (var picker = new FolderBrowserDialog { Description = text.Get("DocumentRoot"), SelectedPath = root.Text })
-                if (picker.ShowDialog(FindForm()) == DialogResult.OK) root.Text = picker.SelectedPath;
+            using (var picker = new FolderBrowserDialog
+            {
+                Description = text.Get("DocumentRoot"),
+                SelectedPath = Configuration.ResolveRoot(folder, root.Text)
+            })
+                if (picker.ShowDialog(FindForm()) == DialogResult.OK)
+                    root.Text = Configuration.StoreRoot(folder, picker.SelectedPath);
         }
 
         private void ConfigureCombo(ComboBox box)
