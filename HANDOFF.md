@@ -1,6 +1,13 @@
 # HANDOFF – SimpleWAMP
 
-Aktualizováno: 5. 12. 2026 (konec R1; předtím plánovací relace, Opus 5.5). Další relace: **koordinátor na výchozím Sonnetu 5.5** (rozhodnutí uživatele Q-5).
+Aktualizováno: 5. 12. 2026 (konec R2). Další relace: **koordinátor na výchozím Sonnetu 5.5** (rozhodnutí uživatele Q-5).
+
+## Stav po R2 (5. 12. 2026) – HEAD `52c74c2` na `main` (+ commit s touto aktualizací)
+- R2 (GUI, tray, motivy, DPI, ikony, i18n cs/en, odložené body z R1) schváleno reviewem (Opus 5.5, `reviewer-opus`) a **zelené ve Windows CI** (run 47539106028): AC-3/4/5/7/9/11, F-9, F-10, 7 příkazů tray, 36 screenshotů (en+cs, simulované DPI). AC-9: cesta `Složka Čeština` funguje (zapsáno v README). AC-7 diagnostika aktivace okna z traye v logu CI.
+- **Ručně zbývá uživateli:** AC-6 (hláška obsazeného portu v GUI) a AC-10 (skutečné DPI 100/150/200 %, motivy) podle `docs/MANUAL-CHECKLIST.md` (výsledkovou tabulku vložit zpět do chatu). Balík ke stažení = artefakt `SimpleWAMP-Windows` z posledního běhu Windows workflow na `main`.
+- Testy: 73 unit, 13 build, test_linux 11/11 (nový i legacy).
+- Trasy: reviewer běžel přes `reviewer-opus` (anthropic), protože Antigravity skupina Claude/GPT měla 5h okno na 0 % (`agy --print /usage`, ne Gemini skupina).
+- **R3 (odloženo):** restart DB při každém Uložit (doslovné F-6 – otázka na uživatele); kontrola volného portu před zastavením; ladné zastavení i při neošetřené výjimce (ThrowException→kill bez F-3); bílé okraje/šipky nativních prvků v tmavém režimu; testovatelná orchestrace `SaveAsync` do Core; vypnutí Windows při běžících serverech; M35 guard jazykového kódu; drobnosti checklistu (D-09 spuštění exe, D-10 umístění logu), D-14 zalomení popisku při 100 %, D-15 test počtu screenshotů; R-04, R-05, N-02, N-04.
 
 ## Stav po R1 (5. 12. 2026) – HEAD `c9586f6` na `main` = `origin/main`
 - R1 hotov, schválen reviewem (Opus 5.5) a **prošel Windows CI** (`windows-latest`, run 47529117039): AC-3, AC-4, AC-5, AC-7, AC-11 a F-10 (špatné/prázdné heslo selže) ověřeny na skutečném Windows. Nová cesta: `launcher/{Core,App,Tests}`, `build/`, `.github/workflows/`.
