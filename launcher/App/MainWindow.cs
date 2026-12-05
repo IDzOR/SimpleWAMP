@@ -17,7 +17,7 @@ namespace SimpleWamp.App
 {
     internal sealed class MainWindow : Form
     {
-        private readonly string folder, phpFolder;
+        private readonly string folder, phpFolder, phpWarning;
         private LauncherSettings settings;
         private Localizer text;
         private readonly LauncherLog log;
@@ -41,10 +41,12 @@ namespace SimpleWamp.App
 
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
             ServerController apache, ServerController db, EventWaitHandle activation,
-            IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0, string phpFolder = null)
+            IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0,
+            string phpFolder = null, string phpWarning = null)
         {
             this.folder = folder;
             this.phpFolder = phpFolder;
+            this.phpWarning = phpWarning;
             this.settings = settings;
             this.text = text;
             this.log = log;
@@ -234,7 +236,16 @@ namespace SimpleWamp.App
             {
                 foreach (string message in startupWarnings)
                     MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                if (settings.AutoStart) await StartBothAsync();
+                try
+                {
+                    if (settings.AutoStart) await StartBothAsync();
+                }
+                finally
+                {
+                    // A missing PHP alias is advisory: never gate auto-start on dismissing this dialog.
+                    if (!closing && phpWarning != null)
+                        MessageBox.Show(Visible ? this : null, phpWarning, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
                 if (!closing && settings.OpenBrowser && (!settings.AutoStart || apache.Status() == ServerStatus.Running))
                     OpenWithShell(Localhost);
             });

@@ -22,6 +22,18 @@ namespace SimpleWamp.Core
             return false;
         }
 
+        // Null means render the original configuration, not a partially usable alias.
+        public static string SelectPhpFolder(string folder, Func<string> shortPath, Func<string> junctionPath)
+        {
+            if (!NeedsPhpShortPath(folder)) return null;
+            var alias = shortPath();
+            if (IsAsciiPath(alias)) return alias;
+            alias = junctionPath();
+            return IsAsciiPath(alias) ? alias : null;
+        }
+
+        private static bool IsAsciiPath(string path) => !string.IsNullOrEmpty(path) && !NeedsPhpShortPath(path);
+
         public static string Render(string template, string folder, LauncherSettings settings, int port) =>
             Render(template, folder, settings, port, folder);
 

@@ -74,6 +74,10 @@ jobs:
           name: ui-screenshots
           path: ci-output/ui-screenshots/*.png
           if-no-files-found: warn
+      - name: Test the packaged launcher and run DB diagnostic (AC-3, AC-4, AC-5, AC-7, AC-9, AC-11)
+        if: always() && steps.package.outcome == 'success'
+        shell: pwsh
+        run: ./tests/test_windows.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/scenarios
       - name: Capture actual launcher windows before and after Save at 100% DPI
         if: always() && steps.package.outcome == 'success'
         shell: powershell
@@ -86,10 +90,6 @@ jobs:
           name: ui-real
           path: ci-output/ui-real/*.png
           if-no-files-found: warn
-      - name: Test the packaged launcher and run DB diagnostic (AC-3, AC-4, AC-5, AC-7, AC-9, AC-11)
-        if: always() && steps.package.outcome == 'success'
-        shell: pwsh
-        run: ./tests/test_windows.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/scenarios
       - name: Upload AC-9 result and rendered README
         if: always()
         uses: actions/upload-artifact@v4

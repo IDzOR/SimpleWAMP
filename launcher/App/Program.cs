@@ -59,8 +59,11 @@ namespace SimpleWamp.App
                     var warnings = new List<string>();
                     if (ansiIni != null) Warn("AnsiSettings", ansiIni);
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));
-                    string phpFolder = PhpPath.GetAlias(folder, log, () => Warn("PhpPathUnavailable", folder));
-                    Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpFolder);
+                    // Outlive both server controllers so Apache can use the alias until it stops.
+                    using var phpPath = new PhpPath(folder, log);
+                    string phpWarning = phpPath.Unavailable ? text.Format("PhpPathUnavailable", folder) : null;
+                    if (phpWarning != null) log.Write("Warning: " + phpWarning);
+                    Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpPath.Alias);
 
                     void Warn(string key, string path)
                     {
@@ -79,7 +82,8 @@ namespace SimpleWamp.App
                         InitializeWinForms();
                         // Opt-in integration hook: wait on a per-run event created by the test. Ordinary launches have no exit event.
                         using (var exitSignal = integrationWindow ? EventWaitHandle.OpenExisting(@"Local\SimpleWAMP.CI.Exit." + args[1]) : null)
-                        using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal, phpFolder: phpFolder))
+                        using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal,
+                            phpFolder: phpPath.Alias, phpWarning: phpWarning))
                         {
                             window.Run();
                             return window.ExitCode;

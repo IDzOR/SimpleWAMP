@@ -1,4 +1,4 @@
-# Run with Windows PowerShell 5.1 for the desktop .NET Framework UI Automation assemblies.
+# Run with Windows PowerShell 5.1 for desktop System.Drawing and the native HWND capture.
 param(
     [Parameter(Mandatory)] [string] $PackageZip,
     [Parameter(Mandatory)] [string] $WorkDirectory,
@@ -7,10 +7,11 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class RealLauncherWindow
 {
@@ -25,6 +26,51 @@ public static class RealLauncherWindow
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, string preference,
         uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, EnumProc callback, IntPtr param);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, StringBuilder text,
+        uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
+
+    public static IntPtr FindVisibleButton(IntPtr window, string name, bool enabled)
+    {
+        uint owner;
+        if (GetWindowThreadProcessId(window, out owner) == 0) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(window, (child, _) =>
+        {
+            uint pid;
+            if (GetWindowThreadProcessId(child, out pid) == 0 || pid != owner ||
+                !IsWindowVisible(child) || (enabled && !IsWindowEnabled(child))) return true;
+            var className = new StringBuilder(128);
+            GetClassName(child, className, className.Capacity);
+            if (!className.ToString().StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase)) return true;
+            var caption = new StringBuilder(256);
+            IntPtr ignored;
+            if (SendMessageTimeout(child, 0x000D, (IntPtr)caption.Capacity, caption, 2, 1000, out ignored) != IntPtr.Zero &&
+                caption.ToString() == name) // WM_GETTEXT
+            {
+                found = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static bool ClickButton(IntPtr button)
+    {
+        // WinForms ButtonBase handles BM_CLICK for flat/owner-drawn controls too.
+        IntPtr ignored;
+        return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, IntPtr.Zero, 2, 5000, out ignored) != IntPtr.Zero;
+    }
 }
 '@
 
@@ -52,17 +98,13 @@ function Get-FreePorts {
     } finally { $one.Stop(); $two.Stop() }
 }
 
-function Get-Button([IntPtr] $Hwnd, [string] $Name) {
-    $window = [Windows.Automation.AutomationElement]::FromHandle($Hwnd)
-    $byName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
-    $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $byName)
-    if (!$button) { throw "Could not find launcher control '$Name' via UI Automation" }
-    return $button
-}
-
 function Invoke-Button([IntPtr] $Hwnd, [string] $Name) {
-    $button = Get-Button $Hwnd $Name
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-Until "visible enabled '$Name' button" { [RealLauncherWindow]::FindVisibleButton($Hwnd, $Name, $true) -ne [IntPtr]::Zero }
+    $button = [RealLauncherWindow]::FindVisibleButton($Hwnd, $Name, $true)
+    if ($button -eq [IntPtr]::Zero -or ![RealLauncherWindow]::ClickButton($button)) {
+        throw "Could not send BM_CLICK to '$Name' (HWND $button)"
+    }
+    Write-Host "Sent BM_CLICK to '$Name' (HWND $button)"
 }
 
 function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
@@ -113,6 +155,7 @@ if ($hadPreference) {
     $oldKind = $registry.GetValueKind($preferenceName)
     $oldValue = $registry.GetValue($preferenceName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 }
+$themeFailures = [Collections.Generic.List[string]]::new()
 try {
     foreach ($theme in 'light','dark') {
         $isDark = $theme -eq 'dark'
@@ -145,17 +188,16 @@ try {
             $before = @(Get-ServerStartLines $log)
             if ($before.Count -ne 2) { throw 'Expected exactly two original server starts' }
             Invoke-Button $hwnd 'Settings'
-            $closeOption = Get-Button $hwnd 'Close to the tray'
-            $closeOption.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Invoke-Button $hwnd 'Close to the tray'
             Invoke-Button $hwnd 'Save'
             Wait-Until 'Save to persist the changed close-to-tray option' {
                 Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
             }
-            Wait-Until 'the Save operation to complete' { (Get-Button $hwnd 'Save').Current.IsEnabled }
+            Wait-Until 'the Save operation to complete' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Save', $true) -ne [IntPtr]::Zero }
             $after = @(Get-ServerStartLines $log)
             if (($before -join "`n") -cne ($after -join "`n")) { throw 'A UI-only Save restarted or reloaded a server' }
             Invoke-Button $hwnd 'General'
-            Wait-Until 'the General page to be visible' { !(Get-Button $hwnd 'Open localhost').Current.IsOffscreen }
+            Wait-Until 'the General page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
             Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-after-save.png")
             if (!$isDark) {
                 $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
@@ -172,7 +214,8 @@ try {
             }
         } catch {
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
-            throw
+            $themeFailures.Add("${theme}: $_")
+            Write-Host "Real-window failure [$theme]: $_"
         } finally {
             if ($proc) {
                 if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
@@ -181,6 +224,7 @@ try {
             $signal.Dispose()
         }
     }
+    if ($themeFailures.Count) { throw ('Real-window checks failed: ' + ($themeFailures -join '; ')) }
     if (@(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File).Count -ne 4) { throw 'Expected four real-window PNGs' }
 } finally {
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }

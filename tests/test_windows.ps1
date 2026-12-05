@@ -208,12 +208,15 @@ function Get-PhpStartupWarnings([string] $Folder) {
     }
 }
 
-function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory) {
+function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
+    [string] $ExpectedMechanism = '') {
     $ports = @(New-Ports 2)
     Set-Ports $Folder $ports[0] $ports[1]
     $probe = Join-Path $Folder 'root/r3-ci-mysqli.php'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
     $exitId = [Guid]::NewGuid().ToString('N')
+    # Distinguish the target even if a different live copy has its own probe at the same relative path.
+    Add-Content -LiteralPath $probe -Encoding utf8NoBOM -Value "// CI copy: $exitId"
     $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
     $exitSignals.Add($signal)
     $cwd = if ($ExplorerDirectory) { $Folder } else { $WorkDirectory }
@@ -221,19 +224,45 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
     $launcherLog = Join-Path $Folder 'logs/simplewamp.log'
     $reply = $null
     $noAlias = $false
+    $phpAlias = $null
+    $junction = $null
+    $createdJunction = $false
+    $warning = [IntPtr]::Zero
+    $mechanism = 'original'
     try {
         if ($Unicode) {
-            Wait-Until 'the PHP short path decision' {
+            $decisionPattern = 'PHP: using ASCII (8\.3 package path|junction \((created|reused)\)): (.+)$|PHP: no ASCII 8\.3 or junction path available; keeping original paths'
+            Wait-Until 'the PHP alias decision' {
                 (Test-Path -LiteralPath $launcherLog) -and
-                (Select-String -LiteralPath $launcherLog -Pattern 'PHP: using ASCII 8\.3 package path|PHP: no ASCII 8\.3 package path available' -Quiet)
+                (Select-String -LiteralPath $launcherLog -Pattern $decisionPattern -Quiet)
             }
-            $noAlias = Select-String -LiteralPath $launcherLog -SimpleMatch 'PHP: no ASCII 8.3 package path available' -Quiet
-            if ($noAlias) {
-                # Assert the real localized GUI warning; dismiss only this specific dialog owned by this launcher.
-                Wait-Until 'the PHP 8.3 warning dialog' { [SimpleWampCiWindow]::DismissPhpPathWarning($proc.Id) } 15
+            $decision = (Select-String -LiteralPath $launcherLog -Pattern $decisionPattern | Select-Object -Last 1).Matches[0]
+            Select-String -LiteralPath $launcherLog -SimpleMatch ' PHP: ' | ForEach-Object { Write-Host $_.Line }
+            $noAlias = !$decision.Groups[1].Success
+            if ($noAlias) { $mechanism = 'original; alias nedostupný' }
+            else {
+                $phpAlias = $decision.Groups[3].Value
+                $mechanism = $decision.Groups[1].Value
+                if ($decision.Groups[2].Success) {
+                    $junction = $phpAlias
+                    $createdJunction = $decision.Groups[2].Value -eq 'created'
+                    if ((Get-Item -LiteralPath $junction -Force).LinkType -ne 'Junction') { throw "Not a junction: $junction" }
+                    if ((Get-FileHash -LiteralPath (Join-Path $junction 'root/r3-ci-mysqli.php')).Hash -cne (Get-FileHash -LiteralPath $probe).Hash) {
+                        throw 'PHP junction did not resolve to the probed package'
+                    }
+                }
             }
         }
+        if ($ExpectedMechanism -and $mechanism -notlike $ExpectedMechanism) {
+            throw "Expected PHP path mechanism '$ExpectedMechanism', got '$mechanism'"
+        }
         Wait-StackReady $Folder $ports[0] $ports[1]
+        if ($noAlias) {
+            # Do not dismiss anything until both servers are running and the start page works.
+            Wait-Until 'the localized PHP path warning' { [SimpleWampCiWindow]::FindPhpPathWarning($proc.Id) -ne [IntPtr]::Zero } 15
+            $warning = [SimpleWampCiWindow]::FindPhpPathWarning($proc.Id)
+            Write-Host "PASS $Label`: HTTP works before dismissing the PHP path warning"
+        }
         # Observe several idle timer ticks before the first DB client connects.
         Start-Sleep -Seconds 4
         $dbLog = Join-Path $Folder 'mysql/data/mysql_error.log'
@@ -248,30 +277,53 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         Write-Host ("PHP via Apache [{0}, cwd {1}]: {2}" -f $Label, $cwd, ($reply | ConvertTo-Json -Compress))
         $expectedDir = (Select-String -LiteralPath (Join-Path $Folder 'php/php.ini') -Pattern '^extension_dir\s*=\s*"([^"]+)"' |
             Select-Object -First 1).Matches[0].Groups[1].Value
+        $effectiveRoot = if ($phpAlias) { $phpAlias } else { $Folder }
+        $expectedAliasIni = (Join-Path $effectiveRoot 'php/php.ini').Replace('\', '/')
+        $expectedRealIni = (Join-Path $Folder 'php/php.ini').Replace('\', '/')
+        $expectedAliasExt = (Join-Path $effectiveRoot 'php/ext').Replace('\', '/')
         if ($response.StatusCode -ne 200 -or $reply.sapi -ne 'apache2handler' -or
-            $reply.loaded_ini -notmatch '[/\\]php[/\\]php\.ini$' -or
-            ([string] $reply.extension_dir).Replace('\', '/') -ne $expectedDir -or
+            ([string] $reply.loaded_ini).Replace('\', '/') -notin @($expectedAliasIni, $expectedRealIni) -or
+            $expectedDir -ne $expectedAliasExt -or ([string] $reply.extension_dir).Replace('\', '/') -ne $expectedDir -or
             $reply.mysqli_default_port -ne [string] $ports[1]) {
-            throw 'Apache PHP did not load the generated package configuration'
+            throw 'Apache PHP did not load the generated package configuration on the selected path'
         }
         $warnings = @(Get-PhpStartupWarnings $Folder)
         if ($reply.mysqli_loaded -eq $true -and $reply.db_version -match 'MariaDB' -and !$reply.error -and $warnings.Count -eq 0) {
-            Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION()"
-            $outcome = 'PASS'
+            Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION() ($mechanism)"
+            $outcome = "PASS ($mechanism)"
         } elseif ($noAlias -and $reply.mysqli_loaded -eq $false -and $reply.error -eq 'mysqli is not loaded') {
-            Write-Host "LIMIT $Label`: mysqli missing and the launcher displayed the actionable PHP path warning"
-            $outcome = 'OMEZENÍ (bez 8.3 aliasu, zobrazena hláška)'
+            Write-Host "FAIL (known-limitation) $Label`: mysqli missing; both servers started and the actionable PHP path warning is visible"
+            $outcome = 'FAIL (known-limitation: bez ASCII aliasu, HTTP funguje, zobrazeno varování, mysqli chybí)'
         } else {
             throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
         }
+        if ($noAlias) {
+            if ($warning -eq [IntPtr]::Zero -or ![SimpleWampCiWindow]::ClosePhpPathWarning($warning)) { throw 'Could not acknowledge PHP path warning' }
+            Wait-Until 'the PHP path warning to close' { ![SimpleWampCiWindow]::IsWindowVisible($warning) } 10
+        }
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
             throw 'Path-probe launcher did not exit gracefully'
+        }
+        if ($junction) {
+            if ((Test-Path -LiteralPath $junction) -eq $createdJunction) {
+                throw "Unexpected junction state after exit: $junction (created by launcher: $createdJunction)"
+            }
+            if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'The target package contents were removed during junction cleanup' }
+            Write-Host "PASS $Label`: junction lifecycle (created=$createdJunction); original package intact"
         }
         return $outcome
     } catch {
         Write-Host "AC-9 failure [$Label] – PHP diagnostics ($Folder): $_"
         if (!$reply) { Write-Host 'No valid apache2handler diagnostics response (loaded ini and extension_dir unavailable)' }
-        if (Test-Path -LiteralPath $launcherLog) { Get-Content -LiteralPath $launcherLog | Write-Host }
+        $proc.Refresh()
+        Write-Host "Launcher PID $($proc.Id), exited=$($proc.HasExited), inspected PHP warning HWND=$warning"
+        foreach ($path in 'logs/simplewamp.log','logs/apache-console.log','logs/mariadb-console.log','apache2/logs/error.log','mysql/data/mysql_error.log') {
+            $detail = Join-Path $Folder $path
+            if (Test-Path -LiteralPath $detail) {
+                Write-Host "--- $path (last 60 lines) ---"
+                Get-Content -LiteralPath $detail -Tail 60 | Write-Host
+            }
+        }
         throw
     } finally {
         $warnings = @(Get-PhpStartupWarnings $Folder)
@@ -282,6 +334,70 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         # is stuck in a dialog, the outer finally will clean it up without masking the failure.
         if (!$proc.HasExited) { [void] $signal.Set() }
     }
+}
+
+function Invoke-BlockedAliasProbe {
+    $parent = Join-Path $WorkDirectory 'forced no alias'
+    $folder = New-Copy 'Složka Čeština' $parent
+    $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
+    if ([SimpleWampCiWindow]::HasAsciiShortPath($folder)) {
+        return "NEOVĚŘENO (nelze odstranit krátkou cestu, Win32 $shortError)"
+    }
+    # Block only the two exact, per-copy names, never the settings of the runner or other packages.
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes($folder))).ToLowerInvariant()
+    $blockers = [Collections.Generic.List[string]]::new()
+    $newRoots = [Collections.Generic.List[string]]::new()
+    try {
+        foreach ($location in 'LocalApplicationData','CommonApplicationData') {
+            $base = [Environment]::GetFolderPath($location)
+            if (!$base -or $base -match '[^\x00-\x7f]') { continue }
+            $root = Join-Path $base "SimpleWAMP-links-$sid-$sessionId"
+            if (!(Test-Path -LiteralPath $root)) {
+                $acl = [Security.AccessControl.DirectorySecurity]::new()
+                $acl.SetOwner($sid)
+                $acl.SetAccessRuleProtection($true, $false)
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl',
+                    'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+                try {
+                    [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root), $acl)
+                    $newRoots.Add($root)
+                } catch [UnauthorizedAccessException] {
+                    Write-Host "Fallback fixture: $root is not writable by the runner account"
+                    continue
+                }
+            }
+            if ((Get-Item -LiteralPath $root -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected reparse point at fallback fixture root $root"
+            }
+            $blocker = Join-Path $root $key
+            [IO.File]::Open($blocker, [IO.FileMode]::CreateNew).Dispose()
+            $blockers.Add($blocker)
+        }
+        $result = Invoke-PhpPathProbe $folder 'řízený fallback' -Unicode -ExpectedMechanism 'original; alias nedostupný'
+        Assert-NoStackProcesses $folder
+        foreach ($blocker in $blockers) {
+            if (!(Test-Path -LiteralPath $blocker -PathType Leaf)) { throw "Launcher modified a foreign alias entry $blocker" }
+        }
+        return $result
+    } finally {
+        foreach ($blocker in $blockers) { Remove-Item -LiteralPath $blocker }
+        foreach ($root in $newRoots) { [IO.Directory]::Delete($root) } # Non-recursive; never remove a junction's target.
+    }
+}
+
+function Invoke-ShortAliasProbe {
+    $parent = Join-Path $publicCopy 'AC9 short path'
+    $dest = (New-Item -ItemType Directory -Force -Path (Join-Path $parent 'Složka Čeština')).FullName
+    $shortError = [SimpleWampCiWindow]::SetShortName($dest, 'SWCI83')
+    if (![SimpleWampCiWindow]::HasAsciiShortPath($dest)) {
+        return "NEOVĚŘENO (runner neposkytl ASCII 8.3, Win32 $shortError)"
+    }
+    $folder = New-Copy 'Složka Čeština' $parent
+    $result = Invoke-PhpPathProbe $folder '8.3' -Unicode -ExplorerDirectory -ExpectedMechanism '8.3 package path'
+    Assert-NoStackProcesses $folder
+    return $result
 }
 
 function Invoke-Ac9Scenarios {
@@ -296,6 +412,10 @@ function Invoke-Ac9Scenarios {
         $folder = $null
         try {
             $folder = New-Copy $case.Scenario $case.Parent
+            if ($case.Unicode) {
+                $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
+                Write-Host "Accent fixture: remove only its own 8.3 name (Win32 $shortError); ASCII short path available: $([SimpleWampCiWindow]::HasAsciiShortPath($folder))"
+            }
             $result = Invoke-PhpPathProbe $folder $case.Label -Unicode:$case.Unicode -ExplorerDirectory:$case.Explorer
             Assert-NoStackProcesses $folder
             if ($case.Unicode) {
@@ -322,6 +442,15 @@ function Invoke-Ac9Scenarios {
             }
         }
     }
+    foreach ($fixture in @(@{ Label = 'krátká cesta 8.3'; Run = { Invoke-ShortAliasProbe } },
+        @{ Label = 'kontrolní fallback bez aliasů'; Run = { Invoke-BlockedAliasProbe } })) {
+        try { $results.Add("$($fixture.Label): $(& $fixture.Run)") }
+        catch {
+            Write-Host "AC-9 $($fixture.Label): $_"
+            $results.Add("$($fixture.Label): FAIL (viz logy)")
+            $failed = $true
+        }
+    }
     Write-AC9Result (($results -join '; ') + '. PASS = HTTP mysqli, přihlášení do MariaDB a SELECT VERSION().')
     if ($failed) { throw 'At least one AC-9 path probe failed' }
 }
@@ -335,9 +464,31 @@ try {
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 public static class SimpleWampCiWindow
 {
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", EntryPoint = "SetFileShortNameW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool SetFileShortName(SafeFileHandle file, string name);
+    [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetShortPathName(string path, StringBuilder shortPath, uint size);
+
+    public static int SetShortName(string path, string name)
+    {
+        using (var file = CreateFile(path, 0x00010000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) // DELETE, BACKUP_SEMANTICS
+            return !file.IsInvalid && SetFileShortName(file, name) ? 0 : Marshal.GetLastWin32Error();
+    }
+
+    public static bool HasAsciiShortPath(string path)
+    {
+        var name = new StringBuilder(32768);
+        uint size = GetShortPathName(path, name, (uint)name.Capacity);
+        if (size == 0 || size >= name.Capacity) return false;
+        foreach (char c in name.ToString()) if (c > 127) return false;
+        return true;
+    }
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")]
@@ -357,9 +508,9 @@ public static class SimpleWampCiWindow
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
-    public static bool DismissPhpPathWarning(uint launcherId)
+    public static IntPtr FindPhpPathWarning(uint launcherId)
     {
-        bool dismissed = false;
+        IntPtr found = IntPtr.Zero;
         EnumWindows((dialog, _) =>
         {
             uint owner;
@@ -375,13 +526,15 @@ public static class SimpleWampCiWindow
                 SendMessageTimeout(child, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out ignored); // WM_GETTEXT
                 var message = text.ToString();
                 if (!message.Contains("PHP extensions such as mysqli") || !message.Contains("spaces are fine")) return true;
-                dismissed = PostMessage(dialog, 0x0111, (IntPtr)1, IntPtr.Zero); // WM_COMMAND/IDOK
+                found = dialog;
                 return false;
             }, IntPtr.Zero);
-            return !dismissed;
+            return found == IntPtr.Zero;
         }, IntPtr.Zero);
-        return dismissed;
+        return found;
     }
+
+    public static bool ClosePhpPathWarning(IntPtr dialog) => PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
 }
 '@
     # AC-3/AC-11: first headless start imports free ports into a fresh ZIP copy with a space in its path.
@@ -422,8 +575,10 @@ public static class SimpleWampCiWindow
     }
     Write-Host 'PASS AC-4: second MariaDB startup did not perform crash recovery'
 
+    # Keep path-specific failures from suppressing Job Object, AC-7, and password checks.
     $publicCopy = Join-Path (Join-Path $env:PUBLIC 'Documents') ("SimpleWAMP CI " + [Guid]::NewGuid().ToString('N'))
-    Invoke-Ac9Scenarios
+    $ac9Failure = $null
+    try { Invoke-Ac9Scenarios } catch { $ac9Failure = $_; Write-Host "AC-9 recorded a failure: $_" }
 
     # AC-5: kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'
@@ -507,6 +662,7 @@ public static class SimpleWampCiWindow
     if (!$exitB.Set() -or !$b.WaitForExit(60000) -or $b.ExitCode -ne 0) { throw 'Stack B did not close normally' }
     Assert-NoStackProcesses $other
     Write-Host 'PASS AC-7: duplicate activates the first; separate folders run independently'
+    if ($ac9Failure) { throw $ac9Failure }
 } finally {
     # Never kill by executable name; only these launched Process handles are ours.
     foreach ($proc in $launchers) {
