@@ -56,6 +56,9 @@ namespace SimpleWamp.App
                     string ansiIni = null;
                     settings = LauncherSettings.LoadOrImport(folder, Encoding.Default, culture.Name, path => ansiIni = path);
                     text = Localizer.Load(folder, settings.Language);
+                    var missingComponents = PackageValidator.Check(folder);
+                    if (missingComponents.Count > 0)
+                        throw new InvalidOperationException(PackageValidator.FormatMessage(missingComponents, text));
                     var warnings = new List<string>();
                     if (ansiIni != null) Warn("AnsiSettings", ansiIni);
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));
