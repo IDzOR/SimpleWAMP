@@ -198,14 +198,18 @@ namespace SimpleWamp.App
             return true;
         }
 
+        internal void ShowStoredRoot(string stored) => root.Text = stored;
         internal void SetBusy(bool busy) => save.Enabled = !busy;
         internal void ShowSaved() => saved.Text = text.Get("SettingsSaved");
         internal void ClearSaved() => saved.Text = string.Empty;
 
         internal void SetServer(int index, ServerStatus state, bool canStop, bool enabled)
         {
-            states[index] = state;
-            serverLights[index].Invalidate();
+            if (states[index] != state)
+            {
+                states[index] = state;
+                serverLights[index].Invalidate();
+            }
             serverState[index].Text = text.Get(state.ToString());
             serverButtons[index].Text = text.Get(canStop ? "Stop" : "Start");
             serverButtons[index].Enabled = enabled;
@@ -256,7 +260,7 @@ namespace SimpleWamp.App
                     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                     var state = states[index];
                     using (var fill = new SolidBrush(state == ServerStatus.Running ? palette.Green :
-                        state == ServerStatus.Stopped || state == ServerStatus.Unresponsive ? palette.Red : palette.Amber))
+                        state == ServerStatus.Stopped ? palette.Red : palette.Amber))
                         e.Graphics.FillEllipse(fill, 1, 1, light.ClientSize.Width - 2, light.ClientSize.Height - 2);
                 };
                 var name = index == 0 ? "Apache" : "MySQL";

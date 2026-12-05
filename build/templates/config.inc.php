@@ -11,9 +11,7 @@ $i = 0;
 $i++;
 $cfg['Servers'][$i]['auth_type'] = 'cookie';
 $cfg['Servers'][$i]['host'] = '127.0.0.1';
-// empty port = mysqli.default_port from php.ini, which usbwebserver.exe
-// fills with the MySQL port from its settings
-$cfg['Servers'][$i]['port'] = '';
+// @@DBPORT@@
 $cfg['Servers'][$i]['compress'] = false;
 $cfg['Servers'][$i]['AllowNoPassword'] = false;
 $cfg['Servers'][$i]['hide_db'] = '^(performance_schema|information_schema|mysql|sys)$';

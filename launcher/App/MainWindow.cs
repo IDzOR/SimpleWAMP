@@ -11,12 +11,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using SimpleWamp.Core;
+using Microsoft.Win32;
 
 namespace SimpleWamp.App
 {
     internal sealed class MainWindow : Form
     {
-        private readonly string folder;
+        private readonly string folder, phpFolder;
         private LauncherSettings settings;
         private Localizer text;
         private readonly LauncherLog log;
@@ -40,9 +41,10 @@ namespace SimpleWamp.App
 
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
             ServerController apache, ServerController db, EventWaitHandle activation,
-            IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0)
+            IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0, string phpFolder = null)
         {
             this.folder = folder;
+            this.phpFolder = phpFolder;
             this.settings = settings;
             this.text = text;
             this.log = log;
@@ -80,7 +82,7 @@ namespace SimpleWamp.App
             ResumeLayout(true);
             if (!Preview)
             {
-                timer.Tick += (_, __) => RefreshStatus();
+                timer.Tick += (_, __) => RefreshStatus(sample: true);
                 FormClosing += StopBeforeClose;
                 RefreshStatus();
             }
@@ -181,19 +183,44 @@ namespace SimpleWamp.App
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg != 0x001A || settings?.Theme != "system" || view == null || IsDisposed) return; // WM_SETTINGCHANGE
-            var updated = UiTheme.FromSetting("system");
+            if (m.Msg == 0x001A && m.LParam != IntPtr.Zero &&
+                string.Equals(Marshal.PtrToStringUni(m.LParam), "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                QueueSystemThemeRefresh();
+        }
+
+        private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => QueueSystemThemeRefresh();
+
+        private void QueueSystemThemeRefresh()
+        {
+            // SystemEvents may run on another thread. Read the registry afresh on the UI thread.
+            if (!IsHandleCreated || IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (!closing && !IsDisposed && settings.Theme == "system") ApplyCurrentTheme();
+                }));
+            }
+            catch (InvalidOperationException) { /* Handle destroyed while posting. */ }
+        }
+
+        private void ApplyCurrentTheme()
+        {
+            var updated = UiTheme.FromSetting(settings.Theme);
             if (theme.Dark == updated.Dark) return;
             theme = updated;
             view.ApplyTheme(theme);
-            theme.ApplyTitleBar(Handle);
+            if (IsHandleCreated) theme.ApplyTitleBar(Handle);
             theme.ApplyMenu(trayMenu);
             theme.ApplyMenu(logs);
+            log?.Write("Theme applied: " + (theme.Dark ? "dark" : "light"));
         }
 
         private void StartWindow()
         {
             var ui = SynchronizationContext.Current;
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+            ApplyCurrentTheme(); // Catch a change between initial construction and handle creation.
             activationWait = Watch(ui, activation, () =>
             {
                 log.Write("Activation UI callback entered");
@@ -311,15 +338,15 @@ namespace SimpleWamp.App
 
         private async Task SaveAsync(LauncherSettings choice)
         {
-            var restart = new SettingsRestartPlan(apache.HasProcesses, db.HasProcesses,
-                choice.ApachePort != settings.ApachePort || apache.Status() != ServerStatus.Running);
+            var restart = SettingsRestartPlan.ForSave(folder, settings, choice, apache.HasProcesses, db.HasProcesses,
+                apache.Status() == ServerStatus.Running);
             var fallback = new List<string>();
             try
             {
                 await Both(() => restart.StopApache ? StopCheckedAsync(apache) : Task.CompletedTask,
                     () => restart.RestartMariaDb ? StopCheckedAsync(db) : Task.CompletedTask);
                 closingToken.Token.ThrowIfCancellationRequested();
-                Configuration.Save(folder, choice, Encoding.Default, fallback.Add);
+                Configuration.Save(folder, choice, Encoding.Default, fallback.Add, phpFolder);
             }
             catch
             {
@@ -329,11 +356,17 @@ namespace SimpleWamp.App
                 throw;
             }
 
+            bool languageChanged = settings.Language != choice.Language;
             settings = choice;
-            text = Localizer.Load(folder, settings.Language);
+            if (languageChanged) text = Localizer.Load(folder, settings.Language);
             apache.Reconfigure(settings.ApachePort, text);
             db.Reconfigure(settings.MariaDbPort, text);
-            RebuildView(view.CurrentPage);
+            if (languageChanged) RebuildView(view.CurrentPage);
+            else
+            {
+                view.ShowStoredRoot(settings.RootDirectory);
+                ApplyCurrentTheme();
+            }
             RefreshStatus();
             await Both(() => restart.ReloadApache ? apache.RestartApacheAsync(closingToken.Token) :
                 restart.StopApache ? Start(apache) : Task.CompletedTask,
@@ -378,10 +411,11 @@ namespace SimpleWamp.App
             catch (Exception e) { Report(Describe(e)); }
         }
 
-        private void RefreshStatus()
+        private void RefreshStatus(bool sample = false)
         {
             try
             {
+                if (sample) { apache.SampleStatus(); db.SampleStatus(); }
                 var active = !closing && pending.IsCompleted;
                 var web = apache.Status();
                 var sql = db.Status();
@@ -461,6 +495,7 @@ namespace SimpleWamp.App
             if (disposing && !resourcesDisposed)
             {
                 resourcesDisposed = true;
+                if (!Preview) SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
                 activationWait?.Unregister(null);
                 testExitWait?.Unregister(null);
                 timer.Dispose();

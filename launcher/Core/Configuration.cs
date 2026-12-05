@@ -12,10 +12,23 @@ namespace SimpleWamp.Core
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private static readonly Regex Placeholders = new Regex(@"\{(?:path|port|rootdir|mysqlport)\}", RegexOptions.CultureInvariant);
 
-        public static string Render(string template, string folder, LauncherSettings settings, int port)
+        private static readonly Regex PhpIniDirective = new Regex(@"^([ 	]*PHPIniDir[ 	]+[^\r\n]*)",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+        public static bool NeedsPhpShortPath(string path)
+        {
+            foreach (char character in path)
+                if (character > 127) return true;
+            return false;
+        }
+
+        public static string Render(string template, string folder, LauncherSettings settings, int port) =>
+            Render(template, folder, settings, port, folder);
+
+        private static string Render(string template, string folder, LauncherSettings settings, int port, string pathFolder)
         {
             // Templates append their own separator; even C:/ is a prefix (C:) here.
-            var path = folder.Replace('\\', '/').TrimEnd('/');
+            var path = pathFolder.Replace('\\', '/').TrimEnd('/');
             var root = ResolveRoot(folder, settings.RootDirectory);
             return Placeholders.Replace(template, match =>
             {
@@ -62,13 +75,14 @@ namespace SimpleWamp.Core
             return chosen.StartsWith(package + "/", comparison) ? "{path}" + chosen.Substring(package.Length).TrimEnd('/') : chosen;
         }
 
-        public static void Generate(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null) =>
-            WriteConfigs(folder, settings, false, ansi, fallback);
+        public static void Generate(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
+            string phpFolder = null) => WriteConfigs(folder, settings, false, ansi, fallback, phpFolder);
 
-        public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null) =>
-            WriteConfigs(folder, settings, true, ansi, fallback);
+        public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
+            string phpFolder = null) => WriteConfigs(folder, settings, true, ansi, fallback, phpFolder);
 
-        private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback)
+        private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback,
+            string phpFolder)
         {
             folder = Path.GetFullPath(folder);
             var files = new List<PendingFile>();
@@ -92,7 +106,17 @@ namespace SimpleWamp.Core
                     text = ansi.GetString(bytes);
                     fallback?.Invoke(path);
                 }
-                files.Add(new PendingFile(Path.Combine(folder, destination), Render(text, folder, settings, port)));
+                // Only PHP consumes this alias. Leave Apache's load directives, roots and aliases alone.
+                string output;
+                if (phpFolder != null && template == "httpd.conf")
+                {
+                    var parts = PhpIniDirective.Split(text); // Odd elements are the captured PHPIniDir lines.
+                    for (int i = 0; i < parts.Length; ++i)
+                        parts[i] = Render(parts[i], folder, settings, port, i % 2 == 0 ? folder : phpFolder);
+                    output = string.Concat(parts);
+                }
+                else output = Render(text, folder, settings, port, template == "php.ini" ? phpFolder ?? folder : folder);
+                files.Add(new PendingFile(Path.Combine(folder, destination), output));
             }
         }
 

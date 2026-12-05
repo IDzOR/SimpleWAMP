@@ -19,6 +19,23 @@ build = import_module('build')
 
 
 class BuildModeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
+    def test_pma_picks_up_saved_db_port_without_restarting_php(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = pathlib.Path(work)
+            src = root / 'source'
+            src.mkdir()
+            for new in (True, False):
+                out = root / str(new)
+                (out / 'settings').mkdir(parents=True)
+                build.build_pma(src, out, new_launcher=new)
+                ini = out / 'settings/simplewamp.ini'
+                for port in ('3307', '4321', '65536'):
+                    ini.write_text(f'[servers]\nmariadb_port={port}\n', encoding='utf-8')
+                    code = 'require $argv[1]; echo $cfg["Servers"][1]["port"];'
+                    actual = subprocess.check_output(['php', '-r', code, str(out / 'phpmyadmin/config.inc.php')], text=True)
+                    self.assertEqual(port if new and port != '65536' else '', actual)
+
     def assert_rejected_before_upstream(self, exe, message, *args):
         stderr = io.StringIO()
         argv = ['build.py', '--launcher', 'new', '--launcher-exe', str(exe), *args]

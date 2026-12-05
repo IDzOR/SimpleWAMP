@@ -9,16 +9,45 @@ namespace SimpleWamp.Core
     public enum ServerPhase { None, Starting, Stopping, Restarting }
     public enum ServerStatus { Stopped, Starting, Running, Stopping, Restarting, Unresponsive }
 
-    public static class ServerState
+    public sealed class ServerState
     {
-        public static ServerStatus Observe(ServerPhase phase, bool alive, bool acceptsConnections)
+        private const int FailureThreshold = 3, RecoveryThreshold = 2;
+        private ServerStatus status;
+        private int consecutive;
+
+        // Pure with respect to the OS: only the supplied samples affect the state.
+        public ServerStatus Observe(ServerPhase phase, bool alive, bool acceptsConnections)
+        {
+            if (phase != ServerPhase.None || !alive)
+            {
+                consecutive = 0;
+                status = ServerStatus.Stopped;
+                return Current(phase, alive);
+            }
+            if (status == ServerStatus.Stopped)
+            {
+                status = acceptsConnections ? ServerStatus.Running : ServerStatus.Unresponsive;
+                return status;
+            }
+
+            bool running = status == ServerStatus.Running;
+            consecutive = acceptsConnections == running ? 0 : consecutive + 1;
+            if (consecutive >= (running ? FailureThreshold : RecoveryThreshold))
+            {
+                status = running ? ServerStatus.Unresponsive : ServerStatus.Running;
+                consecutive = 0;
+            }
+            return status;
+        }
+
+        public ServerStatus Current(ServerPhase phase, bool alive)
         {
             switch (phase)
             {
                 case ServerPhase.Starting: return ServerStatus.Starting;
                 case ServerPhase.Stopping: return ServerStatus.Stopping;
-                case ServerPhase.Restarting: return ServerStatus.Restarting;
-                default: return !alive ? ServerStatus.Stopped : acceptsConnections ? ServerStatus.Running : ServerStatus.Unresponsive;
+                case ServerPhase.Restarting: return alive ? ServerStatus.Restarting : ServerStatus.Stopped;
+                default: return !alive ? ServerStatus.Stopped : status == ServerStatus.Stopped ? ServerStatus.Unresponsive : status;
             }
         }
     }

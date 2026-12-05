@@ -37,7 +37,8 @@ namespace SimpleWamp.App
                 StateOf(ServerStatus.Stopped, ServerStatus.Running) != TrayState.Stopped ||
                 StateOf(ServerStatus.Running, ServerStatus.Starting) != TrayState.Transition ||
                 StateOf(ServerStatus.Stopping, ServerStatus.Running) != TrayState.Transition ||
-                StateOf(ServerStatus.Restarting, ServerStatus.Running) != TrayState.Transition)
+                StateOf(ServerStatus.Restarting, ServerStatus.Running) != TrayState.Transition ||
+                StateOf(ServerStatus.Running, ServerStatus.Unresponsive) != TrayState.Transition)
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
             foreach (var name in new[] { "running", "stopped", "transition" })
                 using (ReadIcon(name)) { }
@@ -62,6 +63,7 @@ namespace SimpleWamp.App
             apache == ServerStatus.Running && db == ServerStatus.Running ? TrayState.Running : TrayState.Stopped;
 
         private static bool IsTransition(ServerStatus state) =>
-            state == ServerStatus.Starting || state == ServerStatus.Stopping || state == ServerStatus.Restarting;
+            state == ServerStatus.Starting || state == ServerStatus.Stopping || state == ServerStatus.Restarting ||
+            state == ServerStatus.Unresponsive;
     }
 }

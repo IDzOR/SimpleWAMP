@@ -361,10 +361,25 @@ def build_pma(src_dir, out, new_launcher=False):
     dst = os.path.join(out, 'phpmyadmin')
     shutil.copytree(src_dir, dst, ignore=ign)
     os.makedirs(os.path.join(dst, 'tmp'), exist_ok=True)
-    cfg = open(os.path.join(HERE, 'templates/config.inc.php'), encoding='utf-8').read()
+    with open(os.path.join(HERE, 'templates/config.inc.php'), encoding='utf-8') as template:
+        cfg = template.read()
     cfg = cfg.replace('@@BLOWFISH@@', secrets.token_hex(16))  # 32 chars
+    port_config = "// An empty port uses mysqli.default_port from php.ini.\n$cfg['Servers'][$i]['port'] = '';"
     if new_launcher:
-        cfg = cfg.replace('USBWebserver (modern build)', 'SimpleWAMP').replace('usbwebserver.exe', 'SimpleWAMP.exe')
+        cfg = cfg.replace('USBWebserver (modern build)', 'SimpleWAMP')
+        port_config += """
+// Read the current port at request time: saving a DB port does not restart Apache.
+$launcherIni = dirname(__DIR__) . '/settings/simplewamp.ini';
+if (is_file($launcherIni)) {
+    $settings = parse_ini_file($launcherIni, true, INI_SCANNER_RAW);
+    $port = filter_var($settings['servers']['mariadb_port'] ?? null, FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+    if ($port !== false) {
+        $cfg['Servers'][$i]['port'] = (string) $port;
+    }
+}
+""".rstrip()
+    cfg = cfg.replace('// @@DBPORT@@', port_config)
     with open(os.path.join(dst, 'config.inc.php'), 'w', encoding='utf-8', newline='\r\n') as f:
         f.write(cfg)
 

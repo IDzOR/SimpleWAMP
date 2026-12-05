@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
@@ -27,13 +28,12 @@ namespace SimpleWamp.App
 
         internal static UiTheme FromSetting(string mode)
         {
-            if (mode == "dark") return new UiTheme(true);
-            if (mode == "light") return new UiTheme(false);
+            if (mode != "system") return new UiTheme(ThemePreference.IsDark(mode, null));
             try
             {
                 var value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                     "AppsUseLightTheme", 1);
-                return new UiTheme(value is int preference && preference == 0);
+                return new UiTheme(ThemePreference.IsDark(mode, value));
             }
             catch (System.Security.SecurityException) { return new UiTheme(false); }
             catch (System.UnauthorizedAccessException) { return new UiTheme(false); }

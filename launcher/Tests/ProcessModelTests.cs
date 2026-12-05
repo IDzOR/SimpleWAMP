@@ -33,7 +33,33 @@ namespace SimpleWamp.Tests
         [InlineData(ServerPhase.Restarting, true, false, ServerStatus.Restarting)]
         public void StatusCombinesOwnProcessPortAndTransition(ServerPhase phase, bool alive, bool listening, ServerStatus expected)
         {
-            Assert.Equal(expected, ServerState.Observe(phase, alive, listening));
+            Assert.Equal(expected, new ServerState().Observe(phase, alive, listening));
+        }
+
+        [Fact]
+        public void MissesMustBeConsecutiveAndRecoveryIsDebounced()
+        {
+            var state = new ServerState();
+            Assert.Equal(ServerStatus.Running, state.Observe(ServerPhase.None, true, true));
+            foreach (bool sample in new[] { false, false, true, false, true, false, false })
+                Assert.Equal(ServerStatus.Running, state.Observe(ServerPhase.None, true, sample));
+            Assert.Equal(ServerStatus.Unresponsive, state.Observe(ServerPhase.None, true, false));
+            foreach (bool sample in new[] { true, false, true, false, true })
+                Assert.Equal(ServerStatus.Unresponsive, state.Observe(ServerPhase.None, true, sample));
+            Assert.Equal(ServerStatus.Running, state.Observe(ServerPhase.None, true, true));
+        }
+
+        [Fact]
+        public void ExitIsImmediateAndTransitionsDiscardOldSamples()
+        {
+            var state = new ServerState();
+            Assert.Equal(ServerStatus.Starting, state.Observe(ServerPhase.Starting, false, false));
+            Assert.Equal(ServerStatus.Running, state.Observe(ServerPhase.None, true, true));
+            Assert.Equal(ServerStatus.Stopping, state.Observe(ServerPhase.Stopping, true, false));
+            Assert.Equal(ServerStatus.Stopped, state.Observe(ServerPhase.None, false, true));
+            Assert.Equal(ServerStatus.Starting, state.Observe(ServerPhase.Starting, true, false));
+            Assert.Equal(ServerStatus.Unresponsive, state.Observe(ServerPhase.None, true, false));
+            Assert.Equal(ServerStatus.Stopped, state.Observe(ServerPhase.None, false, true));
         }
     }
 }

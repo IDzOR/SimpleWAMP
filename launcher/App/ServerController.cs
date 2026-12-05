@@ -22,6 +22,7 @@ namespace SimpleWamp.App
         private Localizer text;
         private ChildProcess process;
         private ServerPhase phase;
+        private readonly ServerState state = new ServerState();
 
         internal ServerController(string folder, ServerKind kind, int port, Localizer text, LauncherLog log)
         {
@@ -56,12 +57,17 @@ namespace SimpleWamp.App
         internal long ErrorLogStart { get; private set; }
         internal bool HasProcesses => !job.IsEmpty;
         private bool ParentAlive => process != null && !process.HasExited;
-        private bool Ready => ParentAlive && Ports.Probe(port) && Ports.ListeningOwner(port, job.Owns).HasValue;
+        // An unauthenticated connect/close to MariaDB creates aborted-connection warnings.
+        // Observe its owned TCP listener without opening a connection; CI exercises SQL separately.
+        private bool Ready => ParentAlive && Ports.ListeningOwner(port, job.Owns).HasValue &&
+            (kind == ServerKind.MariaDb || Ports.Probe(port));
 
-        internal ServerStatus Status()
+        internal ServerStatus Status() => state.Current(phase, ParentAlive);
+
+        internal void SampleStatus()
         {
-            bool alive = ParentAlive;
-            return ServerState.Observe(phase, alive, phase == ServerPhase.None && alive && Ready);
+            bool ready = phase == ServerPhase.None && Ready;
+            state.Observe(phase, ParentAlive, ready);
         }
 
         internal void RotateLogs()
@@ -88,6 +94,7 @@ namespace SimpleWamp.App
             RotateLogs();
             ErrorLogStart = LogFiles.Length(errorLog);
             phase = ServerPhase.Starting;
+            state.Observe(phase, false, false);
             try
             {
                 process?.Dispose();
@@ -102,6 +109,7 @@ namespace SimpleWamp.App
                         throw new ComponentFailure(Name, text.Format("ServerExited", Name, process.ExitCode));
                     if (Ready)
                     {
+                        state.Observe(ServerPhase.None, true, true);
                         log.Write($"{Name}: ready on 127.0.0.1:{port}");
                         return;
                     }
@@ -126,6 +134,7 @@ namespace SimpleWamp.App
                 return true;
             }
             phase = ServerPhase.Stopping;
+            state.Observe(phase, ParentAlive, false);
             try
             {
                 var wait = Stopwatch.StartNew();
@@ -179,6 +188,7 @@ namespace SimpleWamp.App
         {
             if (kind != ServerKind.Apache || !Ready) throw new InvalidOperationException(text.Get("RestartFailed"));
             phase = ServerPhase.Restarting;
+            state.Observe(phase, ParentAlive, false);
             try
             {
                 var previous = job.ProcessIds();
@@ -191,6 +201,7 @@ namespace SimpleWamp.App
                     cancel.ThrowIfCancellationRequested();
                     if (Ready && job.ProcessIds().Any(pid => !previous.Contains(pid)))
                     {
+                        state.Observe(ServerPhase.None, true, true);
                         log.Write("Apache: restarted with a new worker");
                         return;
                     }
