@@ -86,10 +86,40 @@ function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort) {
         [Text.UTF8Encoding]::new($false))
 }
 
+function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
+    Write-Host 'diagnostic: packaged MariaDB accounts and TCP authentication'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $client = Join-Path $Folder 'mysql/bin/mariadb.exe'
+    $dbArgs = @('--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$Port", '--user=root',
+        '--connect-timeout=5', '--batch')
+    $inventory = & $client @dbArgs '--password=usbw' "--execute=SELECT QUOTE(User),QUOTE(Host),plugin,(authentication_string<>'') FROM mysql.user; SHOW DATABASES;" 2>&1
+    $inventoryExit = $LASTEXITCODE
+    if ($inventoryExit -eq 0) { $inventory | Write-Host }
+    else { Write-Host "diagnostic: inventory failed (exit $inventoryExit)" }
+    $checks = @(
+        @{ Label = 'without password'; Argument = '--skip-password' },
+        @{ Label = 'with wrong password'; Argument = '--password=incorrect-ci-test-password' }
+    )
+    $allRejected = $true
+    foreach ($check in $checks) {
+        $reply = & $client @dbArgs $check.Argument '--execute=SELECT CURRENT_USER()' 2>&1
+        $code = $LASTEXITCODE
+        if ($code -ne 0 -and ($reply -join "`n") -match '(?m)^ERROR 1045\b') {
+            Write-Host "diagnostic: TCP root $($check.Label): access denied (1045)"
+        } else {
+            Write-Host "diagnostic: TCP root $($check.Label): exit $code (expected access denied)"
+            $allRejected = $false
+        }
+    }
+    if ($inventoryExit -ne 0 -or !$allRejected) { throw 'Packaged MariaDB authentication diagnostic failed' }
+}
+
 function Invoke-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw', [int] $ExpectedExit = 0) {
     $out = Join-Path $Folder "logs/selftest-$Run-stdout.log"
     $err = Join-Path $Folder "logs/selftest-$Run-stderr.log"
-    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest', '--root-password', $RootPassword `
+    # Start-Process joins arguments into a command line: preserve an explicit empty argv element.
+    $passwordArg = if ($RootPassword.Length -eq 0) { '""' } else { $RootPassword }
+    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest', '--root-password', $passwordArg `
         -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
     $launchers.Add($proc)
     if (!$proc.WaitForExit(150000)) { throw "Self-test $Run timed out" }
@@ -134,6 +164,7 @@ try {
     $dbLog = Join-Path $self 'mysql/data/mysql_error.log'
     $firstLog = [IO.File]::ReadAllText($dbLog)
     if (!$firstLog.Contains('Shutdown complete')) { throw 'First run did not record a clean MariaDB shutdown' }
+    if ($firstLog -match 'Starting crash recovery') { throw 'Packaged datadir required crash recovery on first start' }
     Write-Host 'PASS AC-3: packaged self-test'
 
     # AC-4: reuse the same datadir and only inspect log text added by the second run.
@@ -146,26 +177,34 @@ try {
     }
     Write-Host 'PASS AC-4: second MariaDB startup did not perform crash recovery'
 
-    # F-10: the sole negative scenario must fail at the DB login step, not at startup or HTTP.
-    $beforeFailure = [IO.File]::ReadAllText($selfLog)
-    Invoke-SelfTest $self 'wrong password' -RootPassword 'incorrect-ci-test-password' -ExpectedExit 1
-    $afterFailure = [IO.File]::ReadAllText($selfLog)
-    if (!$afterFailure.StartsWith($beforeFailure, [StringComparison]::Ordinal) -or
-        $afterFailure.Substring($beforeFailure.Length) -notmatch '(?m)Error: MariaDB client failed .*Check the root password\.') {
-        throw 'Wrong-password self-test did not log its failed MariaDB login step'
-    }
-    Write-Host 'PASS F-10: wrong password failed at MariaDB login and left no stack processes'
-
     # AC-5: kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'
     $ports = @(New-Ports 2)
     Set-Ports $abrupt $ports[0] $ports[1]
     $killed = Start-Launcher $abrupt
     Wait-StackReady $abrupt $ports[0] $ports[1]
+    # Use this already running fresh ZIP copy; no extra server startup is needed.
+    Invoke-DatabaseDiagnostic $abrupt $ports[1]
     $killed.Kill()
     if (!$killed.WaitForExit(15000)) { throw 'Launcher did not exit after Kill()' }
     Assert-NoStackProcesses $abrupt
     Write-Host 'PASS AC-5: force-killing the launcher emptied both server jobs'
+
+    # F-10: both invalid credentials must fail at the DB step, not at startup or HTTP.
+    $invalidCredentials = @(
+        @{ Run = 'wrong password'; Value = 'incorrect-ci-test-password' },
+        @{ Run = 'empty password'; Value = '' }
+    )
+    foreach ($case in $invalidCredentials) {
+        $beforeFailure = [IO.File]::ReadAllText($selfLog)
+        Invoke-SelfTest $self $case.Run -RootPassword $case.Value -ExpectedExit 1
+        $afterFailure = [IO.File]::ReadAllText($selfLog)
+        if (!$afterFailure.StartsWith($beforeFailure, [StringComparison]::Ordinal) -or
+            $afterFailure.Substring($beforeFailure.Length) -notmatch '(?m)Error: MariaDB client failed .*Check the root password\.') {
+            throw "Self-test ($($case.Run)) did not log its failed MariaDB login step"
+        }
+        Write-Host "PASS F-10: $($case.Run) failed at MariaDB login and left no stack processes"
+    }
 
     # AC-7: one instance per folder, plus two independent live stacks at the same time.
     $first = New-Copy 'concurrent stack A'

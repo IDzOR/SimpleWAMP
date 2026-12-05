@@ -68,6 +68,64 @@ class BuildModeTests(unittest.TestCase):
                                  'Package With Spaces/php/php.ini'})
 
 
+class WindowsRootHardeningTests(unittest.TestCase):
+    def run_hardening(self, invalid_label=None, invalid_result=None):
+        def client(args, **kwargs):
+            sql = kwargs.get('input') or ''
+            if 'FROM mysql.user' in sql and 'CONCAT' in sql:
+                output = "'mariadb.sys'@'localhost'\n'root'@'localhost'\n''@'local host'\n"
+            elif 'SELECT VERSION()' in sql:
+                output = '11.4.14-MariaDB\troot@127.0.0.1\n'
+            else:
+                output = ''
+            if '--skip-password' in args:
+                label = 'empty password'
+            elif '--password=' + build.ROOT_PASSWORD not in args:
+                label = 'wrong password'
+            else:
+                return subprocess.CompletedProcess(args, 0, output, '')
+            code, error = invalid_result if label == invalid_label and invalid_result is not None else (1, 'ERROR 1045 (28000): denied')
+            return subprocess.CompletedProcess(args, code, output, error)
+
+        with patch.object(build.subprocess, 'run', side_effect=client) as run, \
+             contextlib.redirect_stdout(io.StringIO()) as log:
+            if invalid_label is None:
+                build.harden_windows_root('mariadb bin', 33407)
+            else:
+                with self.assertRaisesRegex(SystemExit, f'{invalid_label}.*expected access denied'):
+                    build.harden_windows_root('mariadb bin', 33407)
+        return run.call_args_list, log.getvalue()
+
+    def test_build_verifies_both_rejections_after_replacing_root_accounts(self):
+        calls, log = self.run_hardening()
+        sql_index, sql = next((i, c.kwargs['input']) for i, c in enumerate(calls)
+                              if 'FLUSH PRIVILEGES;' in c.kwargs.get('input', ''))
+        self.assertIn("DROP USER ''@'local host';", sql)
+        self.assertIn("DROP USER 'root'@'localhost';", sql)
+        self.assertNotIn("DROP USER 'mariadb.sys'@'localhost';", sql)
+        for host in ('localhost', '127.0.0.1', '::1'):
+            self.assertIn(f"CREATE USER 'root'@'{host}' IDENTIFIED VIA mysql_native_password", sql)
+        self.assertIn("DELETE FROM mysql.db WHERE Host='' AND User='PUBLIC';", sql)
+        self.assertIn('DROP DATABASE IF EXISTS test;', sql)
+        self.assertIn('diagnostic', log)
+        self.assertNotIn(build.ROOT_PASSWORD, log)
+        for credential in ('--skip-password', '--password=incorrect-ci-test-password'):
+            self.assertEqual(len([c for c in calls[:sql_index] if credential in c.args[0]]), 1)
+            self.assertEqual(len([c for c in calls[sql_index:] if credential in c.args[0]]), 1)
+        admin = calls[-1].args[0]
+        self.assertEqual(os.path.basename(admin[0]), 'mariadb-admin.exe')
+        self.assertEqual(admin[-1], 'shutdown')
+        self.assertIn('--protocol=TCP', admin)
+        self.assertIn('--port=33407', admin)
+
+    def test_build_does_not_accept_success_or_transport_error_as_authentication_rejection(self):
+        for label in ('wrong password', 'empty password'):
+            for result in ((0, ''), (1, "ERROR 2003 (HY000): Can't connect")):
+                with self.subTest(label=label, result=result):
+                    calls, _ = self.run_hardening(label, result)
+                    self.assertFalse(any('shutdown' in call.args[0] for call in calls))
+
+
 class OfflinePackageTests(unittest.TestCase):
     @staticmethod
     def fake_sources(cache):

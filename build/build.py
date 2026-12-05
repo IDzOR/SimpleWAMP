@@ -418,8 +418,80 @@ def init_datadir(linux_dir, datadir, work):
     return r
 
 
+def harden_windows_root(bindir, port):
+    """Diagnose the installer accounts, then enforce password-only loopback root."""
+    tcp = ['--no-defaults', '--protocol=TCP', '--host=127.0.0.1', f'--port={port}',
+           '--user=root', '--connect-timeout=5']
+    password = '--password=' + ROOT_PASSWORD
+    wrong = '--password=incorrect-ci-test-password'
+    empty = '--skip-password'
+
+    def run(tool, credential, stage, args, sql=None):
+        try:
+            return subprocess.run([os.path.join(bindir, tool + '.exe'), *tcp, credential, *args],
+                                  input=sql, cwd=bindir, capture_output=True, encoding='utf-8', timeout=30)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f'MariaDB {stage} timed out') from None
+
+    def query(sql, credential=password, stage='query'):
+        return run('mariadb', credential, stage,
+                   ['--default-character-set=utf8mb4', '--batch', '--raw', '--skip-column-names', '--binary-mode'],
+                   sql + '\n')
+
+    def require_success(result, stage):
+        if result.returncode:
+            # Some client errors contain the SQL or command line; log only the code and line.
+            error = re.search(r'^ERROR \d+ \([A-Z0-9]+\)(?: at line \d+)?', result.stderr, re.M)
+            detail = f', {error[0]}' if error else ''
+            raise SystemExit(f'MariaDB {stage} failed (exit {result.returncode}{detail})')
+        return result.stdout.strip()
+
+    def probe(label, credential):
+        result = query('SELECT CURRENT_USER();', credential, label)
+        denied = result.returncode != 0 and bool(re.search(r'^ERROR 1045\b', result.stderr, re.M))
+        status = (f'accepted as {result.stdout.strip()}' if result.returncode == 0 else
+                  'access denied (1045)' if denied else f'failed (exit {result.returncode})')
+        log(f'{label}: {status}')
+        return denied
+
+    log('diagnostic: MariaDB Windows installer accounts and TCP authentication (before hardening)')
+    diagnostic = query("SELECT QUOTE(User),QUOTE(Host),plugin,(authentication_string<>'') FROM mysql.user;\n"
+                       "SHOW DATABASES;\n"
+                       "SELECT QUOTE(User),QUOTE(Host),JSON_EXTRACT(Priv,'$.auth_or[*].plugin') "
+                       "FROM mysql.global_priv WHERE User='root';", stage='diagnostic inventory')
+    log('diagnostic: user / host / plugin / has authentication string; databases; root alternate plugins')
+    if diagnostic.returncode == 0:
+        log(diagnostic.stdout.rstrip())
+    probe('diagnostic: root without password', empty)
+    probe('diagnostic: root with wrong password', wrong)
+    require_success(diagnostic, 'diagnostic inventory')
+
+    users = require_success(query("SELECT CONCAT(QUOTE(User),'@',QUOTE(Host)) FROM mysql.user "
+                                  "WHERE NOT (User='PUBLIC' AND Host='' AND is_role='Y');"), 'account list')
+    sql = [f'DROP USER {user};' for user in users.splitlines() if user != "'mariadb.sys'@'localhost'"]
+    # Recreate even pre-existing loopback rows to remove alternative authentication plugins.
+    pw = ROOT_PASSWORD.replace('\\', '\\\\').replace("'", "''")
+    for host in ('localhost', '127.0.0.1', '::1'):
+        root = f"'root'@'{host}'"
+        sql += [f"CREATE USER {root} IDENTIFIED VIA mysql_native_password USING PASSWORD('{pw}');",
+                f'GRANT ALL PRIVILEGES ON *.* TO {root} WITH GRANT OPTION;']
+    # Upstream test bootstrap seeds PUBLIC and its grants; it is a role, not a login.
+    sql += ["DELETE FROM mysql.db WHERE Host='' AND User='PUBLIC';",
+            "DELETE FROM mysql.global_priv WHERE Host='' AND User='PUBLIC';",
+            'DROP DATABASE IF EXISTS test;', 'FLUSH PRIVILEGES;']
+    require_success(query('\n'.join(sql), stage='account hardening'), 'account hardening')
+
+    check = require_success(query('SELECT VERSION(), CURRENT_USER();'), 'root TCP login')
+    log(f'DB check over TCP: {check}')
+    for label, credential in (('wrong password', wrong), ('empty password', empty)):
+        if not probe(f'DB check over TCP: {label}', credential):
+            raise SystemExit(f'MariaDB root TCP login with {label}: expected access denied')
+    require_success(run('mariadb-admin', password, 'shutdown', ['shutdown']), 'shutdown')
+    return check
+
+
 def init_datadir_windows(out, cache):
-    """Use the staged upstream Windows bootstrap utility without creating a service."""
+    """Bootstrap and harden the staged Windows datadir without creating a service."""
     mysql = os.path.abspath(os.path.join(out, 'mysql'))
     bindir = os.path.join(mysql, 'bin')
     datadir = os.path.join(mysql, 'data')
@@ -434,18 +506,61 @@ def init_datadir_windows(out, cache):
             with open(config, 'w', encoding='ascii', newline='\r\n') as ini:
                 ini.write('[mysqld]\nbind-address=127.0.0.1\nskip-name-resolve\n')
                 ini.writelines(opt[2:] + '\n' for opt in DB_INIT_OPTS)
-            subprocess.run([installer, f'--datadir={datadir}', f'--password={ROOT_PASSWORD}',
-                            '--port=3307', f'--config={config}', '--verbose-bootstrap'],
-                           cwd=bindir, check=True, timeout=180)
-        os.remove(os.path.join(datadir, 'my.ini'))  # The launcher uses its own portable config.
-        for name in ('ib_buffer_pool', 'private_key.pem', 'public_key.pem'):
-            path = os.path.join(datadir, name)
-            if os.path.isfile(path):
-                os.remove(path)
+            try:
+                result = subprocess.run([installer, f'--datadir={datadir}', f'--password={ROOT_PASSWORD}',
+                                         '--port=3307', f'--config={config}', '--verbose-bootstrap'],
+                                        cwd=bindir, timeout=180)
+            except subprocess.TimeoutExpired:
+                raise SystemExit('Windows MariaDB installer timed out') from None
+            if result.returncode:
+                raise SystemExit(f'Windows MariaDB installer failed (exit {result.returncode})')
+            os.remove(os.path.join(datadir, 'my.ini'))  # The launcher uses its own portable config.
+
+            port = free_port()
+            pidfile = os.path.abspath(os.path.join(work, 'mariadbd.pid'))
+            errlog = os.path.abspath(os.path.join(work, 'mariadbd.err'))
+            srv = subprocess.Popen([os.path.join(bindir, 'mariadbd.exe'), '--no-defaults',
+                                    f'--basedir={mysql}', f'--datadir={datadir}', f'--tmpdir={os.path.dirname(config)}',
+                                    f'--port={port}', '--bind-address=127.0.0.1', '--skip-name-resolve',
+                                    f'--pid-file={pidfile}', f'--log-error={errlog}', *DB_INIT_OPTS], cwd=bindir)
+            try:
+                # Wait for our own server, not just for someone to listen on the free port.
+                for _ in range(120):
+                    if srv.poll() is not None:
+                        raise SystemExit(f'Windows MariaDB exited during bootstrap startup (exit {srv.returncode})')
+                    if os.path.isfile(pidfile) and os.path.isfile(errlog):
+                        with open(pidfile, encoding='ascii') as f, open(errlog, 'rb') as errors:
+                            if f.read().strip() == str(srv.pid) and b'ready for connections' in errors.read():
+                                break
+                    time.sleep(0.25)
+                else:
+                    raise SystemExit('Windows MariaDB did not become ready during bootstrap')
+
+                check = harden_windows_root(bindir, port)
+                if srv.wait(timeout=60) != 0:
+                    raise SystemExit('Windows MariaDB bootstrap exited with an error after shutdown')
+                with open(errlog, 'rb') as f:
+                    if b'Shutdown complete' not in f.read():
+                        raise SystemExit('Windows MariaDB bootstrap did not log a clean shutdown')
+            except BaseException:
+                # The startup/shutdown log does not contain SQL commands or credentials.
+                if os.path.isfile(errlog):
+                    with open(errlog, encoding='utf-8', errors='replace') as f:
+                        log(f.read().rstrip())
+                raise
+            finally:
+                # A failed bootstrap is never packaged. Reap only the process we started.
+                if srv.poll() is None:
+                    srv.kill()
+                    srv.wait(timeout=30)
+
+        for name in os.listdir(datadir):
+            if name.endswith(('.pid', '.err')) or name in ('ib_buffer_pool', 'private_key.pem', 'public_key.pem'):
+                os.remove(os.path.join(datadir, name))
     finally:
         os.remove(alias)
         os.remove(installer)
-    return 'native Windows initialization completed; TCP login checked by --selftest'
+    return check
 
 
 def check_dependencies(out):

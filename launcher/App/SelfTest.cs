@@ -73,14 +73,12 @@ namespace SimpleWamp.App
         {
             var client = Path.Combine(folder, "mysql", "bin", "mariadb.exe");
             using (var job = new ProcessJob())
-            using (var process = job.Start(client, Path.GetDirectoryName(client), "--no-defaults", "--protocol=TCP", "--host=127.0.0.1",
-                "--port=" + port.ToString(CultureInfo.InvariantCulture), "--user=root",
-                password.Length == 0 ? "--skip-password" : "--password=" + password, "--connect-timeout=5", "--batch", "--execute=SELECT VERSION()"))
+            using (var process = job.Start(client, Path.GetDirectoryName(client), MariaDbLogin.Arguments(port, password)))
             {
                 var until = DateTime.UtcNow.AddSeconds(15);
                 while (!process.HasExited && DateTime.UtcNow < until) await Task.Delay(100);
                 if (!process.HasExited) throw new TimeoutException("MariaDB client did not exit in time.");
-                if (process.ExitCode != 0) throw new InvalidOperationException($"MariaDB client failed (exit code {process.ExitCode}). Check the root password.");
+                MariaDbLogin.RequireSuccess(process.ExitCode);
                 if (!job.IsEmpty) throw new InvalidOperationException("MariaDB client left processes in its job.");
                 log.Write("MariaDB root login and SQL query succeeded");
             }
