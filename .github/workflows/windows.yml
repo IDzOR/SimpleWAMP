@@ -1,0 +1,67 @@
+name: Windows package and launcher integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      COMPONENT_CACHE_PATHS: |
+        .cache/httpd-*.zip
+        .cache/php-*.zip
+        .cache/mariadb-*-winx64.zip
+        .cache/phpMyAdmin-*.zip
+        .cache/cacert.pem
+        .cache/vc_redist.x64.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Choose download cache epoch
+        id: cache-epoch
+        shell: pwsh
+        run: |
+          "date=$([DateTime]::UtcNow.ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        id: download-cache
+        with:
+          path: ${{ env.COMPONENT_CACHE_PATHS }}
+          key: windows-wamp-components-v1-${{ hashFiles('build/build.py') }}-${{ steps.cache-epoch.outputs.date }}
+          restore-keys: windows-wamp-components-v1-
+      - name: Build launcher and package
+        shell: pwsh
+        run: |
+          dotnet build -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item ci-output -ItemType Directory -Force | Out-Null
+          python build/build.py --launcher new --name SimpleWAMP-CI 2>&1 | Tee-Object ci-output/build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save downloaded components before integration tests
+        if: always() && steps.download-cache.outputs.cache-primary-key != '' && steps.download-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.COMPONENT_CACHE_PATHS }}
+          key: ${{ steps.download-cache.outputs.cache-primary-key }}
+      - name: Test the packaged launcher (AC-3, AC-4, AC-5, AC-7, AC-11)
+        shell: pwsh
+        run: ./tests/test_windows.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/scenarios
+      - name: Upload package and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleWAMP-Windows
+          path: |
+            dist/SimpleWAMP-CI.zip
+            ci-output/**/*.log
+          if-no-files-found: warn

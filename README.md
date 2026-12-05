@@ -1,45 +1,45 @@
-# SimpleWAMP (dříve USBWebserver modern)
+# SimpleWAMP
 
-Sestavovací skript, který vezme původní **USBWebserver 8.6** a nahradí jeho
-zastaralé komponenty (rok 2013) aktuálními oficiálními x64 buildy. Do balíku
-jde jen to, co komponenty opravdu potřebují (spočítané závislosti DLL).
-Původní `usbwebserver.exe` zůstává beze změny. Binárky se přejmenují na
-`httpd_usbwv8.exe` / `mysqld_usbwv8.exe`, které exe spouští.
+Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin a vlastní spouštěč WinForms pro .NET Framework 4.8. Nový balík se neinstaluje a nevyžaduje původní USBWebserver.
 
-| Komponenta | Zdroj | Ověření |
-|---|---|---|
-| Apache 2.4 Win64 | apachelounge.com | SHA-256 z `.zip.txt` |
-| PHP 8.x TS x64 | windows.php.net `releases.json` | SHA-256 |
-| MariaDB LTS winx64 + Linux bintar (stejná verze) | downloads.mariadb.org REST | SHA-256 |
-| phpMyAdmin 5.2 | phpmyadmin.net | SHA-256 |
-| cacert.pem | curl.se | SHA-256 |
-| VC++ runtime 14.x (app-local DLL) | aka.ms/vc14/vc_redist.x64.exe | hash Microsoft nezveřejňuje, zapisuje se do BUILD-INFO |
+## Spuštění na Windows
 
-## Použití (Linux, Python 3.10+, jen stdlib)
+1. Rozbalte celý ZIP do zapisovatelné složky a spusťte `SimpleWAMP.exe`.
+2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `usbw`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
+3. V okně lze servery spustit a zastavit samostatně. Zavření okna nebo **Akce → Ukončit** se je nejdřív pokusí vypnout ladně. **Akce → Restartovat Apache** znovu načte vygenerovanou konfiguraci Apache. Nabídka **Logy** otevírá jednotlivé logy; soubory větší než 10 MiB se před startem archivují do `.1`.
 
-```bash
-python3 build.py --usbw-zip "USBWebserver v8.6.zip"     # -> dist/<název>/ + dist/<název>.zip
-python3 tests/test_linux.py dist/<název>                 # smoke test na build hostu
+Porty, document root, jazyk a automatický start nastavíte v `settings/simplewamp.ini`; po změně balík znovu spusťte. `root_directory={path}/root` odkazuje na složku uvnitř balíku. Upravujte šablony v `settings/`, ne runtime konfiguraci v adresářích komponent. R1 zatím nemá grafický panel nastavení ani tray; motivy, DPI a další GUI funkce patří do R2.
+
+Balík neobsahuje `settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením. Pro přenos nastavení z USBWebserveru zkopírujte před prvním spuštěním svůj `usbwebserver.ini` do `settings/`: podporované hodnoty se převedou do nového INI a starý soubor se nezmění. Existující `simplewamp.ini` má vždy přednost a spouštěč jej při startu nepřepisuje. Starý adresář MySQL `data/` nekopírujte; použijte export a import SQL.
+
+Samotest bez grafického okna spusťte v PowerShellu takto (při změně hesla lze přidat `--root-password <pw>`):
+
+```powershell
+$p = Start-Process .\SimpleWAMP.exe -ArgumentList '--selftest' -NoNewWindow -Wait -PassThru
+$p.ExitCode
 ```
 
-Nastavení (verze, rozšíření PHP, moduly Apache, jazyky phpMyAdmin, heslo root)
-jsou na začátku `build.py`. Šablony konfigurací jsou v `templates/`.
+Kód `0` znamená, že oba servery nastartovaly, HTTP a PHP i přihlášení k MariaDB fungovaly, oba servery se vypnuly ladně a nezůstaly žádné jejich procesy. Výsledek se zapisuje i do `logs/simplewamp.log`.
 
-## Co build kontroluje
-- SHA-256 stažených balíků
-- že každá DLL importovaná libovolným exe/dll/so v balíku je přibalená, nebo je systémová DLL Windows
-- že přibalený VC++ runtime je ≥ nejnovější verzi linkeru v balíku
-- datový adresář MariaDB: inicializace Linux buildem stejné verze, login root/usbw přes TCP
-- syntaxe šablony php.ini a config.inc.php (host PHP)
+## Sestavení a testy
 
-`tests/test_linux.py` navíc spustí MariaDB nad zabaleným datovým adresářem,
-přihlásí se do phpMyAdmin (cookie auth), vykreslí `root/index.php` a projede
-`settings/httpd.conf` přes `apache2 -t` (s namapováním řádků, které existují jen na Windows).
+Spouštěč lze sestavit na Linuxu i Windows s .NET SDK 10. Sestavovací skript potřebuje Python 3.12+ (na Linuxu také funguje s Pythonem dodávaným s podporou tar extraction filters). Na Linuxu se datadir vytváří Linuxovým buildem téže verze MariaDB; na Windows nativním instalátorem MariaDB bez registrace služby.
 
-**Na Windows se netestuje.** Viz kontrolní seznam v BUILD-INFO.txt / v chatu.
+```sh
+dotnet build -c Release
+dotnet test launcher/Tests -c Release --no-build
+python3 tests/test_build.py -v
+python3 build/build.py --launcher new             # dist/SimpleWAMP-…/ a dist/SimpleWAMP-….zip
+```
 
-## Soubory
-- `build.py`: sestavení
-- `peimports.py`: tranzitivní závislosti PE importů (import + delay-import tabulky)
-- `cab.py`: minimální rozbalovač MS-CAB (MSZIP), slouží k vytažení VC++ DLL z vc_redist
-- `templates/`: šablony `settings/httpd.conf`, `my.ini`, phpMyAdmin `config.inc.php` a README do balíku
+Výstup spouštěče je `launcher/App/bin/Release/net48/SimpleWAMP.exe` a `.exe.config`. Balík používá standardní názvy `apache2/bin/httpd.exe` a `mysql/bin/mariadbd.exe`. Skript ověřuje publikované SHA-256, úplnost PE závislostí a kompatibilitu VC++ runtime, kde je dostupné lokální PHP ověřuje šablony. `BUILD-INFO.txt` uvádí verze a hashe. Volitelný lokální `tests/test_linux.py dist/<složka-balíku>` potřebuje PHP, Apache, Linuxový bintar MariaDB rozbalený v `.cache/x/mariadb_linux/` a ověřuje sestavený balík bez spuštění Windows binárek.
+
+Původní kompatibilní sestavení na Linuxu zůstává k dispozici; vyžaduje uživatelem dodaný archiv a není součástí nového balíku:
+
+```sh
+python3 build/build.py --usbw-zip 'USBWebserver v8.6.zip'
+```
+
+Linuxová CI sestavuje launcher a pouští testy. Workflow `windows-latest` je určeno pro nativní sestavení ZIPu, samotest, opakovaný start MariaDB, násilné ukončení spouštěče a souběh dvou kopií. Ověření diakritiky, motivů a DPI vyžaduje Windows; výsledky v R1 nejsou k dispozici.
+
+Spouštěč je pod licencí [GPL-3.0](LICENSE); samostatně přibalené komponenty mají [vlastní licence a zdroje](THIRD-PARTY.md).

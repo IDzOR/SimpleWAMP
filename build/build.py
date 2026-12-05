@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""Build a modernized USBWebserver package.
+"""Build a portable WAMP package from official x64 components.
 
-Keeps the original usbwebserver.exe (VB6 launcher, 32-bit) and replaces the
-bundled servers with current official x64 builds, trimmed to the files that
-are actually needed (static DLL dependency closure):
-
-  * Apache 2.4 (Apache Lounge, Win64)      -> apache2/bin/httpd_usbwv8.exe
-  * PHP 8.x Thread Safe x64 (windows.php.net)
-  * MariaDB LTS (mariadb.org)               -> mysql/bin/mysqld_usbwv8.exe
-  * phpMyAdmin 5.2 (cs locale only)
-  * Visual C++ 2015-2026 runtime DLLs, app-local (from Microsoft vc_redist)
-
-The MariaDB data directory is initialized at build time with the Linux build of
-the *same* MariaDB version (InnoDB/Aria files are platform independent).
-
-Runs on Linux, Python 3.10+, stdlib only.
-Usage:  python3 build.py --usbw-zip "USBWebserver v8.6.zip" [--out dist]
+Use --launcher new for SimpleWAMP (build it with dotnet first). Legacy mode
+is the default for compatibility and requires --usbw-zip. On Windows the
+MariaDB datadir is initialized natively; on Linux it is initialized with the
+Linux binary of the exact same version. Python 3.12+, standard library only.
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -28,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -75,6 +66,9 @@ libapr-1 libaprutil-1 libhttpd'''.split())
 
 UA = 'Mozilla/5.0 (USBWebserver-modern build script)'
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+NEW_TEMPLATES = os.path.join(HERE, 'templates', 'new')
+DEFAULT_EXE = os.path.join(REPO, 'launcher/App/bin/Release/net48/SimpleWAMP.exe')
 
 
 def log(msg):
@@ -236,14 +230,18 @@ def extract_vc_runtime(vc_exe, outdir):
 
 
 # ------------------------------------------------------------ components
-def build_apache(src_dir, out, vc_dir):
+def build_apache(src_dir, out, vc_dir, new_launcher=False):
     bindir = os.path.join(src_dir, 'bin')
     moddir = os.path.join(src_dir, 'modules')
     local, _, files = closure(['httpd.exe'] + [f'mod_{m}.so' for m in APACHE_MODULES], [bindir, moddir])
     for n in local:
         if os.path.dirname(files[n]) == moddir:
             continue  # modules are copied below
-        copy(files[n], os.path.join(out, 'apache2/bin', 'httpd_usbwv8.exe' if n == 'httpd.exe' else n))
+        name = 'httpd_usbwv8.exe' if n == 'httpd.exe' and not new_launcher else n
+        copy(files[n], os.path.join(out, 'apache2/bin', name))
+    if new_launcher:
+        for name in ('LICENSE.txt', 'NOTICE.txt'):
+            copy(os.path.join(src_dir, name), os.path.join(out, 'apache2', name))
     for dll in VC_DLLS:
         copy(os.path.join(vc_dir, dll), os.path.join(out, 'apache2/bin', dll))
     lines = []
@@ -278,7 +276,7 @@ def build_php(src_dir, out, vc_dir):
     return '\n'.join(f'LoadFile "{{path}}/php/{n}"' for n in order)
 
 
-def php_ini_template(src_dir):
+def php_ini_template(src_dir, new_launcher=False):
     t = open(os.path.join(src_dir, 'php.ini-development'), encoding='utf-8').read()
 
     def setv(key, value):
@@ -307,29 +305,37 @@ def php_ini_template(src_dir):
             t = pat.sub(f'extension={e}', t, count=1)
         else:
             t = re.sub(r'^(;extension=xsl\s*)$', rf'\1\nextension={e}', t, count=1, flags=re.M)
-    header = ('; USBWebserver (modern build) - PHP template.\n'
-              '; Placeholders filled by usbwebserver.exe at every start: {path}, {mysqlport}\n'
+    project, launcher = ('SimpleWAMP', 'SimpleWAMP.exe') if new_launcher else ('USBWebserver (modern build)', 'usbwebserver.exe')
+    header = (f'; {project} - PHP template.\n'
+              f'; Placeholders filled by {launcher} at every start: {{path}}, {{mysqlport}}\n'
               '; Edit THIS file (settings/php.ini); php/php.ini is regenerated.\n\n')
     return header + t.replace('\r\n', '\n')
 
 
-def build_mariadb(src_dir, out, vc_dir):
+def build_mariadb(src_dir, out, vc_dir, new_launcher=False, native_init=False):
     bindir = os.path.join(src_dir, 'bin')
-    local, _, files = closure(['mariadbd.exe', 'mariadb-admin.exe', 'mariadb.exe', 'mariadb-dump.exe'], [bindir])
+    tools = ['mariadbd.exe', 'mariadb-admin.exe', 'mariadb.exe', 'mariadb-dump.exe']
+    if native_init:
+        tools.append('mariadb-install-db.exe')
+    local, _, files = closure(tools, [bindir])
     for n in local:
         if n in VC_DLLS:
             continue
-        copy(files[n], os.path.join(out, 'mysql/bin', 'mysqld_usbwv8.exe' if n == 'mariadbd.exe' else n))
+        name = 'mysqld_usbwv8.exe' if n == 'mariadbd.exe' and not new_launcher else n
+        copy(files[n], os.path.join(out, 'mysql/bin', name))
     for dll in VC_DLLS:
         copy(os.path.join(vc_dir, dll), os.path.join(out, 'mysql/bin', dll))
     for d in ('english', 'charsets'):
         shutil.copytree(os.path.join(src_dir, 'share', d), os.path.join(out, 'mysql/share', d))
-    for f in ('COPYING', 'README.md'):
+    notices = ['COPYING', 'README.md']
+    if new_launcher:
+        notices += ['THIRDPARTY', 'CREDITS']
+    for f in notices:
         if os.path.exists(os.path.join(src_dir, f)):
             copy(os.path.join(src_dir, f), os.path.join(out, 'mysql', f))
 
 
-def build_pma(src_dir, out):
+def build_pma(src_dir, out, new_launcher=False):
     def ign(d, names):
         rel = os.path.relpath(d, src_dir)
         if rel == '.':
@@ -344,6 +350,8 @@ def build_pma(src_dir, out):
     os.makedirs(os.path.join(dst, 'tmp'), exist_ok=True)
     cfg = open(os.path.join(HERE, 'templates/config.inc.php'), encoding='utf-8').read()
     cfg = cfg.replace('@@BLOWFISH@@', secrets.token_hex(16))  # 32 chars
+    if new_launcher:
+        cfg = cfg.replace('USBWebserver (modern build)', 'SimpleWAMP').replace('usbwebserver.exe', 'SimpleWAMP.exe')
     with open(os.path.join(dst, 'config.inc.php'), 'w', encoding='utf-8', newline='\r\n') as f:
         f.write(cfg)
 
@@ -410,6 +418,36 @@ def init_datadir(linux_dir, datadir, work):
     return r
 
 
+def init_datadir_windows(out, cache):
+    """Use the staged upstream Windows bootstrap utility without creating a service."""
+    mysql = os.path.abspath(os.path.join(out, 'mysql'))
+    bindir = os.path.join(mysql, 'bin')
+    datadir = os.path.join(mysql, 'data')
+    installer = os.path.join(bindir, 'mariadb-install-db.exe')
+    # The 11.4 installer looks for mysqld.exe next to itself. Do not ship the alias.
+    alias = os.path.join(bindir, 'mysqld.exe')
+    shutil.copyfile(os.path.join(bindir, 'mariadbd.exe'), alias)
+    try:
+        log('initialize MariaDB data directory (native Windows build)')
+        with tempfile.TemporaryDirectory(prefix='dbinit-', dir=cache) as work:
+            config = os.path.abspath(os.path.join(work, 'bootstrap.ini'))
+            with open(config, 'w', encoding='ascii', newline='\r\n') as ini:
+                ini.write('[mysqld]\nbind-address=127.0.0.1\nskip-name-resolve\n')
+                ini.writelines(opt[2:] + '\n' for opt in DB_INIT_OPTS)
+            subprocess.run([installer, f'--datadir={datadir}', f'--password={ROOT_PASSWORD}',
+                            '--port=3307', f'--config={config}', '--verbose-bootstrap'],
+                           cwd=bindir, check=True, timeout=180)
+        os.remove(os.path.join(datadir, 'my.ini'))  # The launcher uses its own portable config.
+        for name in ('ib_buffer_pool', 'private_key.pem', 'public_key.pem'):
+            path = os.path.join(datadir, name)
+            if os.path.isfile(path):
+                os.remove(path)
+    finally:
+        os.remove(alias)
+        os.remove(installer)
+    return 'native Windows initialization completed; TCP login checked by --selftest'
+
+
 def check_dependencies(out):
     """Every non-system DLL imported by any shipped PE file must be present next to it."""
     problems = []
@@ -440,7 +478,7 @@ def check_dependencies(out):
 def check_vc_runtime(out, vc_ver):
     need = max(linker_version(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
                if f.lower().endswith(('.exe', '.dll', '.so'))
-               and not f.lower().startswith(('vcruntime', 'msvcp', 'usbwebserver')))
+               and not f.lower().startswith(('vcruntime', 'msvcp', 'usbwebserver', 'simplewamp.exe')))
     if vc_ver[:2] < need:
         raise SystemExit(f'VC runtime {vc_ver} older than newest linker {need}')
     log(f'VC runtime {vc_ver[0]}.{vc_ver[1]} >= newest linker {need[0]}.{need[1]}: OK')
@@ -463,17 +501,65 @@ def check_templates(out):
 
 
 # ------------------------------------------------------------------ main
+def archive_package(out, name):
+    archive = out + '.zip'
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for root, dirs, files in os.walk(out):
+            dirs.sort()
+            relative = os.path.relpath(root, out)
+            prefix = name if relative == '.' else f'{name}/{relative.replace(os.sep, "/")}'
+            # ZIP directory entries always use '/', including on a Windows build host.
+            zf.writestr(zipfile.ZipInfo(prefix + '/'), b'')
+            for filename in sorted(files):
+                zf.write(os.path.join(root, filename), f'{prefix}/{filename}')
+    return archive
+
+
+def stage_new_launcher(exe, out, sources):
+    copy(exe, os.path.join(out, 'SimpleWAMP.exe'))
+    copy(exe + '.config', os.path.join(out, 'SimpleWAMP.exe.config'))
+    shutil.copytree(os.path.join(REPO, 'launcher/lang'), os.path.join(out, 'lang'))
+    os.makedirs(os.path.join(out, 'settings'))
+    for name in ('LICENSE', 'THIRD-PARTY.md'):
+        copy(os.path.join(REPO, name), os.path.join(out, name))
+    root = os.path.join(out, 'root')
+    os.makedirs(root)
+    with open(os.path.join(NEW_TEMPLATES, 'root/index.php'), encoding='utf-8') as f:
+        page = f.read()
+    for key in ('apache', 'mariadb', 'pma'):
+        page = page.replace(f'@@{key.upper()}@@', html.escape(sources[key]['version']))
+    with open(os.path.join(root, 'index.php'), 'w', encoding='utf-8') as f:
+        f.write(page)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--usbw-zip', required=True, help='original "USBWebserver v8.6.zip"')
-    ap.add_argument('--out', default=os.path.join(HERE, 'dist'))
-    ap.add_argument('--cache', default=os.path.join(HERE, '.cache'))
+    ap.add_argument('--launcher', choices=('legacy', 'new'), default='legacy')
+    ap.add_argument('--usbw-zip', help='original "USBWebserver v8.6.zip" (legacy mode only)')
+    ap.add_argument('--launcher-exe', default=DEFAULT_EXE, help='Release net48 x64 SimpleWAMP.exe (new mode)')
+    ap.add_argument('--out', default=os.path.join(REPO, 'dist'))
+    ap.add_argument('--cache', default=os.path.join(REPO, '.cache'))
     ap.add_argument('--name', default=None, help='output folder name')
     ap.add_argument('--no-zip', action='store_true')
     a = ap.parse_args()
+    new_launcher = a.launcher == 'new'
+    native_init = new_launcher and os.name == 'nt'
+    if new_launcher:
+        if a.usbw_zip:
+            ap.error('--usbw-zip is only for the legacy launcher')
+        if not (os.path.isfile(a.launcher_exe) and os.path.isfile(a.launcher_exe + '.config')):
+            ap.error('Launcher executable and .config are required (run dotnet build -c Release)')
+    elif not a.usbw_zip:
+        ap.error('--usbw-zip is required for the legacy launcher')
+    if a.name is not None and (a.name in ('', '.', '..') or any(c in a.name for c in '/\\:')):
+        ap.error('--name must be a single folder name')
+    a.cache = os.path.abspath(a.cache)
+    a.out = os.path.abspath(a.out)
 
     os.makedirs(a.cache, exist_ok=True)
     src = resolve_sources()
+    if native_init:
+        src.pop('mariadb_linux', None)
     for k, s in src.items():
         log(f'{k:14s} {s["version"]:10s} {s["name"]}')
 
@@ -481,63 +567,81 @@ def main():
     for k, s in src.items():
         paths[k], digests[k] = download(s['url'], a.cache, s['name'], s['sha256'])
 
-    name = a.name or f'USBWebserver-modern-php{src["php"]["version"]}-mariadb{src["mariadb"]["version"]}'
+    project = 'SimpleWAMP' if new_launcher else 'USBWebserver-modern'
+    launcher = 'SimpleWAMP.exe' if new_launcher else 'usbwebserver.exe'
+    name = a.name or f'{project}-php{src["php"]["version"]}-mariadb{src["mariadb"]["version"]}'
     out = os.path.join(a.out, name)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
 
-    # original launcher, languages, start page, launcher settings
-    usbw = unpack(a.usbw_zip, a.cache, 'usbw')
-    for item in ('usbwebserver.exe', 'lang', 'root', 'settings/usbwebserver.ini'):
-        s = os.path.join(usbw, item)
-        (shutil.copytree if os.path.isdir(s) else copy)(s, os.path.join(out, item))
+    if new_launcher:
+        stage_new_launcher(a.launcher_exe, out, src)
+    else:
+        usbw = unpack(a.usbw_zip, a.cache, 'usbw')
+        for item in ('usbwebserver.exe', 'lang', 'root', 'settings/usbwebserver.ini'):
+            s = os.path.join(usbw, item)
+            (shutil.copytree if os.path.isdir(s) else copy)(s, os.path.join(out, item))
+
+    def component(key):
+        extract_key = f'{key}-{digests[key][:16]}' if new_launcher else key
+        return unpack(paths[key], a.cache, extract_key)
 
     vc_dir = os.path.join(a.cache, 'vcruntime')
     vc_ver = extract_vc_runtime(paths['vcredist'], vc_dir)
 
     log('assemble Apache')
-    ap_src = unpack(paths['apache'], a.cache, 'apache')
+    ap_src = component('apache')
     if os.path.isdir(os.path.join(ap_src, 'Apache24')):
         ap_src = os.path.join(ap_src, 'Apache24')
-    modules = build_apache(ap_src, out, vc_dir)
+    modules = build_apache(ap_src, out, vc_dir, new_launcher)
     log('assemble PHP')
-    php_src = unpack(paths['php'], a.cache, 'php')
+    php_src = component('php')
     loadfiles = build_php(php_src, out, vc_dir)
     copy(paths['cacert'], os.path.join(out, 'php/cacert.pem'))
     log('assemble MariaDB')
-    build_mariadb(unpack(paths['mariadb'], a.cache, 'mariadb'), out, vc_dir)
+    build_mariadb(component('mariadb'), out, vc_dir, new_launcher, native_init)
     log('assemble phpMyAdmin')
-    build_pma(unpack(paths['pma'], a.cache, 'pma'), out)
+    build_pma(component('pma'), out, new_launcher)
 
-    # settings templates (read by usbwebserver.exe at every start)
+    # The launcher regenerates the runtime configs from these templates.
     httpd = open(os.path.join(HERE, 'templates/httpd.conf'), encoding='utf-8').read()
     httpd = httpd.replace('@@MODULES@@', modules).replace('@@LOADFILES@@', loadfiles)
-    tpl = {'settings/httpd.conf': httpd,
-           'settings/my.ini': open(os.path.join(HERE, 'templates/my.ini'), encoding='utf-8').read(),
-           'settings/php.ini': php_ini_template(php_src)}
+    my_ini = open(os.path.join(HERE, 'templates/my.ini'), encoding='utf-8').read()
+    if new_launcher:
+        def brand(template):
+            return (template.replace('USBWebserver (modern build)', 'SimpleWAMP')
+                    .replace('usbwebserver.exe', launcher).replace('USBWebserver folder', 'SimpleWAMP folder')
+                    .replace('settings/usbwebserver.ini', 'settings/simplewamp.ini'))
+        httpd, my_ini = brand(httpd), brand(my_ini)
+    tpl = {'settings/httpd.conf': httpd, 'settings/my.ini': my_ini,
+           'settings/php.ini': php_ini_template(php_src, new_launcher)}
     for rel, text in tpl.items():
         with open(os.path.join(out, rel), 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(text)
     # placeholders for generated files, temp dir
     for rel in ('apache2/conf/httpd.conf', 'mysql/my.ini', 'php/php.ini'):
         with open(os.path.join(out, rel), 'w', newline='\r\n') as f:
-            f.write('# generated by usbwebserver.exe at start\n')
+            f.write(f'# generated by {launcher} at start\n')
     os.makedirs(os.path.join(out, 'tmp'), exist_ok=True)
     open(os.path.join(out, 'tmp/.keep'), 'w').close()
+    if new_launcher:
+        os.makedirs(os.path.join(out, 'logs'), exist_ok=True)
+    else:
+        # Update the version list on the original launcher package start page only.
+        idx = os.path.join(out, 'root/index.php')
+        t = open(idx, encoding='latin-1').read()
+        t = re.sub(r'<li>Php [^<]*</li>', f'<li>PHP {src["php"]["version"]} x64</li>', t)
+        t = re.sub(r'<li>Httpd [^<]*</li>', f'<li>Apache {src["apache"]["version"]} x64</li>', t)
+        t = re.sub(r'<li>PhpMyAdmin [^<]*</li>', f'<li>phpMyAdmin {src["pma"]["version"]}</li>', t)
+        t = re.sub(r'<li>MySQL [^<]*</li>', f'<li>MariaDB {src["mariadb"]["version"]} x64</li>', t)
+        t = re.sub(r'<h1>PHP [\d.]+ info</h1>', '<h1>PHP <?php echo PHP_VERSION; ?> info</h1>', t)
+        open(idx, 'w', encoding='latin-1', newline='').write(t)
 
-    # start page: update the version list
-    idx = os.path.join(out, 'root/index.php')
-    t = open(idx, encoding='latin-1').read()
-    t = re.sub(r'<li>Php [^<]*</li>', f'<li>PHP {src["php"]["version"]} x64</li>', t)
-    t = re.sub(r'<li>Httpd [^<]*</li>', f'<li>Apache {src["apache"]["version"]} x64</li>', t)
-    t = re.sub(r'<li>PhpMyAdmin [^<]*</li>', f'<li>phpMyAdmin {src["pma"]["version"]}</li>', t)
-    t = re.sub(r'<li>MySQL [^<]*</li>', f'<li>MariaDB {src["mariadb"]["version"]} x64</li>', t)
-    t = re.sub(r'<h1>PHP [\d.]+ info</h1>', '<h1>PHP <?php echo PHP_VERSION; ?> info</h1>', t)
-    open(idx, 'w', encoding='latin-1', newline='').write(t)
-
-    # MariaDB data directory
-    linux = unpack(paths['mariadb_linux'], a.cache, 'mariadb_linux')
-    dbcheck = init_datadir(linux, os.path.join(out, 'mysql/data'), os.path.join(a.cache, 'dbinit'))
+    if native_init:
+        dbcheck = init_datadir_windows(out, a.cache)
+    else:
+        linux = component('mariadb_linux')
+        dbcheck = init_datadir(linux, os.path.join(out, 'mysql/data'), os.path.join(a.cache, 'dbinit'))
 
     # checks
     check_dependencies(out)
@@ -545,31 +649,24 @@ def main():
     check_templates(out)
 
     # build info
-    info = [f'USBWebserver modern build - {time.strftime("%Y-%m-%d %H:%M")}', '',
-            'Launcher: original usbwebserver.exe 8.6 (VB6, 32-bit), unchanged', '']
+    label = ('SimpleWAMP package', 'SimpleWAMP.exe (WinForms, .NET Framework 4.8, x64, GPL-3.0)') if new_launcher else (
+        'USBWebserver modern build', 'original usbwebserver.exe 8.6 (VB6, 32-bit), unchanged')
+    info = [f'{label[0]} - {time.strftime("%Y-%m-%d %H:%M")}', '', f'Launcher: {label[1]}', '']
     for k, s in src.items():
         info.append(f'{k:14s} {s["version"]:10s} {s["name"]}\n{"":14s} sha256 {digests[k]}'
                     + ('' if s['sha256'] else '  (no published hash)'))
     info += ['', f'VC++ runtime (app-local): {".".join(map(str, vc_ver))}',
              f'PHP extensions: {", ".join(PHP_EXTENSIONS)}',
              f'DB check at build time: {dbcheck}', '',
-             open(os.path.join(HERE, 'templates/README-package.txt'), encoding='utf-8').read()]
+             open(os.path.join(NEW_TEMPLATES if new_launcher else os.path.join(HERE, 'templates'),
+                               'README-package.txt'), encoding='utf-8').read()]
     with open(os.path.join(out, 'BUILD-INFO.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
         f.write('\n'.join(info))
 
     size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs)
     log(f'output {out}  ({size / 1e6:.1f} MB)')
     if not a.no_zip:
-        z = out + '.zip'
-        with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            for r, ds, fs in os.walk(out):
-                ds.sort()
-                # explicit directory entries, otherwise empty folders (apache2/logs,
-                # phpmyadmin/tmp) are lost and Apache refuses to start
-                zf.writestr(zipfile.ZipInfo(os.path.join(name, os.path.relpath(r, out), '').replace('/./', '/')), b'')
-                for f in sorted(fs):
-                    p = os.path.join(r, f)
-                    zf.write(p, os.path.join(name, os.path.relpath(p, out)))
+        z = archive_package(out, name)
         log(f'zip {z}  ({os.path.getsize(z) / 1e6:.1f} MB)')
 
 

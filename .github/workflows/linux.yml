@@ -1,0 +1,33 @@
+name: Linux launcher build and tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build -c Release
+      - run: dotnet test launcher/Tests -c Release --no-build
+      - run: python3 tests/test_build.py -v
+      - name: Check launcher executable
+        shell: bash
+        run: |
+          exe=launcher/App/bin/Release/net48/SimpleWAMP.exe
+          description=$(file "$exe")
+          printf '%s\n' "$description"
+          [[ "$description" == *PE32+*x86-64* ]]
+          test -s "$exe.config"
+          bytes=$(stat -c %s "$exe")
+          printf '%s bytes\n' "$bytes"
+          test "$bytes" -le 500000

@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, 'build'))
 import build  # noqa: E402
 
 PKG = os.path.abspath(sys.argv[1])

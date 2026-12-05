@@ -1,0 +1,210 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $PackageZip,
+    [Parameter(Mandatory)] [string] $WorkDirectory
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$PackageZip = (Resolve-Path -LiteralPath $PackageZip).Path
+$packageName = [IO.Path]::GetFileNameWithoutExtension($PackageZip)
+$WorkDirectory = (New-Item -ItemType Directory -Force -Path $WorkDirectory).FullName
+$launchers = [Collections.Generic.List[Diagnostics.Process]]::new()
+
+function New-Copy([string] $Scenario) {
+    $destination = Join-Path $WorkDirectory $Scenario
+    Expand-Archive -LiteralPath $PackageZip -DestinationPath $destination
+    $folder = Join-Path $destination $packageName
+    if (!(Test-Path -LiteralPath (Join-Path $folder 'SimpleWAMP.exe') -PathType Leaf)) {
+        throw "Package did not contain $folder/SimpleWAMP.exe"
+    }
+    return $folder
+}
+
+function Get-StackProcesses([string] $Folder) {
+    $paths = @('SimpleWAMP.exe', 'apache2/bin/httpd.exe', 'mysql/bin/mariadbd.exe', 'mysql/bin/mariadb.exe') |
+        ForEach-Object { [IO.Path]::GetFullPath((Join-Path $Folder $_)) }
+    Get-CimInstance Win32_Process -Filter "Name='SimpleWAMP.exe' OR Name='httpd.exe' OR Name='mariadbd.exe' OR Name='mariadb.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath -in $paths }
+}
+
+function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seconds = 60) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (& $Condition) { return }
+        Start-Sleep -Milliseconds 250
+    } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
+    throw "Timed out waiting for $Description"
+}
+
+function Start-Launcher([string] $Folder) {
+    # The configured working directory is intentionally not the package path.
+    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -PassThru
+    $launchers.Add($proc)
+    return $proc
+}
+
+function Wait-StackReady([string] $Folder, [int] $WebPort, [int] $DbPort) {
+    $log = Join-Path $Folder 'logs/simplewamp.log'
+    Wait-Until "both servers to become ready in $Folder" {
+        if (!(Test-Path -LiteralPath $log)) { return $false }
+        $text = Get-Content -LiteralPath $log -Raw
+        return $text -and $text.Contains("Apache: ready on 127.0.0.1:$WebPort") -and $text.Contains("MariaDB: ready on 127.0.0.1:$DbPort")
+    }
+    $processes = @(Get-StackProcesses $Folder)
+    if (@($processes | Where-Object Name -eq 'httpd.exe').Count -lt 2 -or
+        @($processes | Where-Object Name -eq 'mariadbd.exe').Count -ne 1) {
+        throw "Cannot verify the Apache parent/worker and MariaDB processes for $Folder"
+    }
+    Assert-HttpOk $WebPort
+}
+
+function Assert-HttpOk([int] $Port) {
+    $reply = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -NoProxy -TimeoutSec 10
+    if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch 'PHP Version \d+\.\d+') {
+        throw "The package did not serve its PHP start page on port $Port"
+    }
+}
+
+function New-Ports([int] $Count) {
+    $listeners = [Collections.Generic.List[Net.Sockets.TcpListener]]::new()
+    try {
+        1..$Count | ForEach-Object {
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listeners.Add($listener)
+            $listener.Start()
+            $listener.LocalEndpoint.Port
+        }
+    } finally {
+        foreach ($listener in $listeners) { $listener.Stop() }
+    }
+}
+
+function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort) {
+    $ini = Join-Path $Folder 'settings/simplewamp.ini'
+    [IO.File]::WriteAllLines($ini, @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort"),
+        [Text.UTF8Encoding]::new($false))
+}
+
+function Invoke-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw', [int] $ExpectedExit = 0) {
+    $out = Join-Path $Folder "logs/selftest-$Run-stdout.log"
+    $err = Join-Path $Folder "logs/selftest-$Run-stderr.log"
+    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest', '--root-password', $RootPassword `
+        -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+    $launchers.Add($proc)
+    if (!$proc.WaitForExit(150000)) { throw "Self-test $Run timed out" }
+    Get-Content -LiteralPath $out
+    Assert-NoStackProcesses $Folder
+    if ($proc.ExitCode -ne $ExpectedExit) {
+        Get-Content -LiteralPath $err
+        throw "Self-test $Run returned $($proc.ExitCode); expected $ExpectedExit"
+    }
+    if ($ExpectedExit -eq 0 -and !(Select-String -LiteralPath $out -SimpleMatch 'Self-test passed' -Quiet)) {
+        throw "Self-test $Run did not write success to its redirected console"
+    }
+}
+
+function Assert-NoStackProcesses([string] $Folder) {
+    Wait-Until "the launcher and every server process in $Folder to exit" { @(Get-StackProcesses $Folder).Count -eq 0 } 15
+}
+
+try {
+    # AC-3/AC-11: first headless start imports free ports into a fresh ZIP copy with a space in its path.
+    $self = New-Copy 'self test'
+    $currentIni = Join-Path $self 'settings/simplewamp.ini'
+    $legacyIni = Join-Path $self 'settings/usbwebserver.ini'
+    if ((Test-Path -LiteralPath $currentIni) -or (Test-Path -LiteralPath $legacyIni)) {
+        throw 'Fresh package must not contain a launcher INI'
+    }
+    $ports = @(New-Ports 2)
+    $legacy = "[apache]`nport=$($ports[0])`n[mysql]`nport=$($ports[1])`n[algemeen]`nlang=English`n"
+    [IO.File]::WriteAllText($legacyIni, $legacy, [Text.UTF8Encoding]::new($false))
+    Invoke-SelfTest $self 'first'
+    $imported = [IO.File]::ReadAllLines($currentIni)
+    if ("apache_port=$($ports[0])" -notin $imported -or "mariadb_port=$($ports[1])" -notin $imported -or
+        [IO.File]::ReadAllText($legacyIni) -cne $legacy) {
+        throw 'First self-test did not persist the imported ports and preserve the original INI'
+    }
+    $selfLog = Join-Path $self 'logs/simplewamp.log'
+    if (!(Select-String -LiteralPath $selfLog -SimpleMatch "Apache: ready on 127.0.0.1:$($ports[0])" -Quiet) -or
+        !(Select-String -LiteralPath $selfLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$($ports[1])" -Quiet)) {
+        throw 'First self-test did not run on the imported ports'
+    }
+    Write-Host 'PASS AC-11: first headless run imported the original INI'
+    $dbLog = Join-Path $self 'mysql/data/mysql_error.log'
+    $firstLog = [IO.File]::ReadAllText($dbLog)
+    if (!$firstLog.Contains('Shutdown complete')) { throw 'First run did not record a clean MariaDB shutdown' }
+    Write-Host 'PASS AC-3: packaged self-test'
+
+    # AC-4: reuse the same datadir and only inspect log text added by the second run.
+    Invoke-SelfTest $self 'second'
+    $secondLog = [IO.File]::ReadAllText($dbLog)
+    if (!$secondLog.StartsWith($firstLog, [StringComparison]::Ordinal)) { throw 'MariaDB log was not preserved' }
+    $newLog = $secondLog.Substring($firstLog.Length)
+    if (!$newLog.Contains('Shutdown complete') -or $newLog -match 'Starting crash recovery') {
+        throw 'Second MariaDB run did not shut down cleanly or performed crash recovery'
+    }
+    Write-Host 'PASS AC-4: second MariaDB startup did not perform crash recovery'
+
+    # F-10: the sole negative scenario must fail at the DB login step, not at startup or HTTP.
+    $beforeFailure = [IO.File]::ReadAllText($selfLog)
+    Invoke-SelfTest $self 'wrong password' -RootPassword 'incorrect-ci-test-password' -ExpectedExit 1
+    $afterFailure = [IO.File]::ReadAllText($selfLog)
+    if (!$afterFailure.StartsWith($beforeFailure, [StringComparison]::Ordinal) -or
+        $afterFailure.Substring($beforeFailure.Length) -notmatch '(?m)Error: MariaDB client failed .*Check the root password\.') {
+        throw 'Wrong-password self-test did not log its failed MariaDB login step'
+    }
+    Write-Host 'PASS F-10: wrong password failed at MariaDB login and left no stack processes'
+
+    # AC-5: kill only the launcher and observe both Apache processes and MariaDB exit.
+    $abrupt = New-Copy 'abrupt launcher termination'
+    $ports = @(New-Ports 2)
+    Set-Ports $abrupt $ports[0] $ports[1]
+    $killed = Start-Launcher $abrupt
+    Wait-StackReady $abrupt $ports[0] $ports[1]
+    $killed.Kill()
+    if (!$killed.WaitForExit(15000)) { throw 'Launcher did not exit after Kill()' }
+    Assert-NoStackProcesses $abrupt
+    Write-Host 'PASS AC-5: force-killing the launcher emptied both server jobs'
+
+    # AC-7: one instance per folder, plus two independent live stacks at the same time.
+    $first = New-Copy 'concurrent stack A'
+    $other = New-Copy 'concurrent stack B'
+    $ports = @(New-Ports 4)
+    Set-Ports $first $ports[0] $ports[1]
+    Set-Ports $other $ports[2] $ports[3]
+    $a = Start-Launcher $first
+    Wait-StackReady $first $ports[0] $ports[1]
+    $duplicate = Start-Launcher $first
+    if (!$duplicate.WaitForExit(15000) -or $duplicate.ExitCode -ne 0 -or $a.HasExited) { throw 'Duplicate did not exit without replacing the first launcher' }
+    $same = @(Get-StackProcesses $first | Where-Object Name -eq 'SimpleWAMP.exe')
+    if ($same.Count -ne 1 -or $same[0].ProcessId -ne $a.Id) { throw 'Expected exactly the original launcher' }
+    Wait-Until 'the existing window to receive activation' {
+        Select-String -LiteralPath (Join-Path $first 'logs/simplewamp.log') -SimpleMatch 'Activated existing window' -Quiet
+    } 10
+    $b = Start-Launcher $other
+    Wait-StackReady $other $ports[2] $ports[3]
+    Assert-HttpOk $ports[0]
+    $stackB = @(Get-StackProcesses $other | Sort-Object ProcessId | ForEach-Object { $_.ProcessId })
+    $a.Refresh()
+    if (!$a.CloseMainWindow() -or !$a.WaitForExit(60000) -or $a.ExitCode -ne 0) { throw 'Stack A did not close normally' }
+    Assert-NoStackProcesses $first
+    $aLog = [IO.File]::ReadAllText((Join-Path $first 'mysql/data/mysql_error.log'))
+    if (!$aLog.Contains('Shutdown complete')) { throw 'The window close did not gracefully stop MariaDB in stack A' }
+    $now = @(Get-StackProcesses $other | Sort-Object ProcessId | ForEach-Object { $_.ProcessId })
+    if ($b.HasExited -or ($stackB -join ',') -ne ($now -join ',')) { throw 'Stopping stack A affected stack B processes' }
+    Assert-HttpOk $ports[2]
+    $b.Refresh()
+    if (!$b.CloseMainWindow() -or !$b.WaitForExit(60000) -or $b.ExitCode -ne 0) { throw 'Stack B did not close normally' }
+    Assert-NoStackProcesses $other
+    Write-Host 'PASS AC-7: duplicate activates the first; separate folders run independently'
+} finally {
+    # Never kill by executable name; only these launched Process handles are ours.
+    foreach ($proc in $launchers) {
+        if (!$proc.HasExited) {
+            $proc.Kill()
+            if (!$proc.WaitForExit(15000)) { Write-Warning "Could not reap launcher PID $($proc.Id)" }
+        }
+        $proc.Dispose()
+    }
+}

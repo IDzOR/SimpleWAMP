@@ -1,0 +1,213 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SimpleWamp.Core;
+
+namespace SimpleWamp.App
+{
+    internal sealed class ServerController : IDisposable
+    {
+        private readonly string executable;
+        private readonly string folder;
+        private readonly string[] arguments;
+        private readonly string errorLog, consoleLog;
+        private readonly int port;
+        private readonly ServerKind kind;
+        private readonly ProcessJob job = new ProcessJob();
+        private readonly LauncherLog log;
+        private readonly Localizer text;
+        private ChildProcess process;
+        private ServerPhase phase;
+
+        internal ServerController(string folder, ServerKind kind, int port, Localizer text, LauncherLog log)
+        {
+            this.folder = folder;
+            this.kind = kind;
+            this.port = port;
+            this.text = text;
+            this.log = log;
+            consoleLog = Path.Combine(folder, LogFiles.ServerConsole(kind));
+            if (kind == ServerKind.Apache)
+            {
+                executable = Path.Combine(folder, "apache2", "bin", "httpd.exe");
+                arguments = new[] { "-d", Path.Combine(folder, "apache2"), "-f", Path.Combine(folder, "apache2", "conf", "httpd.conf") };
+                errorLog = Path.Combine(folder, LogFiles.ApacheError);
+            }
+            else
+            {
+                executable = Path.Combine(folder, "mysql", "bin", "mariadbd.exe");
+                arguments = new[] { "--defaults-file=" + Path.Combine(folder, "mysql", "my.ini") };
+                errorLog = Path.Combine(folder, LogFiles.MariaDbError);
+            }
+        }
+
+        internal string Name => kind == ServerKind.Apache ? "Apache" : "MariaDB";
+        internal long ErrorLogStart { get; private set; }
+        internal bool HasProcesses => !job.IsEmpty;
+        private bool ParentAlive => process != null && !process.HasExited;
+        private bool Ready => ParentAlive && Ports.Probe(port) && Ports.ListeningOwner(port, job.Owns).HasValue;
+
+        internal ServerStatus Status()
+        {
+            bool alive = ParentAlive;
+            return ServerState.Observe(phase, alive, phase == ServerPhase.None && alive && Ready);
+        }
+
+        internal void RotateLogs()
+        {
+            foreach (var name in LogFiles.RotateServerLogs(folder, kind)) log.Write("Rotated " + name);
+        }
+
+        internal async Task StartAsync(CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (HasProcesses) return;
+            if (!Ports.IsAvailable(port))
+            {
+                var pid = Ports.ListeningOwner(port);
+                throw new InvalidOperationException(text.PortConflict(port, pid.HasValue ? Ports.ExecutableName(pid.Value) : null, pid));
+            }
+            RotateLogs();
+            ErrorLogStart = LogFiles.Length(errorLog);
+            phase = ServerPhase.Starting;
+            try
+            {
+                process?.Dispose();
+                process = null;
+                process = job.StartWithConsoleLog(executable, Path.GetDirectoryName(executable), consoleLog, arguments);
+                log.Write($"{Name}: started PID {process.Id}, port {port}");
+                var wait = Stopwatch.StartNew();
+                while (wait.Elapsed < TimeSpan.FromSeconds(45))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (process.HasExited)
+                        throw new InvalidOperationException(text.Format("ServerExited", Name, process.ExitCode));
+                    if (Ready)
+                    {
+                        log.Write($"{Name}: ready on 127.0.0.1:{port}");
+                        return;
+                    }
+                    await Task.Delay(150, cancel);
+                }
+                throw new TimeoutException(text.Format("StartTimeout", Name));
+            }
+            catch
+            {
+                // Even a partially started server gets the graceful stop path.
+                await StopAsync();
+                throw;
+            }
+            finally { phase = ServerPhase.None; }
+        }
+
+        internal async Task<bool> StopAsync()
+        {
+            if (!HasProcesses)
+            {
+                ReleaseProcess();
+                return true;
+            }
+            phase = ServerPhase.Stopping;
+            try
+            {
+                var wait = Stopwatch.StartNew();
+                var timeout = TimeSpan.FromSeconds(kind == ServerKind.Apache ? 15 : 30);
+                bool signaled = false, eventError = false;
+                while (wait.Elapsed < timeout)
+                {
+                    if (job.IsEmpty)
+                    {
+                        bool clean = signaled && process != null && process.Wait(1000) && process.ExitCode == 0;
+                        log.Write($"{Name}: {(clean ? "stopped gracefully" : "exited without a confirmed graceful stop")}");
+                        return clean;
+                    }
+                    if (!signaled && !eventError && ParentAlive)
+                    {
+                        var name = ServerEvents.Shutdown(kind, process.Id);
+                        try
+                        {
+                            signaled = Signal(name);
+                            if (signaled) log.Write($"{Name}: signaled {name}");
+                        }
+                        catch (Exception e) when (e is UnauthorizedAccessException || e is IOException || e is Win32Exception)
+                        {
+                            eventError = true;
+                            log.Write($"{Name}: cannot signal shutdown: {e.Message}");
+                        }
+                    }
+                    await Task.Delay(100);
+                }
+                if (!job.IsEmpty)
+                {
+                    log.Write($"{Name}: graceful stop timed out after {timeout.TotalSeconds:0} seconds; killing owned job");
+                    job.Terminate();
+                    var reap = Stopwatch.StartNew();
+                    while (!job.IsEmpty && reap.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(100);
+                    if (!job.IsEmpty) throw new InvalidOperationException($"{Name}: job did not become empty after termination.");
+                    return false;
+                }
+                bool stopped = signaled && process != null && process.Wait(1000) && process.ExitCode == 0;
+                log.Write($"{Name}: {(stopped ? "stopped gracefully" : "exited without a confirmed graceful stop")}");
+                return stopped;
+            }
+            finally
+            {
+                phase = ServerPhase.None;
+                if (job.IsEmpty) ReleaseProcess();
+            }
+        }
+
+        internal async Task RestartApacheAsync(CancellationToken cancel)
+        {
+            if (kind != ServerKind.Apache || !Ready) throw new InvalidOperationException(text.Get("RestartFailed"));
+            phase = ServerPhase.Restarting;
+            try
+            {
+                var previous = job.ProcessIds();
+                var name = ServerEvents.ApacheRestart(process.Id);
+                if (!Signal(name)) throw new InvalidOperationException(text.Get("RestartFailed"));
+                log.Write($"{Name}: signaled {name}");
+                var wait = Stopwatch.StartNew();
+                while (ParentAlive && wait.Elapsed < TimeSpan.FromSeconds(45))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (Ready && job.ProcessIds().Any(pid => !previous.Contains(pid)))
+                    {
+                        log.Write("Apache: restarted with a new worker");
+                        return;
+                    }
+                    await Task.Delay(150, cancel);
+                }
+                throw new InvalidOperationException(text.Get("RestartFailed"));
+            }
+            finally { phase = ServerPhase.None; }
+        }
+
+        private static bool Signal(string name)
+        {
+            if (!EventWaitHandle.TryOpenExisting(name, System.Security.AccessControl.EventWaitHandleRights.Modify, out var signal))
+                return false;
+            using (signal)
+            {
+                if (!signal.Set()) throw Native.Error("SetEvent");
+                return true;
+            }
+        }
+
+        private void ReleaseProcess()
+        {
+            process?.Dispose();
+            process = null;
+        }
+
+        public void Dispose()
+        {
+            job.Dispose();
+            ReleaseProcess();
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/launcher/">
+    <Project Path="launcher/App/App.csproj" />
+    <Project Path="launcher/Core/Core.csproj" />
+    <Project Path="launcher/Tests/Tests.csproj" />
+  </Folder>
+</Solution>
