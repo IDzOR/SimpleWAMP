@@ -10,14 +10,22 @@ namespace SimpleWamp.App
         private readonly string path;
         private readonly bool console;
         private readonly object gate = new object();
-        internal bool WriteFailed { get; private set; }
+        internal bool WriteFailed => WriteError != null;
+        internal string WriteError { get; private set; }
 
         internal LauncherLog(string folder, bool console)
         {
             this.console = console;
             path = Path.Combine(folder, LogFiles.Launcher);
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            LogFiles.Rotate(path);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                LogFiles.Rotate(path);
+            }
+            catch (Exception e) when (Configuration.IsIoError(e))
+            {
+                throw Configuration.FileError(path, e);
+            }
         }
 
         internal void Write(string message)
@@ -28,7 +36,7 @@ namespace SimpleWamp.App
                 try { File.AppendAllText(path, line + Environment.NewLine, Configuration.Utf8); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
-                    WriteFailed = true;
+                    WriteError = path + ": " + e.Message;
                     TryConsole(Console.Error, "Cannot write SimpleWAMP log: " + e.Message);
                 }
                 TryConsole(Console.Out, line);

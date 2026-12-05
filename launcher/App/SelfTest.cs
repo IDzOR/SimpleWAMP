@@ -41,31 +41,38 @@ namespace SimpleWamp.App
         private static async Task CheckHttpAsync(string folder, LauncherSettings settings, LauncherLog log)
         {
             string url = "http://127.0.0.1:" + settings.ApachePort.ToString(CultureInfo.InvariantCulture) + "/";
-            using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }))
+            try
             {
-                client.Timeout = TimeSpan.FromSeconds(10);
-                using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
-                    if (response.StatusCode != HttpStatusCode.OK) throw new InvalidOperationException($"HTTP / returned {(int)response.StatusCode}, not 200.");
-                log.Write("HTTP / returned 200");
-
-                string marker = "simplewamp-" + Guid.NewGuid().ToString("N");
-                string probe = marker + ".php";
-                var path = Path.Combine(Configuration.ResolveRoot(folder, settings.RootDirectory), probe);
-                bool created = false;
-                try
+                using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }))
                 {
-                    using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                    client.Timeout = TimeSpan.FromSeconds(10);
+                    using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+                        if (response.StatusCode != HttpStatusCode.OK) throw new ComponentFailure("Apache/PHP", $"HTTP / returned {(int)response.StatusCode}, not 200.");
+                    log.Write("HTTP / returned 200");
+
+                    string marker = "simplewamp-" + Guid.NewGuid().ToString("N");
+                    string probe = marker + ".php";
+                    var path = Path.Combine(Configuration.ResolveRoot(folder, settings.RootDirectory), probe);
+                    bool created = false;
+                    try
                     {
-                        created = true;
-                        using (var writer = new StreamWriter(stream, Configuration.Utf8))
-                            writer.Write("<?php echo '" + marker + ":', PHP_VERSION;");
+                        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                        {
+                            created = true;
+                            using (var writer = new StreamWriter(stream, Configuration.Utf8))
+                                writer.Write("<?php echo '" + marker + ":', PHP_VERSION;");
+                        }
+                        var reply = await client.GetStringAsync(url + probe);
+                        var match = Regex.Match(reply, @"\A" + marker + @":(\d+\.\d+\.\d+[\w.\-+]*)\z", RegexOptions.CultureInvariant);
+                        if (!match.Success) throw new ComponentFailure("PHP", "PHP did not execute the version probe.");
+                        log.Write("PHP version " + match.Groups[1].Value);
                     }
-                    var reply = await client.GetStringAsync(url + probe);
-                    var match = Regex.Match(reply, @"\A" + marker + @":(\d+\.\d+\.\d+[\w.\-+]*)\z", RegexOptions.CultureInvariant);
-                    if (!match.Success) throw new InvalidOperationException("PHP did not execute the version probe.");
-                    log.Write("PHP version " + match.Groups[1].Value);
+                    finally { if (created) File.Delete(path); }
                 }
-                finally { if (created) File.Delete(path); }
+            }
+            catch (Exception e) when (e is HttpRequestException || e is TaskCanceledException)
+            {
+                throw new ComponentFailure("Apache/PHP", "HTTP or PHP version probe failed: " + e.Message, e);
             }
         }
 
@@ -73,7 +80,8 @@ namespace SimpleWamp.App
         {
             var client = Path.Combine(folder, "mysql", "bin", "mariadb.exe");
             using (var job = new ProcessJob())
-            using (var process = job.Start(client, Path.GetDirectoryName(client), MariaDbLogin.Arguments(port, password)))
+            using (var process = job.StartWithEnvironment(client, Path.GetDirectoryName(client), MariaDbLogin.Environment(password),
+                MariaDbLogin.Arguments(port, password.Length == 0)))
             {
                 var until = DateTime.UtcNow.AddSeconds(15);
                 while (!process.HasExited && DateTime.UtcNow < until) await Task.Delay(100);

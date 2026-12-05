@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using SimpleWamp.Core;
 using Xunit;
 
@@ -6,6 +8,20 @@ namespace SimpleWamp.Tests
 {
     public class LocalizationTests
     {
+        [Fact]
+        public void PackagedLanguagesHaveTheSameNonemptyGuiKeys()
+        {
+            string[] ReadKeys(string lang) => File.ReadLines(Path.Combine(AppContext.BaseDirectory, "lang", lang + ".ini"))
+                .Where(line => line.Contains('='))
+                .Select(line => { Assert.False(string.IsNullOrWhiteSpace(line.Split('=', 2)[1])); return line.Split('=', 2)[0]; })
+                .OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
+            var en = ReadKeys("en");
+            Assert.Equal(en, ReadKeys("cs"));
+            Assert.Equal(en.Length, en.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            foreach (var key in new[] { "General", "Settings", "About", "Theme", "Save", "CloseToTray", "UnicodeComponentFailure", "AnsiTemplate" })
+                Assert.Contains(key, en);
+        }
+
         [Fact]
         public void LanguageFallsBackPerKeyThenToBuiltInEnglishThenToKey()
         {

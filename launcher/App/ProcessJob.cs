@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -71,21 +72,26 @@ namespace SimpleWamp.App
                 return !handle.IsInvalid && Native.IsProcessInJob(handle, job, out bool member) && member;
         }
 
-        internal ChildProcess Start(string executable, string workingDirectory, params string[] arguments) =>
-            StartWithConsoleLog(executable, workingDirectory, null, arguments);
+        internal ChildProcess StartWithEnvironment(string executable, string workingDirectory,
+            IReadOnlyDictionary<string, string> overrides, string[] arguments) =>
+            StartChild(executable, workingDirectory, null, overrides, arguments);
 
-        internal ChildProcess StartWithConsoleLog(string executable, string workingDirectory, string consoleLog, params string[] arguments)
+        internal ChildProcess StartWithConsoleLog(string executable, string workingDirectory, string consoleLog, params string[] arguments) =>
+            StartChild(executable, workingDirectory, consoleLog, null, arguments);
+
+        private ChildProcess StartChild(string executable, string workingDirectory, string consoleLog,
+            IReadOnlyDictionary<string, string> overrides, string[] arguments)
         {
             var command = new StringBuilder(string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote)));
             using (var input = OpenChildHandle("NUL", 0xC0000000, 3)) // GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING
             using (var output = consoleLog == null ? null : OpenChildHandle(consoleLog, 0x0004, 4)) // FILE_APPEND_DATA, OPEN_ALWAYS
-                return StartWithHandles(executable, workingDirectory, command, input, output ?? input);
+                return StartWithHandles(executable, workingDirectory, command, input, output ?? input, overrides);
         }
 
         private ChildProcess StartWithHandles(string executable, string workingDirectory, StringBuilder command,
-            Native.Handle input, Native.Handle output)
+            Native.Handle input, Native.Handle output, IReadOnlyDictionary<string, string> overrides)
         {
-            IntPtr bytes = IntPtr.Zero, list = IntPtr.Zero, jobs = IntPtr.Zero, handles = IntPtr.Zero;
+            IntPtr bytes = IntPtr.Zero, list = IntPtr.Zero, jobs = IntPtr.Zero, handles = IntPtr.Zero, environment = IntPtr.Zero;
             bool initialized = false;
             try
             {
@@ -122,8 +128,20 @@ namespace SimpleWamp.App
                     },
                     AttributeList = list
                 };
+                const uint CreateUnicodeEnvironment = 0x00000400;
+                uint flags = Native.CreateNoWindow | Native.ExtendedStartupInfoPresent;
+                if (overrides != null)
+                {
+                    var block = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (DictionaryEntry item in Environment.GetEnvironmentVariables())
+                        block[(string)item.Key] = (string)item.Value;
+                    foreach (var item in overrides) block[item.Key] = item.Value;
+                    // Environment is copied by CreateProcess; the parent and other children are untouched.
+                    environment = Marshal.StringToHGlobalUni(string.Join("\0", block.Select(item => item.Key + "=" + item.Value)) + "\0");
+                    flags |= CreateUnicodeEnvironment;
+                }
                 if (!Native.CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true,
-                    Native.CreateNoWindow | Native.ExtendedStartupInfoPresent, IntPtr.Zero, workingDirectory, ref startup, out var info))
+                    flags, environment, workingDirectory, ref startup, out var info))
                     throw Native.Error("CreateProcess: " + System.IO.Path.GetFileName(executable));
                 using (var thread = new Native.Handle(info.Thread))
                     return new ChildProcess(info.ProcessId, new Native.Handle(info.Process));
@@ -131,6 +149,7 @@ namespace SimpleWamp.App
             finally
             {
                 if (initialized) Native.DeleteProcThreadAttributeList(list);
+                Marshal.FreeHGlobal(environment);
                 Marshal.FreeHGlobal(handles);
                 Marshal.FreeHGlobal(jobs);
                 Marshal.FreeHGlobal(list);

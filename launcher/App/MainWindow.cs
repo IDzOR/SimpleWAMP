@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -12,22 +16,30 @@ namespace SimpleWamp.App
     internal sealed class MainWindow : Form
     {
         private readonly string folder;
-        private readonly LauncherSettings settings;
-        private readonly Localizer text;
+        private LauncherSettings settings;
+        private Localizer text;
         private readonly LauncherLog log;
         private readonly ServerController apache, db;
-        private readonly EventWaitHandle activation;
+        private readonly EventWaitHandle activation, testExit;
+        private readonly IReadOnlyList<string> startupWarnings;
+        private readonly double previewScale;
+        private readonly Icon appIcon;
+        private readonly Icon[] trayIcons;
+        private readonly NotifyIcon tray;
         private readonly CancellationTokenSource closingToken = new CancellationTokenSource();
-        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
-        private readonly Label apacheStatus = new Label(), dbStatus = new Label();
-        private readonly Button apacheButton = new Button(), dbButton = new Button();
-        private readonly ToolStripMenuItem restart;
-        private RegisteredWaitHandle activationWait;
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 750 };
+        private LauncherView view;
+        private UiTheme theme;
+        private ContextMenuStrip trayMenu, logs;
+        private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
-        private bool closing, canClose;
+        private bool closing, forceExit, canClose, waitingToHide, resourcesDisposed;
+        private TrayState? lastTrayState;
+        internal int ExitCode { get; private set; }
 
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
-            ServerController apache, ServerController db, EventWaitHandle activation)
+            ServerController apache, ServerController db, EventWaitHandle activation,
+            IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0)
         {
             this.folder = folder;
             this.settings = settings;
@@ -36,18 +48,98 @@ namespace SimpleWamp.App
             this.apache = apache;
             this.db = db;
             this.activation = activation;
+            this.testExit = testExit;
+            this.startupWarnings = startupWarnings;
+            this.previewScale = previewScale;
+            appIcon = TrayMenu.ReadIcon("app");
+            if (!Preview)
+            {
+                trayIcons = new[] { TrayMenu.ReadIcon("stopped"), TrayMenu.ReadIcon("running"), TrayMenu.ReadIcon("transition") };
+                tray = new NotifyIcon();
+                tray.DoubleClick += (_, __) => ShowWindow();
+            }
+            SuspendLayout();
+            Icon = appIcon;
             Text = "SimpleWAMP";
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(420, 145);
-            MinimumSize = new Size(330, 165);
+            StartPosition = Preview ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
+            if (Preview)
+            {
+                AutoScaleMode = AutoScaleMode.None;
+                Location = new Point(-16000, -16000);
+                ShowInTaskbar = false;
+            }
+            else
+            {
+                AutoScaleDimensions = new SizeF(96, 96);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                MinimumSize = new Size(592, 438);
+                waitingToHide = settings.StartMinimized;
+                if (waitingToHide)
+                {
+                    ShowInTaskbar = false;
+                    WindowState = FormWindowState.Minimized;
+                }
+            }
+            ClientSize = new Size(Px(640), Px(474));
+            RebuildView(Page.General);
+            ResumeLayout(true);
+            if (!Preview)
+            {
+                tray.Visible = true;
+                timer.Tick += (_, __) => RefreshStatus();
+                Shown += (_, __) => StartWindow();
+                FormClosing += StopBeforeClose;
+                RefreshStatus();
+            }
+        }
 
-            var menu = new MenuStrip();
-            var actions = new ToolStripMenuItem(text.Get("Action"));
-            restart = new ToolStripMenuItem(text.Get("RestartApache"), null,
-                (_, __) => BeginOperation(() => apache.RestartApacheAsync(closingToken.Token)));
-            actions.DropDownItems.Add(restart);
-            actions.DropDownItems.Add(text.Get("Exit"), null, (_, __) => Close());
-            var logs = new ToolStripMenuItem(text.Get("Logs"));
+        private bool Preview => previewScale != 0;
+        private int Px(int units) => (int)Math.Round(units * (Preview ? previewScale : 1));
+        protected override bool ShowWithoutActivation => Preview || waitingToHide;
+
+        internal void RenderPages(string directory, int percent)
+        {
+            TrayMenu.Verify(trayMenu, text);
+            Show(); // Off-screen: WinForms creates all native child handles; no service or tray is started.
+            var size = new Size(Px(640), Px(474));
+            ClientSize = size;
+            view.SetServer(0, ServerStatus.Running, true, true);
+            view.SetServer(1, ServerStatus.Stopped, false, true);
+            foreach (Page page in Enum.GetValues(typeof(Page)))
+            {
+                view.ShowPage(page);
+                PerformLayout();
+                view.PerformLayout();
+                using (var bitmap = new Bitmap(size.Width, size.Height))
+                {
+                    view.DrawToBitmap(bitmap, new Rectangle(Point.Empty, size));
+                    if (bitmap.GetPixel(Px(4), Px(4)).ToArgb() != theme.Sidebar.ToArgb() ||
+                        bitmap.GetPixel(Px(150), Px(4)).ToArgb() != theme.Background.ToArgb())
+                        throw new InvalidDataException("Screenshot does not contain the expected sidebar and page background.");
+                    bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}.png"),
+                        System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            Hide();
+        }
+
+        private void RebuildView(Page page)
+        {
+            SuspendLayout();
+            bool replacingScaledView = view != null && IsHandleCreated;
+            if (view != null) { Controls.Remove(view); view.Dispose(); }
+            theme = UiTheme.FromSetting(settings.Theme);
+            view = new LauncherView(folder, settings, text, theme, Dispatch, appIcon,
+                previewScale, replacingScaledView ? DeviceDpi / 96.0 : 1);
+            Controls.Add(view);
+            view.ShowPage(page);
+            if (IsHandleCreated) theme.ApplyTitleBar(Handle);
+            var previousTray = trayMenu;
+            trayMenu = TrayMenu.Create(text, theme, Dispatch);
+            if (tray != null) tray.ContextMenuStrip = trayMenu;
+            previousTray?.Dispose();
+            logs?.Dispose();
+            logs = new ContextMenuStrip();
             AddLog("ApacheError", LogFiles.ApacheError);
             AddLog("ApacheAccess", LogFiles.ApacheAccess);
             AddLog("PhpError", LogFiles.PhpError);
@@ -55,75 +147,174 @@ namespace SimpleWamp.App
             AddLog("ApacheConsole", LogFiles.ApacheConsole);
             AddLog("MariaDbConsole", LogFiles.MariaDbConsole);
             AddLog("LauncherLog", LogFiles.Launcher);
-            menu.Items.Add(actions);
-            menu.Items.Add(logs);
-            MainMenuStrip = menu;
+            theme.ApplyMenu(logs);
+            lastTrayState = null;
+            ResumeLayout(true);
 
-            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(12) };
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            AddRow(table, 0, "Apache", apacheStatus, apacheButton, apache);
-            AddRow(table, 1, "MySQL", dbStatus, dbButton, db);
-            Controls.Add(table);
-            Controls.Add(menu);
-            timer.Tick += (_, __) => RefreshStatus();
-            Shown += (_, __) => OnFirstShown();
-            FormClosing += StopBeforeClose;
-            RefreshStatus();
-
-            void AddLog(string key, string path) => logs.DropDownItems.Add(text.Get(key), null, (_, __) => OpenLog(path));
+            void AddLog(string key, string path) => logs.Items.Add(text.Get(key), null, (_, __) => SafeUi(() => OpenLog(path)));
         }
 
-        private void AddRow(TableLayoutPanel table, int row, string label, Label status, Button button, ServerController server)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            table.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
-            status.AutoSize = true;
-            status.Anchor = AnchorStyles.Left;
-            table.Controls.Add(status, 1, row);
-            button.AutoSize = true;
-            button.Anchor = AnchorStyles.Right;
-            button.Click += (_, __) => BeginOperation(async () =>
+            base.OnHandleCreated(e);
+            theme?.ApplyTitleBar(Handle);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x001A || settings?.Theme != "system" || view == null || IsDisposed) return; // WM_SETTINGCHANGE
+            var updated = UiTheme.FromSetting("system");
+            if (theme.Dark == updated.Dark) return;
+            theme = updated;
+            view.ApplyTheme(theme);
+            theme.ApplyTitleBar(Handle);
+            theme.ApplyMenu(trayMenu);
+            theme.ApplyMenu(logs);
+        }
+
+        private void StartWindow()
+        {
+            if (waitingToHide)
             {
-                if (!server.HasProcesses) await server.StartAsync(closingToken.Token);
-                else if (!await server.StopAsync()) throw new InvalidOperationException(text.Format("StopFailed", server.Name));
+                Hide();
+                waitingToHide = false;
+                log.Write("Started minimized to the tray");
+            }
+            activationWait = Watch(activation, () =>
+            {
+                if (closing) return;
+                ShowWindow();
+                if (Visible && WindowState == FormWindowState.Normal) log.Write("Activated existing window");
             });
-            table.Controls.Add(button, 2, row);
-        }
-
-        private void OnFirstShown()
-        {
-            activationWait = ThreadPool.RegisterWaitForSingleObject(activation, (_, __) =>
-            {
-                try { BeginInvoke((Action)ActivateWindow); }
-                catch (InvalidOperationException) { /* The form was closed while activation arrived. */ }
-            }, null, Timeout.Infinite, false);
+            if (testExit != null) testExitWait = Watch(testExit, Exit);
             timer.Start();
             BeginOperation(async () =>
             {
-                if (settings.AutoStart)
-                    await Task.WhenAll(RunSafely(() => apache.StartAsync(closingToken.Token)), RunSafely(() => db.StartAsync(closingToken.Token)));
+                foreach (string message in startupWarnings)
+                    MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (settings.AutoStart) await StartBothAsync();
                 if (!closing && settings.OpenBrowser && (!settings.AutoStart || apache.Status() == ServerStatus.Running))
-                    OpenWithShell("http://localhost:" + settings.ApachePort + "/");
+                    OpenWithShell(Localhost);
             });
         }
 
-        private void ActivateWindow()
+        private RegisteredWaitHandle Watch(EventWaitHandle signal, Action callback) =>
+            ThreadPool.RegisterWaitForSingleObject(signal, (_, __) =>
+            {
+                try { BeginInvoke(callback); }
+                catch (InvalidOperationException) { /* The form was closed while the event arrived. */ }
+            }, null, Timeout.Infinite, false);
+
+        private void ShowWindow()
         {
             if (closing) return;
-            Show();
+            ShowInTaskbar = true;
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
             Activate();
-            log.Write("Activated existing window");
+        }
+
+        private string Localhost => "http://localhost:" + settings.ApachePort.ToString(CultureInfo.InvariantCulture) + "/";
+
+        private void Dispatch(string command)
+        {
+            if (Preview || closing) return;
+            SafeUi(() =>
+            {
+                switch (command)
+                {
+                    case "ToggleApache": BeginOperation(() => ToggleAsync(apache)); break;
+                    case "RestartApache": BeginOperation(() => apache.RestartApacheAsync(closingToken.Token)); break;
+                    case "ToggleDb": BeginOperation(() => ToggleAsync(db)); break;
+                    case "StartAll": BeginOperation(StartBothAsync); break;
+                    case "StopAll": BeginOperation(() => Both(() => StopCheckedAsync(apache), () => StopCheckedAsync(db))); break;
+                    case "Save":
+                        view.ClearSaved();
+                        if (view.TryReadSettings(out var chosen, out var error)) BeginOperation(() => SaveAsync(chosen));
+                        else Report(error);
+                        break;
+                    case "OpenLocalhost": OpenWithShell(Localhost); break;
+                    case "PhpMyAdmin": OpenWithShell(Localhost + "phpmyadmin/"); break;
+                    case "OpenRoot": OpenWithShell(Configuration.ResolveRoot(folder, settings.RootDirectory)); break;
+                    case "GitHub": OpenWithShell("https://github.com/IDzOR/SimpleWAMP"); break;
+                    case "Logs":
+                        var button = view.Controls.Find("Logs", true).Single();
+                        logs.Show(button, new Point(0, button.Height));
+                        break;
+                    case "Show": ShowWindow(); break;
+                    case "Exit": Exit(); break;
+                }
+            });
+        }
+
+        private Task ToggleAsync(ServerController server) => server.HasProcesses ? StopCheckedAsync(server) : Start(server);
+        private Task Start(ServerController server) => server.StartAsync(closingToken.Token);
+        private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
+
+        private async Task StopCheckedAsync(ServerController server)
+        {
+            if (!await server.StopAsync()) throw new InvalidOperationException(text.Format("StopFailed", server.Name));
+        }
+
+        private async Task Both(Func<Task> one, Func<Task> two)
+        {
+            var errors = await Task.WhenAll(Attempt(one), Attempt(two));
+            var messages = errors.Where(message => message != null).ToArray();
+            if (messages.Length != 0) throw new InvalidOperationException(string.Join(Environment.NewLine, messages));
+
+            async Task<string> Attempt(Func<Task> action)
+            {
+                try { await action(); return null; }
+                catch (OperationCanceledException) when (closing) { return null; }
+                catch (Exception e) { return Describe(e); }
+            }
+        }
+
+        private async Task SaveAsync(LauncherSettings choice)
+        {
+            var restart = new SettingsRestartPlan(apache.HasProcesses, db.HasProcesses,
+                choice.ApachePort != settings.ApachePort || apache.Status() != ServerStatus.Running);
+            var fallback = new List<string>();
+            try
+            {
+                await Both(() => restart.StopApache ? StopCheckedAsync(apache) : Task.CompletedTask,
+                    () => restart.RestartMariaDb ? StopCheckedAsync(db) : Task.CompletedTask);
+                closingToken.Token.ThrowIfCancellationRequested();
+                Configuration.Save(folder, choice, Encoding.Default, fallback.Add);
+            }
+            catch
+            {
+                if (!closing)
+                    await RunSafely(() => Both(() => restart.StopApache && !apache.HasProcesses ? Start(apache) : Task.CompletedTask,
+                        () => restart.RestartMariaDb && !db.HasProcesses ? Start(db) : Task.CompletedTask));
+                throw;
+            }
+
+            settings = choice;
+            text = Localizer.Load(folder, settings.Language);
+            apache.Reconfigure(settings.ApachePort, text);
+            db.Reconfigure(settings.MariaDbPort, text);
+            RebuildView(view.CurrentPage);
+            RefreshStatus();
+            await Both(() => restart.ReloadApache ? apache.RestartApacheAsync(closingToken.Token) :
+                restart.StopApache ? Start(apache) : Task.CompletedTask,
+                () => restart.RestartMariaDb ? Start(db) : Task.CompletedTask);
+            if (!closing)
+            {
+                view.ShowSaved();
+                foreach (string name in fallback)
+                {
+                    var message = text.Format("AnsiTemplate", name);
+                    log.Write("Warning: " + message);
+                    MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
         }
 
         private async void BeginOperation(Func<Task> action)
         {
             if (closing || !pending.IsCompleted) return;
-            // Disable clicks before any await, including modal error reporting from startup.
-            apacheButton.Enabled = dbButton.Enabled = restart.Enabled = false;
             pending = RunSafely(action);
             RefreshStatus();
             await pending;
@@ -132,11 +323,21 @@ namespace SimpleWamp.App
 
         private async Task RunSafely(Func<Task> action)
         {
-            // Return the task before opening a modal error dialog or pumping UI messages.
-            await Task.Yield();
-            try { await action(); }
+            await Task.Yield(); // Assign pending before an operation can display a modal dialog.
+            try
+            {
+                var running = action();
+                if (!running.IsCompleted && !closing) RefreshStatus();
+                await running;
+            }
             catch (OperationCanceledException) when (closing) { }
-            catch (Exception e) { Report(e.Message); }
+            catch (Exception e) { Report(Describe(e)); }
+        }
+
+        private void SafeUi(Action action)
+        {
+            try { action(); }
+            catch (Exception e) { Report(Describe(e)); }
         }
 
         private void RefreshStatus()
@@ -144,25 +345,31 @@ namespace SimpleWamp.App
             try
             {
                 var active = !closing && pending.IsCompleted;
-                var apacheState = apache.Status();
-                Update(apache, apacheState, apacheStatus, apacheButton, active);
-                Update(db, db.Status(), dbStatus, dbButton, active);
-                restart.Enabled = active && apacheState == ServerStatus.Running;
+                var web = apache.Status();
+                var sql = db.Status();
+                var hasApache = apache.HasProcesses;
+                var hasDb = db.HasProcesses;
+                view.SetServer(0, web, hasApache, active);
+                view.SetServer(1, sql, hasDb, active);
+                view.SetBusy(!active);
+                trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
+                trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);
+                var state = TrayMenu.StateOf(web, sql);
+                if (lastTrayState != state)
+                {
+                    tray.Icon = trayIcons[(int)state];
+                    var label = text.Get("Tray" + state);
+                    tray.Text = label.Substring(0, Math.Min(label.Length, 63));
+                    lastTrayState = state;
+                }
             }
-            catch (Exception e)
-            {
-                timer.Stop();
-                Report(e.Message);
-            }
+            catch (Exception e) { timer.Stop(); Report(Describe(e)); }
         }
 
-        private void Update(ServerController server, ServerStatus state, Label status, Button button, bool active)
+        private void Exit()
         {
-            status.Text = "● " + text.Get(state.ToString());
-            status.ForeColor = state == ServerStatus.Running ? Color.DarkGreen :
-                state == ServerStatus.Stopped || state == ServerStatus.Unresponsive ? Color.DarkRed : Color.DarkGoldenrod;
-            button.Text = text.Get(server.HasProcesses ? "Stop" : "Start");
-            button.Enabled = active;
+            forceExit = true;
+            Close();
         }
 
         private async void StopBeforeClose(object sender, FormClosingEventArgs e)
@@ -170,13 +377,18 @@ namespace SimpleWamp.App
             if (canClose) return;
             e.Cancel = true;
             if (closing) return;
+            if (!forceExit && e.CloseReason == CloseReason.UserClosing && settings.CloseToTray)
+            {
+                Hide();
+                return;
+            }
             closing = true;
             closingToken.Cancel();
             RefreshStatus();
-            // Queue closing after FormClosing has returned, even with no running servers.
             await Task.Yield();
             await pending;
-            await RunSafely(async () => { await Task.WhenAll(apache.StopAsync(), db.StopAsync()); });
+            try { await Both(() => StopCheckedAsync(apache), () => StopCheckedAsync(db)); }
+            catch (Exception failure) { ExitCode = 1; log.Write("Error: " + Describe(failure)); }
             timer.Stop();
             canClose = true;
             Close();
@@ -185,12 +397,8 @@ namespace SimpleWamp.App
         private void OpenLog(string relative)
         {
             var path = Path.Combine(folder, relative);
-            try
-            {
-                if (!File.Exists(path)) MessageBox.Show(this, text.Get("MissingLog"), Text);
-                else OpenWithShell(path);
-            }
-            catch (Exception e) { Report(e.Message); }
+            if (!File.Exists(path)) MessageBox.Show(this, text.Get("MissingLog"), Text);
+            else OpenWithShell(path);
         }
 
         private static void OpenWithShell(string path)
@@ -198,21 +406,35 @@ namespace SimpleWamp.App
             using (Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true })) { }
         }
 
+        private string Describe(Exception e) => ComponentFailure.Describe(e, folder, settings, text);
+
         private void Report(string message)
         {
             log.Write("Error: " + message);
-            if (!closing) MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!closing)
+            {
+                if (Visible) MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !resourcesDisposed)
             {
+                resourcesDisposed = true;
                 activationWait?.Unregister(null);
+                testExitWait?.Unregister(null);
                 timer.Dispose();
                 closingToken.Dispose();
+                if (tray != null) { tray.Visible = false; tray.Dispose(); }
+                trayMenu?.Dispose();
+                logs?.Dispose();
+                base.Dispose(disposing);
+                if (trayIcons != null) foreach (var icon in trayIcons) icon.Dispose();
+                appIcon?.Dispose();
             }
-            base.Dispose(disposing);
+            else base.Dispose(disposing);
         }
     }
 }

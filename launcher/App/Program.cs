@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using SimpleWamp.Core;
 
@@ -11,12 +14,20 @@ namespace SimpleWamp.App
         [STAThread]
         private static int Main(string[] args)
         {
-            bool headless = args.Length > 0;
+            bool integrationWindow = args.Length == 2 && args[0] == "--ci-exit-event" && Guid.TryParseExact(args[1], "N", out _);
+            bool headless = args.Length > 0 && !integrationWindow;
             LauncherLog log = null;
+            LauncherSettings settings = null;
+            var folder = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+            var culture = CultureInfo.CurrentUICulture;
+            var text = Localizer.Load(folder, culture.TwoLetterISOLanguageName);
             try
             {
                 if (headless) HeadlessConsole.Open();
-                // The default is the public password of the local development package, not a secret.
+                if (headless && args.Length == 2 && args[0] == "--render-screenshots")
+                    return RenderScreenshots(folder, args[1]);
+
+                // The default is the published password of the local development package.
                 string password = "usbw";
                 if (headless)
                 {
@@ -25,10 +36,11 @@ namespace SimpleWamp.App
                         Console.Error.WriteLine("Usage: SimpleWAMP.exe --selftest [--root-password <pw>]");
                         return 1;
                     }
-                    if (args.Length == 3) password = args[2];
+                    const string passwordVariable = "SIMPLEWAMP_SELFTEST_PASSWORD";
+                    password = args.Length == 3 ? args[2] : (Environment.GetEnvironmentVariables()[passwordVariable] as string ?? password);
+                    Environment.SetEnvironmentVariable(passwordVariable, null); // Do not pass it on to servers or tools.
                 }
 
-                var folder = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
                 using (var instance = new SingleInstance(folder))
                 {
                     if (!instance.IsPrimary)
@@ -40,32 +52,68 @@ namespace SimpleWamp.App
 
                     log = new LauncherLog(folder, headless);
                     log.Write("SimpleWAMP started");
-                    var settings = LauncherSettings.LoadOrImport(folder, Encoding.Default);
-                    var text = Localizer.Load(folder, settings.Language);
+                    if (log.WriteFailed) throw new IOException(log.WriteError);
+                    settings = LauncherSettings.LoadOrImport(folder, Encoding.Default, culture.Name);
+                    text = Localizer.Load(folder, settings.Language);
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPorts"));
-                    Configuration.Generate(folder, settings);
+                    var warnings = new List<string>();
+                    Configuration.Generate(folder, settings, Encoding.Default, name =>
+                    {
+                        var warning = text.Format("AnsiTemplate", name);
+                        log.Write("Warning: " + warning);
+                        warnings.Add(warning);
+                    });
                     using (var apache = new ServerController(folder, ServerKind.Apache, settings.ApachePort, text, log))
                     using (var db = new ServerController(folder, ServerKind.MariaDb, settings.MariaDbPort, text, log))
                     {
                         apache.RotateLogs();
                         db.RotateLogs();
+                        if (log.WriteFailed) throw new IOException(log.WriteError);
                         if (headless) return SelfTest.RunAsync(folder, settings, apache, db, log, password).GetAwaiter().GetResult();
 
-                        Application.EnableVisualStyles();
-                        Application.SetCompatibleTextRenderingDefault(false);
-                        using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate))
+                        InitializeWinForms();
+                        // Opt-in integration hook: wait on a per-run event created by the test. Ordinary launches have no exit event.
+                        using (var exitSignal = integrationWindow ? EventWaitHandle.OpenExisting(@"Local\SimpleWAMP.CI.Exit." + args[1]) : null)
+                        using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal))
+                        {
                             Application.Run(window);
-                        return 0;
+                            return window.ExitCode;
+                        }
                     }
                 }
             }
             catch (Exception e)
             {
-                if (log != null) log.Write("Error: " + e.Message);
-                else if (headless) Console.Error.WriteLine(e.Message);
-                if (!headless) MessageBox.Show(e.Message, "SimpleWAMP", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                var message = ComponentFailure.Describe(e, folder, settings, text);
+                log?.Write("Error: " + message);
+                if (headless) Console.Error.WriteLine("Error: " + message);
+                else MessageBox.Show(message, "SimpleWAMP", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
+        }
+
+        private static void InitializeWinForms()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        }
+
+        private static int RenderScreenshots(string folder, string directory)
+        {
+            InitializeWinForms();
+            Directory.CreateDirectory(directory);
+            var localizer = Localizer.Load(folder, "en");
+            foreach (var theme in new[] { "light", "dark" })
+            foreach (int percent in new[] { 100, 150, 200 })
+            {
+                var sample = new LauncherSettings { Theme = theme };
+                using (var window = new MainWindow(folder, sample, localizer, null, null, null, null,
+                    Array.Empty<string>(), previewScale: percent / 100.0))
+                    window.RenderPages(directory, percent);
+            }
+            Console.WriteLine("PASS: seven tray commands; generated 18 client-area images with simulated DPI scaling.");
+            return 0;
         }
     }
 }

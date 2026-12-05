@@ -7,15 +7,21 @@ namespace SimpleWamp.Tests
     public class MariaDbLoginTests
     {
         [Theory]
-        [InlineData("wrong password with spaces", "--password=wrong password with spaces")]
-        [InlineData("", "--skip-password")]
-        public void SelfTestUsesExactlyTheSuppliedCredentialOverTcp(string password, string credentialOption)
+        [InlineData("wrong password with spaces", false)]
+        [InlineData("", true)]
+        public void SelfTestKeepsPasswordOutOfClientArguments(string password, bool noPassword)
         {
+            var args = MariaDbLogin.Arguments(33407, noPassword);
             Assert.Equal(new[]
             {
-                "--no-defaults", "--protocol=TCP", "--host=127.0.0.1", "--port=33407", "--user=root",
-                credentialOption, "--connect-timeout=5", "--batch", "--execute=SELECT VERSION()"
-            }, MariaDbLogin.Arguments(33407, password));
+                "--no-defaults", "--protocol=TCP", "--host=127.0.0.1", "--port=33407", "--user=root"
+            }, args[..5]);
+            Assert.Equal(new[] { "--connect-timeout=5", "--batch", "--execute=SELECT VERSION()" }, args[^3..]);
+            Assert.Equal(noPassword, Array.Exists(args, arg => arg == "--skip-password"));
+            Assert.Equal(noPassword ? 9 : 8, args.Length);
+            var child = MariaDbLogin.Environment(password);
+            Assert.Equal(password, child["MYSQL_PWD"]);
+            Assert.Single(child);
         }
 
         [Fact]

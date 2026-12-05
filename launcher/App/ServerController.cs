@@ -15,11 +15,11 @@ namespace SimpleWamp.App
         private readonly string folder;
         private readonly string[] arguments;
         private readonly string errorLog, consoleLog;
-        private readonly int port;
+        private int port;
         private readonly ServerKind kind;
         private readonly ProcessJob job = new ProcessJob();
         private readonly LauncherLog log;
-        private readonly Localizer text;
+        private Localizer text;
         private ChildProcess process;
         private ServerPhase phase;
 
@@ -46,6 +46,13 @@ namespace SimpleWamp.App
         }
 
         internal string Name => kind == ServerKind.Apache ? "Apache" : "MariaDB";
+        internal void Reconfigure(int newPort, Localizer localizer)
+        {
+            if (newPort != port && HasProcesses) throw new InvalidOperationException("Stop the server before changing its port.");
+            port = newPort;
+            text = localizer;
+        }
+
         internal long ErrorLogStart { get; private set; }
         internal bool HasProcesses => !job.IsEmpty;
         private bool ParentAlive => process != null && !process.HasExited;
@@ -59,7 +66,14 @@ namespace SimpleWamp.App
 
         internal void RotateLogs()
         {
-            foreach (var name in LogFiles.RotateServerLogs(folder, kind)) log.Write("Rotated " + name);
+            try
+            {
+                foreach (var name in LogFiles.RotateServerLogs(folder, kind)) log.Write("Rotated " + name);
+            }
+            catch (Exception e) when (Configuration.IsIoError(e))
+            {
+                throw Configuration.FileError(folder, e);
+            }
         }
 
         internal async Task StartAsync(CancellationToken cancel)
@@ -85,7 +99,7 @@ namespace SimpleWamp.App
                 {
                     cancel.ThrowIfCancellationRequested();
                     if (process.HasExited)
-                        throw new InvalidOperationException(text.Format("ServerExited", Name, process.ExitCode));
+                        throw new ComponentFailure(Name, text.Format("ServerExited", Name, process.ExitCode));
                     if (Ready)
                     {
                         log.Write($"{Name}: ready on 127.0.0.1:{port}");
@@ -93,7 +107,7 @@ namespace SimpleWamp.App
                     }
                     await Task.Delay(150, cancel);
                 }
-                throw new TimeoutException(text.Format("StartTimeout", Name));
+                throw new ComponentFailure(Name, text.Format("StartTimeout", Name));
             }
             catch
             {
