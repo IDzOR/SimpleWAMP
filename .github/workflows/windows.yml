@@ -40,6 +40,7 @@ jobs:
           key: windows-wamp-components-v1-${{ hashFiles('build/build.py') }}-${{ steps.cache-epoch.outputs.date }}
           restore-keys: windows-wamp-components-v1-
       - name: Build launcher and package
+        id: package
         shell: pwsh
         run: |
           dotnet build -c Release
@@ -53,9 +54,46 @@ jobs:
         with:
           path: ${{ env.COMPONENT_CACHE_PATHS }}
           key: ${{ steps.download-cache.outputs.cache-primary-key }}
-      - name: Test the packaged launcher and run DB diagnostic (AC-3, AC-4, AC-5, AC-7, AC-11)
+      - name: Render launcher pages and inspect tray commands (simulated DPI)
+        shell: pwsh
+        run: |
+          $images = 'ci-output/ui-screenshots'
+          New-Item $images -ItemType Directory -Force | Out-Null
+          $argsForLauncher = @('--render-screenshots', $images)
+          $p = Start-Process dist/SimpleWAMP-CI/SimpleWAMP.exe -ArgumentList $argsForLauncher -PassThru `
+            -RedirectStandardOutput ci-output/screenshots-stdout.log -RedirectStandardError ci-output/screenshots-stderr.log
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Screenshot render timed out' }
+          Get-Content ci-output/screenshots-stdout.log,ci-output/screenshots-stderr.log
+          if ($p.ExitCode -ne 0) { throw "Screenshot render or tray check failed (exit $($p.ExitCode))" }
+          if (@(Get-ChildItem $images -Filter '*.png').Count -ne 18) { throw 'Expected exactly 18 PNG screenshots' }
+          foreach ($theme in 'light','dark') {
+            foreach ($dpi in 100,150,200) {
+              foreach ($page in 'general','settings','about') {
+                $png = Join-Path $images "$page-$theme-$dpi.png"
+                if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing screenshot $png" }
+              }
+            }
+          }
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: ci-output/ui-screenshots/*.png
+          if-no-files-found: warn
+      - name: Test the packaged launcher and run DB diagnostic (AC-3, AC-4, AC-5, AC-7, AC-9, AC-11)
+        if: always() && steps.package.outcome == 'success'
         shell: pwsh
         run: ./tests/test_windows.ps1 -PackageZip dist/SimpleWAMP-CI.zip -WorkDirectory ci-output/scenarios
+      - name: Upload AC-9 result and rendered README
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac9-path-result
+          path: |
+            ci-output/scenarios/AC-9.txt
+            ci-output/scenarios/README.md
+          if-no-files-found: warn
       - name: Upload package and logs
         if: always()
         uses: actions/upload-artifact@v4

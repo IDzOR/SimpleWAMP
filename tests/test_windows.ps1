@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $PackageZip,
-    [Parameter(Mandatory)] [string] $WorkDirectory
+    [Parameter(Mandatory)] [string] $WorkDirectory,
+    [string] $Readme = (Join-Path $PSScriptRoot '../README.md')
 )
 
 Set-StrictMode -Version Latest
@@ -10,6 +11,7 @@ $PackageZip = (Resolve-Path -LiteralPath $PackageZip).Path
 $packageName = [IO.Path]::GetFileNameWithoutExtension($PackageZip)
 $WorkDirectory = (New-Item -ItemType Directory -Force -Path $WorkDirectory).FullName
 $launchers = [Collections.Generic.List[Diagnostics.Process]]::new()
+$exitSignals = [Collections.Generic.List[Threading.EventWaitHandle]]::new()
 
 function New-Copy([string] $Scenario) {
     $destination = Join-Path $WorkDirectory $Scenario
@@ -37,9 +39,11 @@ function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seco
     throw "Timed out waiting for $Description"
 }
 
-function Start-Launcher([string] $Folder) {
+function Start-Launcher([string] $Folder, [string] $ExitId) {
     # The configured working directory is intentionally not the package path.
-    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -PassThru
+    $options = @{ FilePath = (Join-Path $Folder 'SimpleWAMP.exe'); PassThru = $true }
+    if ($ExitId) { $options.ArgumentList = @('--ci-exit-event', $ExitId) }
+    $proc = Start-Process @options
     $launchers.Add($proc)
     return $proc
 }
@@ -80,10 +84,11 @@ function New-Ports([int] $Count) {
     }
 }
 
-function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort) {
+function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized) {
     $ini = Join-Path $Folder 'settings/simplewamp.ini'
-    [IO.File]::WriteAllLines($ini, @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort"),
-        [Text.UTF8Encoding]::new($false))
+    $lines = @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort", '[launcher]', 'language=en', 'close_to_tray=1')
+    if ($StartMinimized) { $lines += 'start_minimized=1' }
+    [IO.File]::WriteAllLines($ini, $lines, [Text.UTF8Encoding]::new($false))
 }
 
 function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
@@ -92,9 +97,18 @@ function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
     $client = Join-Path $Folder 'mysql/bin/mariadb.exe'
     $dbArgs = @('--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$Port", '--user=root',
         '--connect-timeout=5', '--batch')
-    $inventory = & $client @dbArgs '--password=usbw' "--execute=SELECT QUOTE(User),QUOTE(Host),plugin,(authentication_string<>'') FROM mysql.user; SHOW DATABASES;" 2>&1
+    # Inspect only plugin names under auth_or, never JSON containing password hashes.
+    $sql = "SELECT QUOTE(User),QUOTE(Host),JSON_UNQUOTE(JSON_EXTRACT(Priv,'$.plugin')),IFNULL(JSON_EXTRACT(Priv,'$.auth_or[*].plugin'),'none') AS alternative_plugins FROM mysql.global_priv; SHOW DATABASES;"
+    $inventory = & $client @dbArgs '--password=usbw' "--execute=$sql" 2>&1
     $inventoryExit = $LASTEXITCODE
-    if ($inventoryExit -eq 0) { $inventory | Write-Host }
+    if ($inventoryExit -eq 0) {
+        $inventory | Write-Host
+        $rows = ($inventory -join "`n")
+        if (([regex]::Matches($rows, "(?m)^'root'\t[^\r\n]+\tmysql_native_password\tnone\s*$")).Count -ne 3 -or
+            $rows -match "(?m)^'PUBLIC'\t") {
+            throw 'Unexpected root authentication alternatives or PUBLIC account in the package'
+        }
+    }
     else { Write-Host "diagnostic: inventory failed (exit $inventoryExit)" }
     $checks = @(
         @{ Label = 'without password'; Argument = '--skip-password' },
@@ -115,23 +129,67 @@ function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
     if ($inventoryExit -ne 0 -or !$allRejected) { throw 'Packaged MariaDB authentication diagnostic failed' }
 }
 
-function Invoke-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw', [int] $ExpectedExit = 0) {
+function Run-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw') {
     $out = Join-Path $Folder "logs/selftest-$Run-stdout.log"
     $err = Join-Path $Folder "logs/selftest-$Run-stderr.log"
-    # Start-Process joins arguments into a command line: preserve an explicit empty argv element.
-    $passwordArg = if ($RootPassword.Length -eq 0) { '""' } else { $RootPassword }
-    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest', '--root-password', $passwordArg `
+    $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest' `
+        -Environment @{ SIMPLEWAMP_SELFTEST_PASSWORD = $RootPassword } `
         -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
     $launchers.Add($proc)
     if (!$proc.WaitForExit(150000)) { throw "Self-test $Run timed out" }
-    Get-Content -LiteralPath $out
     Assert-NoStackProcesses $Folder
-    if ($proc.ExitCode -ne $ExpectedExit) {
-        Get-Content -LiteralPath $err
-        throw "Self-test $Run returned $($proc.ExitCode); expected $ExpectedExit"
-    }
-    if ($ExpectedExit -eq 0 -and !(Select-String -LiteralPath $out -SimpleMatch 'Self-test passed' -Quiet)) {
+    $stdout = [string](Get-Content -LiteralPath $out -Raw)
+    $stderr = [string](Get-Content -LiteralPath $err -Raw)
+    if ($stdout) { Write-Host $stdout }
+    if ($stderr) { Write-Host $stderr }
+    return @{ Code = $proc.ExitCode; Out = $stdout; Error = $stderr }
+}
+
+function Invoke-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw', [int] $ExpectedExit = 0) {
+    $result = Run-SelfTest $Folder $Run $RootPassword
+    if ($result.Code -ne $ExpectedExit) { throw "Self-test $Run returned $($result.Code); expected $ExpectedExit" }
+    if ($ExpectedExit -eq 0 -and !$result.Out.Contains('Self-test passed')) {
         throw "Self-test $Run did not write success to its redirected console"
+    }
+}
+
+function Write-AC9Result([string] $Outcome) {
+    $resultPath = Join-Path $WorkDirectory 'AC-9.txt'
+    $document = Join-Path $WorkDirectory 'README.md'
+    $marker = '<!-- AC9_RESULT -->'
+    $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Readme).Path)
+    if (!$source.Contains($marker)) { throw 'README.md lacks the AC-9 result placeholder' }
+    $summary = "AC-9 (Windows, ``Složka Čeština``): $Outcome"
+    [IO.File]::WriteAllText($resultPath, "$summary`n")
+    [IO.File]::WriteAllText($document, ($source -replace '(?m)^<!-- AC9_RESULT -->.*$', $summary))
+    Write-Host $summary
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary }
+}
+
+function Invoke-UnicodeScenario {
+    $unicode = New-Copy 'Složka Čeština'
+    $ports = @(New-Ports 2)
+    Set-Ports $unicode $ports[0] $ports[1]
+    $advice = 'failed in a path containing non-ASCII characters. Try moving the package or document root to a folder without accents'
+    $result = Run-SelfTest $unicode 'unicode'
+    if ($result.Code -eq 0 -and $result.Out.Contains('Self-test passed')) {
+        Write-AC9Result 'PASS – oba servery, HTTP/PHP i přihlášení do MariaDB fungovaly v tomto běhu.'
+    } elseif ($result.Code -eq 1 -and $result.Error.Contains($advice)) {
+        Write-AC9Result 'FAIL (omezení komponenty) – samotest selhal, spouštěč doporučil cestu bez diakritiky; viz logy.'
+    } else {
+        Write-AC9Result 'FAIL (chyba scénáře nebo spouštěče) – chybí úspěch či očekávaná diagnostika; viz logy.'
+        throw 'Unicode scenario neither succeeded nor reported a component limitation with a useful message'
+    }
+    if ($result.Code -eq 0) {
+        # Exercise the diagnostic even when all bundled components happen to support this path.
+        Add-Content -LiteralPath (Join-Path $unicode 'settings/httpd.conf') -Value "`nSimpleWampCiInvalidDirective On"
+        $ports = @(New-Ports 2)
+        Set-Ports $unicode $ports[0] $ports[1]
+        $negative = Run-SelfTest $unicode 'unicode-diagnostic'
+        if ($negative.Code -ne 1 -or !$negative.Error.Contains("Apache $advice")) {
+            throw 'Failed Apache start in a Unicode path did not provide the expected advice'
+        }
+        Write-Host 'PASS F-9: confirmed the Unicode-path error message with an intentionally invalid Apache template'
     }
 }
 
@@ -178,6 +236,8 @@ try {
     }
     Write-Host 'PASS AC-4: second MariaDB startup did not perform crash recovery'
 
+    Invoke-UnicodeScenario
+
     # AC-5: kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'
     $ports = @(New-Ports 2)
@@ -211,10 +271,16 @@ try {
     $first = New-Copy 'concurrent stack A'
     $other = New-Copy 'concurrent stack B'
     $ports = @(New-Ports 4)
-    Set-Ports $first $ports[0] $ports[1]
+    Set-Ports $first $ports[0] $ports[1] -StartMinimized
     Set-Ports $other $ports[2] $ports[3]
-    $a = Start-Launcher $first
+    $exitIdA = [Guid]::NewGuid().ToString('N')
+    $exitA = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitIdA")
+    $exitSignals.Add($exitA)
+    $a = Start-Launcher $first $exitIdA
     Wait-StackReady $first $ports[0] $ports[1]
+    if (!(Select-String -LiteralPath (Join-Path $first 'logs/simplewamp.log') -SimpleMatch 'Started minimized to the tray' -Quiet)) {
+        throw 'Stack A did not start minimized to the tray'
+    }
     $duplicate = Start-Launcher $first
     if (!$duplicate.WaitForExit(15000) -or $duplicate.ExitCode -ne 0 -or $a.HasExited) { throw 'Duplicate did not exit without replacing the first launcher' }
     $same = @(Get-StackProcesses $first | Where-Object Name -eq 'SimpleWAMP.exe')
@@ -222,20 +288,21 @@ try {
     Wait-Until 'the existing window to receive activation' {
         Select-String -LiteralPath (Join-Path $first 'logs/simplewamp.log') -SimpleMatch 'Activated existing window' -Quiet
     } 10
-    $b = Start-Launcher $other
+    $exitIdB = [Guid]::NewGuid().ToString('N')
+    $exitB = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitIdB")
+    $exitSignals.Add($exitB)
+    $b = Start-Launcher $other $exitIdB
     Wait-StackReady $other $ports[2] $ports[3]
     Assert-HttpOk $ports[0]
     $stackB = @(Get-StackProcesses $other | Sort-Object ProcessId | ForEach-Object { $_.ProcessId })
-    $a.Refresh()
-    if (!$a.CloseMainWindow() -or !$a.WaitForExit(60000) -or $a.ExitCode -ne 0) { throw 'Stack A did not close normally' }
+    if (!$exitA.Set() -or !$a.WaitForExit(60000) -or $a.ExitCode -ne 0) { throw 'Stack A did not close normally' }
     Assert-NoStackProcesses $first
     $aLog = [IO.File]::ReadAllText((Join-Path $first 'mysql/data/mysql_error.log'))
-    if (!$aLog.Contains('Shutdown complete')) { throw 'The window close did not gracefully stop MariaDB in stack A' }
+    if (!$aLog.Contains('Shutdown complete')) { throw 'The Exit command did not gracefully stop MariaDB in stack A' }
     $now = @(Get-StackProcesses $other | Sort-Object ProcessId | ForEach-Object { $_.ProcessId })
     if ($b.HasExited -or ($stackB -join ',') -ne ($now -join ',')) { throw 'Stopping stack A affected stack B processes' }
     Assert-HttpOk $ports[2]
-    $b.Refresh()
-    if (!$b.CloseMainWindow() -or !$b.WaitForExit(60000) -or $b.ExitCode -ne 0) { throw 'Stack B did not close normally' }
+    if (!$exitB.Set() -or !$b.WaitForExit(60000) -or $b.ExitCode -ne 0) { throw 'Stack B did not close normally' }
     Assert-NoStackProcesses $other
     Write-Host 'PASS AC-7: duplicate activates the first; separate folders run independently'
 } finally {
@@ -247,6 +314,7 @@ try {
         }
         $proc.Dispose()
     }
+    foreach ($signal in $exitSignals) { $signal.Dispose() }
 }
 
 exit 0

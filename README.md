@@ -6,18 +6,36 @@ Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apach
 
 1. Rozbalte celý ZIP do zapisovatelné složky a spusťte `SimpleWAMP.exe`.
 2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `usbw`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
-3. V okně lze servery spustit a zastavit samostatně. Zavření okna nebo **Akce → Ukončit** se je nejdřív pokusí vypnout ladně. **Akce → Restartovat Apache** znovu načte vygenerovanou konfiguraci Apache. Nabídka **Logy** otevírá jednotlivé logy; soubory větší než 10 MiB se před startem archivují do `.1`.
+3. V části **Obecné** spouštějte a zastavujte servery samostatně. Zelená znamená běžící server, žlutá přechod a červená neaktivní nebo neodpovídající server. Odtud otevřete také localhost, phpMyAdmin, kořenovou složku webu a **Logy**. K dispozici je i ruční restart běžícího Apache. Log větší než 10 MiB se před startem archivuje do `.1`.
 
-Porty, document root, jazyk a automatický start nastavíte v `settings/simplewamp.ini`; po změně balík znovu spusťte. `root_directory={path}/root` odkazuje na složku uvnitř balíku. Upravujte šablony v `settings/`, ne runtime konfiguraci v adresářích komponent. R1 zatím nemá grafický panel nastavení ani tray; motivy, DPI a další GUI funkce patří do R2.
+### Nastavení
 
-Balík neobsahuje `settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením. Pro přenos nastavení z USBWebserveru zkopírujte před prvním spuštěním svůj `usbwebserver.ini` do `settings/`: podporované hodnoty se převedou do nového INI a starý soubor se nezmění. Existující `simplewamp.ini` má vždy přednost a spouštěč jej při startu nepřepisuje. Starý adresář MySQL `data/` nekopírujte; použijte export a import SQL.
+V části **Nastavení** lze změnit porty, složku webu, jazyk (čeština / angličtina), motiv a volby startu či zavírání. Porty musí být různé a v rozsahu 1–65535. Vyberete-li složku uvnitř balíku, uloží se relativně (např. `root_directory={path}/root`), aby šel balík přesunout. **Uložit** zapíše `settings/simplewamp.ini`, přegeneruje konfigurace a restartuje jen ty servery, které do té doby běžely. Apache při nezměněném portu použije vlastní restart; při změně portu se vypne a znovu nastartuje stejně jako MariaDB. Upravujete-li konfiguraci ručně, měňte šablony v `settings/`, ne vygenerované soubory v adresářích komponent.
 
-Samotest bez grafického okna spusťte v PowerShellu takto (při změně hesla lze přidat `--root-password <pw>`):
+### Oznamovací oblast (tray)
+
+Ikona je zelená, pokud běží oba servery, žlutá při přechodu a červená, pokud alespoň jeden neběží. V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. Volba **Spouštět minimalizovaně do traye** schová okno i při startu.
+
+### Motivy, DPI a známá omezení
+
+Motiv může být světlý, tmavý nebo podle nastavení aplikací ve Windows. Spouštěč je nastavený na PerMonitorV2. Pro ověření skutečného DPI, titulního pruhu a traye použijte [ruční checklist](docs/MANUAL-CHECKLIST.md). Artefakt `ui-screenshots` obsahuje snímky klientské plochy při **simulovaném** škálování 100, 150 a 200 %, nikoli důkaz skutečného DPI.
+
+Cesty s mezerami fungují. Podpora diakritiky závisí na přibalených komponentách; při chybě jejich startu v takové cestě spouštěč doporučí přesun do složky bez diakritiky. Výsledek závisí na konkrétním sestavení: CI doplňuje následující řádek do kopie tohoto README v artefaktu `ac9-path-result` (bez změny souboru v gitu).
+
+<!-- AC9_RESULT --> AC-9 (Windows, `Složka Čeština`): pro R2 zatím neověřeno; viz artefakt z běhu CI pro dané sestavení.
+
+Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
+
+Balík neobsahuje `settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením a použije češtinu pro české rozhraní Windows, jinak angličtinu. Pro přenos nastavení z USBWebserveru zkopírujte před prvním spuštěním svůj `usbwebserver.ini` do `settings/`: podporované hodnoty se převedou do nového INI a starý soubor se nezmění. Existující `simplewamp.ini` má vždy přednost a spouštěč jej při startu nepřepisuje. Starý adresář MySQL `data/` nekopírujte; použijte export a import SQL.
+
+Samotest bez grafického okna spusťte v PowerShellu takto:
 
 ```powershell
 $p = Start-Process .\SimpleWAMP.exe -ArgumentList '--selftest' -NoNewWindow -Wait -PassThru
 $p.ExitCode
 ```
+
+Pokud jste změnili heslo k MariaDB, před spuštěním nastavte `SIMPLEWAMP_SELFTEST_PASSWORD` v prostředí launcheru místo zadávání hesla na příkazové řádce. Samotest předá heslo klientovi MariaDB jen v jeho prostředí (`MYSQL_PWD`).
 
 Kód `0` znamená, že oba servery nastartovaly, HTTP a PHP i přihlášení k MariaDB fungovaly, oba servery se vypnuly ladně a nezůstaly žádné jejich procesy. Výsledek se zapisuje i do `logs/simplewamp.log`.
 
@@ -32,7 +50,7 @@ python3 tests/test_build.py -v
 python3 build/build.py --launcher new             # dist/SimpleWAMP-…/ a dist/SimpleWAMP-….zip
 ```
 
-Výstup spouštěče je `launcher/App/bin/Release/net48/SimpleWAMP.exe` a `.exe.config`. Balík používá standardní názvy `apache2/bin/httpd.exe` a `mysql/bin/mariadbd.exe`. Skript ověřuje publikované SHA-256, úplnost PE závislostí a kompatibilitu VC++ runtime, kde je dostupné lokální PHP ověřuje šablony. `BUILD-INFO.txt` uvádí verze a hashe. Volitelný lokální `tests/test_linux.py dist/<složka-balíku>` potřebuje PHP, Apache, Linuxový bintar MariaDB rozbalený v `.cache/x/mariadb_linux/` a ověřuje sestavený balík bez spuštění Windows binárek.
+Výstup spouštěče je `launcher/App/bin/Release/net48/SimpleWAMP.exe` a `.exe.config`. Balík používá standardní názvy `apache2/bin/httpd.exe` a `mysql/bin/mariadbd.exe`. Skript ověřuje publikované SHA-256, úplnost PE závislostí a kompatibilitu VC++ runtime, kde je dostupné lokální PHP ověřuje šablony. `BUILD-INFO.txt` uvádí verze a hashe. Volitelný lokální `tests/test_linux.py dist/<složka-balíku>` potřebuje PHP, Apache, Linuxový bintar MariaDB z cache sestavení (`.cache/x/mariadb_linux-<digest>/` nebo legacy `.cache/x/mariadb_linux/`; pro nestandardní umístění předejte `--cache`) a ověřuje sestavený balík bez spuštění Windows binárek.
 
 Původní kompatibilní sestavení na Linuxu zůstává k dispozici; vyžaduje uživatelem dodaný archiv a není součástí nového balíku:
 
@@ -40,6 +58,6 @@ Původní kompatibilní sestavení na Linuxu zůstává k dispozici; vyžaduje u
 python3 build/build.py --usbw-zip 'USBWebserver v8.6.zip'
 ```
 
-Linuxová CI sestavuje launcher a pouští testy. Workflow `windows-latest` je určeno pro nativní sestavení ZIPu, samotest, opakovaný start MariaDB, násilné ukončení spouštěče a souběh dvou kopií. Ověření diakritiky, motivů a DPI vyžaduje Windows; výsledky v R1 nejsou k dispozici.
+Linuxová CI sestavuje launcher a pouští testy. Workflow `windows-latest` je určeno pro nativní sestavení ZIPu, samotest, opakovaný start MariaDB, násilné ukončení spouštěče a souběh dvou kopií. Scénář AC-7 používá pouze při explicitním spuštění `--ci-exit-event <GUID>` jednorázově vytvořený pojmenovaný event, který volá stejnou cestu jako **Ukončit** v trayi; nezávisí na zavření hlavního okna.
 
 Spouštěč je pod licencí [GPL-3.0](LICENSE); samostatně přibalené komponenty mají [vlastní licence a zdroje](THIRD-PARTY.md).

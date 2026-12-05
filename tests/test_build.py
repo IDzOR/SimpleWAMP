@@ -69,6 +69,31 @@ class BuildModeTests(unittest.TestCase):
                                  'Package With Spaces/php/php.ini'})
 
 
+class DownloadTests(unittest.TestCase):
+    def test_stale_ca_is_fetched_and_verified_once(self):
+        expected = b'fresh root CA fixture'
+        digest = hashlib.sha256(expected).hexdigest()
+        with tempfile.TemporaryDirectory() as cache:
+            ca = pathlib.Path(cache) / 'cacert.pem'
+            ca.write_bytes(b'old root CA')
+            with patch.object(build, 'fetch', return_value=expected) as fetch:
+                path, sha = build.download('https://unused.invalid/cacert.pem', cache, ca.name, digest,
+                                           refresh_mismatch=True)
+                self.assertEqual((path, sha), (str(ca), digest))
+                self.assertEqual(ca.read_bytes(), expected)
+                fetch.assert_called_once()
+                build.download('https://unused.invalid/cacert.pem', cache, ca.name, digest, refresh_mismatch=True)
+                fetch.assert_called_once()
+
+    def test_mismatch_on_fresh_download_is_not_accepted(self):
+        digest = hashlib.sha256(b'expected').hexdigest()
+        with tempfile.TemporaryDirectory() as cache, patch.object(build, 'fetch', return_value=b'unexpected') as fetch:
+            with self.assertRaisesRegex(SystemExit, 'SHA-256 mismatch'):
+                build.download('https://unused.invalid/cacert.pem', cache, 'cacert.pem', digest, refresh_mismatch=True)
+            self.assertFalse((pathlib.Path(cache) / 'cacert.pem').exists())
+            fetch.assert_called_once()
+
+
 class WindowsScriptTests(unittest.TestCase):
     script = ROOT / 'tests/test_windows.ps1'
 
@@ -128,7 +153,9 @@ class WindowsRootHardeningTests(unittest.TestCase):
         self.assertNotIn("DROP USER 'mariadb.sys'@'localhost';", sql)
         for host in ('localhost', '127.0.0.1', '::1'):
             self.assertIn(f"CREATE USER 'root'@'{host}' IDENTIFIED VIA mysql_native_password", sql)
+            self.assertIn(f"GRANT ALL PRIVILEGES ON *.* TO 'root'@'{host}' WITH GRANT OPTION;", sql)
         self.assertIn("DELETE FROM mysql.db WHERE Host='' AND User='PUBLIC';", sql)
+        self.assertIn("DELETE FROM mysql.global_priv WHERE Host='' AND User='PUBLIC';", sql)
         self.assertIn('DROP DATABASE IF EXISTS test;', sql)
         self.assertIn('diagnostic', log)
         self.assertNotIn(build.ROOT_PASSWORD, log)

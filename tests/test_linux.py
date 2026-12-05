@@ -10,8 +10,9 @@ What it proves (without Windows):
   * settings/httpd.conf passes `apache2 -t` after mapping Windows-only lines
     to their Linux equivalents (syntax / directive check only)
 
-Usage: python3 tests/test_linux.py dist/<package-folder>
+Usage: python3 tests/test_linux.py dist/<package-folder> [--cache <build-cache>]
 """
+import argparse
 import glob
 import html
 import http.cookiejar
@@ -30,7 +31,11 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, 'build'))
 import build  # noqa: E402
 
-PKG = os.path.abspath(sys.argv[1])
+parser = argparse.ArgumentParser(description='Smoke test of a built package on the Linux build host.')
+parser.add_argument('package')
+parser.add_argument('--cache', default=os.path.join(HERE, '.cache'), help='cache used by build.py')
+args = parser.parse_args()
+PKG = os.path.abspath(args.package)
 results = []
 
 
@@ -72,8 +77,31 @@ if os.path.exists(zpath):
           not missing, f'missing: {missing[:5]}' if missing else f'{len(entries)} entries')
     check('zip has apache2/logs/', f'{name}/apache2/logs/' in entries)
 
+def find_linux_mariadb(cache, package):
+    # Prefer the exact archive recorded in the package over a possibly stale legacy extraction.
+    with open(os.path.join(package, 'BUILD-INFO.txt'), encoding='utf-8') as f:
+        info = f.read()
+    linux_info = re.search(r'^mariadb_linux\s+(\S+)[^\n]*\n[ \t]+sha256 ([a-fA-F0-9]{64})', info, re.M)
+    if not linux_info:
+        raise SystemExit('BUILD-INFO.txt has no Linux MariaDB version and SHA-256; build the package on Linux first.')
+    version, digest = linux_info.groups()
+    cache_root = os.path.join(cache, 'x')
+    candidates = sorted(glob.glob(os.path.join(cache_root, 'mariadb_linux*', '*', 'bin', 'mariadbd')))
+    for key in ('mariadb_linux-' + digest[:16].lower(), 'mariadb_linux'):
+        for server in candidates:
+            if os.path.relpath(server, cache_root).split(os.sep)[0] != key or not os.access(server, os.X_OK):
+                continue
+            if key == 'mariadb_linux':
+                probe = subprocess.run([server, '--no-defaults', '--version'], capture_output=True, text=True, timeout=10)
+                if probe.returncode != 0 or not re.search(r'\b' + re.escape(version) + r'(?=-MariaDB\b)', probe.stdout):
+                    continue
+            return os.path.dirname(os.path.dirname(server))
+    raise SystemExit(f'MariaDB {version} Linux bintar not found for {package} in {cache_root}; use the cache from build.py.')
+
+
+linux = find_linux_mariadb(args.cache, PKG)
+print(f'Using Linux MariaDB: {linux}', flush=True)
 tmp = tempfile.mkdtemp(prefix='usbw-test-')
-linux = glob.glob(os.path.join(HERE, '.cache/x/mariadb_linux/*'))[0]
 procs = []
 try:
     # ---------------------------------------------------------- MariaDB

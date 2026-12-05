@@ -83,18 +83,31 @@ def fetch(url, binary=True):
     return data if binary else data.decode('utf-8', 'replace')
 
 
-def download(url, cache, name, sha256=None):
+def download(url, cache, name, sha256=None, *, refresh_mismatch=False):
     dest = os.path.join(cache, name)
-    if not os.path.exists(dest):
+
+    def mismatches(digest):
+        return sha256 and digest.lower() != sha256.lower()
+
+    digest = None
+    if os.path.exists(dest):
+        with open(dest, 'rb') as cached:
+            digest = hashlib.file_digest(cached, 'sha256').hexdigest()
+        if mismatches(digest):
+            os.remove(dest)
+            if not refresh_mismatch:
+                raise SystemExit(f'SHA-256 mismatch for {name}: {digest} != {sha256}')
+            log(f'refresh cached {name}: published SHA-256 has changed')
+            digest = None
+    if digest is None:
         log(f'download {url}')
         data = fetch(url)
+        digest = hashlib.sha256(data).hexdigest()
+        if mismatches(digest):
+            raise SystemExit(f'SHA-256 mismatch for {name}: {digest} != {sha256}')
         with open(dest + '.part', 'wb') as f:
             f.write(data)
         os.replace(dest + '.part', dest)
-    digest = hashlib.sha256(open(dest, 'rb').read()).hexdigest()
-    if sha256 and digest.lower() != sha256.lower():
-        os.remove(dest)
-        raise SystemExit(f'SHA-256 mismatch for {name}: {digest} != {sha256}')
     log(f'ok {name}  sha256={digest[:16]}…' + (' (verified)' if sha256 else ' (no published hash)'))
     return dest, digest
 
@@ -680,7 +693,7 @@ def main():
 
     paths, digests = {}, {}
     for k, s in src.items():
-        paths[k], digests[k] = download(s['url'], a.cache, s['name'], s['sha256'])
+        paths[k], digests[k] = download(s['url'], a.cache, s['name'], s['sha256'], refresh_mismatch=(k == 'cacert'))
 
     project = 'SimpleWAMP' if new_launcher else 'USBWebserver-modern'
     launcher = 'SimpleWAMP.exe' if new_launcher else 'usbwebserver.exe'
