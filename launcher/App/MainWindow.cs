@@ -25,6 +25,7 @@ namespace SimpleWamp.App
         private readonly EventWaitHandle activation, testExit;
         private readonly IReadOnlyList<string> startupWarnings;
         private readonly double previewScale;
+        private readonly int? testDpiOverride;
         private readonly Icon appIcon;
         private readonly Icon[] trayIcons;
         private readonly NotifyIcon tray;
@@ -57,7 +58,8 @@ namespace SimpleWamp.App
             this.testExit = testExit;
             this.startupWarnings = startupWarnings;
             this.previewScale = previewScale;
-            currentScale = previewScale > 0 ? previewScale : 1.0;
+            testDpiOverride = Preview ? null : UiScale.ParseTestDpi(Environment.GetEnvironmentVariable(UiScale.TestDpiEnvironmentVariable));
+            currentScale = UiScale.Resolve(96, testDpiOverride, previewScale);
             appIcon = TrayMenu.ReadAppIcon();
             if (!Preview)
             {
@@ -93,7 +95,7 @@ namespace SimpleWamp.App
         }
 
         private bool Preview => previewScale != 0;
-        private int Px(int units) => (int)Math.Round(units * currentScale);
+        private int Px(int units) => UiScale.Pixels(units, currentScale);
         protected override bool ShowWithoutActivation => Preview;
 
         internal void Run()
@@ -186,15 +188,98 @@ namespace SimpleWamp.App
         {
             base.OnHandleCreated(e);
             theme?.ApplyTitleBar(Handle);
+            if (!Preview) ApplyWindowScale(QueryWindowDpi(Handle), suggestedPosition: null);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!Preview)
+            {
+                ApplyWindowScale(QueryWindowDpi(Handle), suggestedPosition: null);
+                log?.Write(string.Format(CultureInfo.InvariantCulture,
+                    "First render scale: {0:0.00} (windowDpi={1}, testOverride={2}, client={3}x{4})",
+                    currentScale, QueryWindowDpi(Handle), testDpiOverride?.ToString(CultureInfo.InvariantCulture) ?? "none",
+                    ClientSize.Width, ClientSize.Height));
+            }
+            // Deterministic synchronous layout and paint on first Shown so no row can remain blank.
+            view.Bounds = new Rectangle(Point.Empty, ClientSize);
+            view.LayoutAll();
+            Invalidate(true);
+            Update();
         }
 
         protected override void WndProc(ref Message m)
         {
+            const int WM_SETTINGCHANGE = 0x001A;
+            const int WM_DPICHANGED = 0x02E0;
+            if (m.Msg == WM_DPICHANGED && !Preview && !testDpiOverride.HasValue && IsHandleCreated)
+            {
+                int newDpi = (int)(m.WParam.ToInt64() & 0xFFFF);
+                Point? suggested = null;
+                if (m.LParam != IntPtr.Zero)
+                {
+                    var rect = Marshal.PtrToStructure<NativeRect>(m.LParam);
+                    suggested = new Point(rect.Left, rect.Top);
+                }
+                ApplyWindowScale(newDpi, suggested);
+                m.Result = IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
-            if (m.Msg == 0x001A && m.LParam != IntPtr.Zero &&
+            if (m.Msg == WM_SETTINGCHANGE && m.LParam != IntPtr.Zero &&
                 string.Equals(Marshal.PtrToStringUni(m.LParam), "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
                 QueueSystemThemeRefresh();
         }
+
+        private void ApplyWindowScale(int windowDpi, Point? suggestedPosition)
+        {
+            double nextScale = UiScale.Resolve(windowDpi, testDpiOverride, previewScale);
+            bool changed = Math.Abs(nextScale - currentScale) > 0.001;
+            currentScale = nextScale;
+            var targetClient = new Size(Px(LauncherView.LogicalWidth), Px(LauncherView.LogicalHeight));
+            var chrome = new Size(Math.Max(0, Width - ClientSize.Width), Math.Max(0, Height - ClientSize.Height));
+            var targetMin = new Size(targetClient.Width + chrome.Width, targetClient.Height + chrome.Height);
+            if (MinimumSize != targetMin) MinimumSize = targetMin;
+            if (changed || ClientSize.Width < targetClient.Width || ClientSize.Height < targetClient.Height ||
+                (suggestedPosition == null && !Visible))
+            {
+                if (suggestedPosition.HasValue)
+                {
+                    SetWindowPos(Handle, IntPtr.Zero, suggestedPosition.Value.X, suggestedPosition.Value.Y,
+                        targetMin.Width, targetMin.Height, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+                }
+                else if (ClientSize != targetClient)
+                {
+                    ClientSize = targetClient;
+                }
+            }
+            if (view != null)
+            {
+                view.Bounds = new Rectangle(Point.Empty, ClientSize);
+                view.ApplyLayout(theme, currentScale);
+            }
+        }
+
+        private int QueryWindowDpi(IntPtr hwnd)
+        {
+            try
+            {
+                uint dpi = GetDpiForWindow(hwnd);
+                if (dpi >= 96 && dpi <= 480) return (int)dpi;
+            }
+            catch (EntryPointNotFoundException) { /* Pre-1607 fallback. */ }
+            return DeviceDpi > 0 ? DeviceDpi : 96;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => QueueSystemThemeRefresh();
 
