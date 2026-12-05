@@ -24,10 +24,12 @@ public static class RealLauncherWindow
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, string preference,
+    public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, string text,
         uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
     private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, EnumProc callback, IntPtr param);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -39,6 +41,22 @@ public static class RealLauncherWindow
     private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam,
         uint flags, uint timeout, out IntPtr result);
 
+    private static string GetWindowTextSafe(IntPtr hwnd)
+    {
+        var buffer = new StringBuilder(512);
+        IntPtr ignored;
+        if (SendMessageTimeout(hwnd, 0x000D, (IntPtr)buffer.Capacity, buffer, 2, 1000, out ignored) == IntPtr.Zero)
+            return string.Empty;
+        return buffer.ToString();
+    }
+
+    private static string GetClassNameSafe(IntPtr hwnd)
+    {
+        var buffer = new StringBuilder(128);
+        GetClassName(hwnd, buffer, buffer.Capacity);
+        return buffer.ToString();
+    }
+
     public static IntPtr FindVisibleButton(IntPtr window, string name, bool enabled)
     {
         uint owner;
@@ -49,13 +67,50 @@ public static class RealLauncherWindow
             uint pid;
             if (GetWindowThreadProcessId(child, out pid) == 0 || pid != owner ||
                 !IsWindowVisible(child) || (enabled && !IsWindowEnabled(child))) return true;
-            var className = new StringBuilder(128);
-            GetClassName(child, className, className.Capacity);
-            if (!className.ToString().StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase)) return true;
-            var caption = new StringBuilder(256);
-            IntPtr ignored;
-            if (SendMessageTimeout(child, 0x000D, (IntPtr)caption.Capacity, caption, 2, 1000, out ignored) != IntPtr.Zero &&
-                caption.ToString() == name) // WM_GETTEXT
+            if (!GetClassNameSafe(child).StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase)) return true;
+            if (GetWindowTextSafe(child) == name)
+            {
+                found = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static IntPtr FindVisibleEditByParent(IntPtr window, string parentName)
+    {
+        uint owner;
+        if (GetWindowThreadProcessId(window, out owner) == 0) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(window, (child, _) =>
+        {
+            uint pid;
+            if (GetWindowThreadProcessId(child, out pid) == 0 || pid != owner || !IsWindowVisible(child)) return true;
+            if (!GetClassNameSafe(child).StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase)) return true;
+            IntPtr parent = GetParent(child);
+            if (parent != IntPtr.Zero && GetWindowTextSafe(parent) == parentName)
+            {
+                found = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static IntPtr FindVisibleComboByText(IntPtr window, string selectedText)
+    {
+        uint owner;
+        if (GetWindowThreadProcessId(window, out owner) == 0) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(window, (child, _) =>
+        {
+            uint pid;
+            if (GetWindowThreadProcessId(child, out pid) == 0 || pid != owner ||
+                !IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+            if (!GetClassNameSafe(child).StartsWith("WindowsForms10.COMBOBOX.", StringComparison.OrdinalIgnoreCase)) return true;
+            if (GetWindowTextSafe(child) == selectedText)
             {
                 found = child;
                 return false;
@@ -67,9 +122,30 @@ public static class RealLauncherWindow
 
     public static bool ClickButton(IntPtr button)
     {
-        // WinForms ButtonBase handles BM_CLICK for flat/owner-drawn controls too.
+        // WinForms ButtonBase (FlatButton, ToggleSwitch) handles BM_CLICK natively.
         IntPtr ignored;
         return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, IntPtr.Zero, 2, 5000, out ignored) != IntPtr.Zero;
+    }
+
+    public static bool SetEditAndCommit(IntPtr edit, string value)
+    {
+        IntPtr ignored;
+        if (SendMessageTimeout(edit, 0x000C, IntPtr.Zero, value, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_SETTEXT
+        if (SendMessageTimeout(edit, 0x0100, (IntPtr)0x0D, (IntPtr)0x001C0001, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_KEYDOWN VK_RETURN
+        SendMessageTimeout(edit, 0x0101, (IntPtr)0x0D, unchecked((IntPtr)0xC01C0001), 2, 5000, out ignored); // WM_KEYUP VK_RETURN
+        return true;
+    }
+
+    public static bool SelectComboIndex(IntPtr combo, int index)
+    {
+        IntPtr selResult;
+        if (SendMessageTimeout(combo, 0x014E, (IntPtr)index, IntPtr.Zero, 2, 5000, out selResult) == IntPtr.Zero) return false; // CB_SETCURSEL
+        if ((int)selResult != index) return false;
+        IntPtr parent = GetParent(combo);
+        int id = GetDlgCtrlID(combo);
+        IntPtr wParam = (IntPtr)((1 << 16) | (id & 0xFFFF)); // CBN_SELCHANGE
+        IntPtr ignored;
+        return SendMessageTimeout(parent, 0x0111, wParam, combo, 2, 5000, out ignored) != IntPtr.Zero; // WM_COMMAND
     }
 }
 '@
@@ -89,13 +165,30 @@ function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seco
     throw "Timed out waiting for $Description"
 }
 
-function Get-FreePorts {
-    $one = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-    $two = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+function Get-FreePorts([int] $Count = 2) {
+    $listeners = @()
     try {
-        $one.Start(); $two.Start()
-        $one.LocalEndpoint.Port; $two.LocalEndpoint.Port
-    } finally { $one.Stop(); $two.Stop() }
+        for ($i = 0; $i -lt $Count; $i++) {
+            $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $l.Start()
+            $listeners += $l
+        }
+        return @($listeners | ForEach-Object { $_.LocalEndpoint.Port })
+    } finally {
+        foreach ($l in $listeners) { $l.Stop() }
+    }
+}
+
+function Get-HttpText([string] $Url) {
+    $req = [Net.HttpWebRequest]::Create($Url)
+    $req.Proxy = $null
+    $req.Timeout = 8000
+    $req.ReadWriteTimeout = 8000
+    $resp = $req.GetResponse()
+    try {
+        $reader = [IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $resp.Dispose() }
 }
 
 function Invoke-Button([IntPtr] $Hwnd, [string] $Name) {
@@ -105,6 +198,24 @@ function Invoke-Button([IntPtr] $Hwnd, [string] $Name) {
         throw "Could not send BM_CLICK to '$Name' (HWND $button)"
     }
     Write-Host "Sent BM_CLICK to '$Name' (HWND $button)"
+}
+
+function Set-SettingField([IntPtr] $Hwnd, [string] $ParentName, [string] $Value) {
+    Wait-Until "visible field '$ParentName'" { [RealLauncherWindow]::FindVisibleEditByParent($Hwnd, $ParentName) -ne [IntPtr]::Zero }
+    $edit = [RealLauncherWindow]::FindVisibleEditByParent($Hwnd, $ParentName)
+    if ($edit -eq [IntPtr]::Zero -or ![RealLauncherWindow]::SetEditAndCommit($edit, $Value)) {
+        throw "Could not update field '$ParentName' to '$Value' (HWND $edit)"
+    }
+    Write-Host "Updated field '$ParentName' -> '$Value' (HWND $edit)"
+}
+
+function Set-SettingCombo([IntPtr] $Hwnd, [string] $CurrentText, [int] $Index) {
+    Wait-Until "visible combo '$CurrentText'" { [RealLauncherWindow]::FindVisibleComboByText($Hwnd, $CurrentText) -ne [IntPtr]::Zero }
+    $combo = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, $CurrentText)
+    if ($combo -eq [IntPtr]::Zero -or ![RealLauncherWindow]::SelectComboIndex($combo, $Index)) {
+        throw "Could not select index $Index on combo '$CurrentText' (HWND $combo)"
+    }
+    Write-Host "Selected index $Index on combo '$CurrentText' (HWND $combo)"
 }
 
 function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
@@ -127,7 +238,6 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName) {
         try {
             if (![RealLauncherWindow]::PrintWindow($Hwnd, $hdc, 2)) { throw 'PrintWindow(PW_RENDERFULLCONTENT) failed' }
         } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
-        # Reject a wholly blank/unpainted capture, without asserting the layout this evidence is meant to expose.
         $colors = [Collections.Generic.HashSet[int]]::new()
         for ($x = 40; $x -lt $bitmap.Width - 40; $x += 7) {
             for ($y = 50; $y -lt $bitmap.Height - 40; $y += 7) {
@@ -163,12 +273,31 @@ try {
         $dest = Join-Path $WorkDirectory "real window $theme"
         Expand-Archive -LiteralPath $PackageZip -DestinationPath $dest
         $folder = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($PackageZip))
-        $ports = @(Get-FreePorts)
+        $ports = @(Get-FreePorts 4)
+        $apachePort1 = $ports[0]; $dbPort1 = $ports[1]; $apachePort2 = $ports[2]; $dbPort2 = $ports[3]
         $ini = Join-Path $folder 'settings/simplewamp.ini'
         if (Test-Path -LiteralPath $ini) { throw 'Expected a fresh package with no simplewamp.ini' }
         # Import free ports on the real first start without seeding a SimpleWAMP INI.
         [IO.File]::WriteAllText((Join-Path $folder 'settings/usbwebserver.ini'),
-            "[apache]`nport=$($ports[0])`n[mysql]`nport=$($ports[1])`n[algemeen]`nlang=English`n")
+            "[apache]`nport=$apachePort1`n[mysql]`nport=$dbPort1`n[algemeen]`nlang=English`n")
+        # Prepare probes for F-01 / D-R3-12 verification (default mysqli port + alternate document root).
+        $dbProbe = Join-Path $folder 'root/r3b-db-default.php'
+        [IO.File]::WriteAllText($dbProbe, @'
+<?php
+header('Content-Type: application/json');
+$out = ['default_port' => (string)ini_get('mysqli.default_port'), 'version' => null, 'error' => null];
+try {
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+    $db = mysqli_connect('127.0.0.1', 'root', 'usbw');
+    $out['version'] = $db->query('SELECT VERSION()')->fetch_row()[0];
+    $db->close();
+} catch (Throwable $e) { $out['error'] = $e->getMessage(); }
+echo json_encode($out);
+'@)
+        $altRoot = Join-Path $folder 'altroot'
+        [void](New-Item -ItemType Directory -Force -Path $altRoot)
+        [IO.File]::WriteAllText((Join-Path $altRoot 'r3b-root.txt'), 'R3B-ALT-ROOT-OK')
+
         $exitId = [Guid]::NewGuid().ToString('N')
         $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
         $proc = $null
@@ -179,26 +308,113 @@ try {
             Wait-Until 'the real launcher and both servers to start' {
                 $proc.Refresh()
                 $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $log) -and
-                    (Select-String -LiteralPath $log -SimpleMatch 'Apache: ready on' -Quiet) -and
-                    (Select-String -LiteralPath $log -SimpleMatch 'MariaDB: ready on' -Quiet)
+                    (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort1" -Quiet) -and
+                    (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort1" -Quiet)
             } 60
             $hwnd = $proc.MainWindowHandle
             if (!(Test-TitleTheme $hwnd $isDark)) { throw "System theme at first start is not $theme" }
             Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-first-start.png")
             $before = @(Get-ServerStartLines $log)
             if ($before.Count -ne 2) { throw 'Expected exactly two original server starts' }
+
+            # Navigate to Settings via icon rail button and test auto-apply without any Save button.
             Invoke-Button $hwnd 'Settings'
-            Invoke-Button $hwnd 'Close to the tray'
-            Invoke-Button $hwnd 'Save'
-            Wait-Until 'Save to persist the changed close-to-tray option' {
+            Invoke-Button $hwnd 'Close to tray'
+            Wait-Until 'auto-apply to persist close_to_tray=0' {
                 Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
             }
-            Wait-Until 'the Save operation to complete' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Save', $true) -ne [IntPtr]::Zero }
-            $after = @(Get-ServerStartLines $log)
-            if (($before -join "`n") -cne ($after -join "`n")) { throw 'A UI-only Save restarted or reloaded a server' }
-            Invoke-Button $hwnd 'General'
-            Wait-Until 'the General page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
-            Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-after-save.png")
+            Wait-Until 'Settings idle after close_to_tray toggle' {
+                [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero
+            }
+            $afterUi = @(Get-ServerStartLines $log)
+            if (($before -join "`n") -cne ($afterUi -join "`n")) { throw 'Toggling Close to tray restarted or reloaded a server' }
+
+            if (!$isDark) {
+                # F-01: Theme and Language changes must NOT restart or reload either server.
+                Set-SettingCombo $hwnd 'System' 2
+                Wait-Until 'theme=dark persisted and DWM updated' {
+                    (Select-String -LiteralPath $ini -Pattern '^theme=dark$' -Quiet) -and (Test-TitleTheme $hwnd $true)
+                }
+                Set-SettingCombo $hwnd 'Dark' 0
+                Wait-Until 'theme=system persisted and DWM restored' {
+                    (Select-String -LiteralPath $ini -Pattern '^theme=system$' -Quiet) -and (Test-TitleTheme $hwnd $false)
+                }
+                Set-SettingCombo $hwnd 'English' 1
+                Wait-Until 'language=cs persisted and Czech nav visible' {
+                    (Select-String -LiteralPath $ini -Pattern '^language=cs$' -Quiet) -and
+                    ([RealLauncherWindow]::FindVisibleButton($hwnd, ('P' + [string][char]0x0159 + 'ehled'), $true) -ne [IntPtr]::Zero)
+                }
+                Set-SettingCombo $hwnd ([string][char]0x010C + 'e' + [string][char]0x0161 + 'tina') 0
+                Wait-Until 'language=en restored and English nav visible' {
+                    (Select-String -LiteralPath $ini -Pattern '^language=en$' -Quiet) -and
+                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Overview', $true) -ne [IntPtr]::Zero)
+                }
+                $afterLook = @(Get-ServerStartLines $log)
+                if (($before -join "`n") -cne ($afterLook -join "`n")) { throw 'Changing Theme or Language restarted or reloaded a server' }
+                Write-Host 'PASS F-01: toggle, theme and language auto-apply restarted zero servers'
+
+                # F-01 + D-R3-12: MariaDB port change restarts MariaDB AND gracefully reloads Apache so mysqli.default_port updates.
+                $apacheStartsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count
+                $dbStartsBefore = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
+                $reloadsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
+                Set-SettingField $hwnd 'MariaDbPort' ([string] $dbPort2)
+                Wait-Until 'MariaDB port change applied and both services ready' {
+                    (Select-String -LiteralPath $ini -Pattern "^mariadb_port=$dbPort2$" -Quiet) -and
+                    (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2" -Quiet) -and
+                    (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBefore + 1)) -and
+                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+                } 60
+                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne ($dbStartsBefore + 1)) {
+                    throw 'Expected MariaDB to restart with a new PID on port change'
+                }
+                if (@(Select-String -LiteralPath $log -Pattern ' Apache: started PID ').Count -ne $apacheStartsBefore) {
+                    throw 'Expected Apache graceful reload (not cold restart) on MariaDB port change'
+                }
+                Wait-Until 'Apache PHP worker to observe new mysqli.default_port (D-R3-12)' {
+                    try {
+                        $json = (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-db-default.php") | ConvertFrom-Json
+                        return ($json.default_port -eq [string] $dbPort2) -and ($json.version -match 'MariaDB') -and (!$json.error)
+                    } catch { return $false }
+                } 30
+                Write-Host "PASS F-01 / D-R3-12: MariaDB moved to $dbPort2 and Apache reloaded with updated mysqli.default_port"
+
+                # F-01: DocumentRoot change gracefully reloads Apache and leaves MariaDB untouched.
+                $dbStartsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
+                $reloadsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
+                Set-SettingField $hwnd 'DocumentRoot' '{path}/altroot'
+                Wait-Until 'DocumentRoot change persisted and Apache reloaded' {
+                    (Select-String -LiteralPath $ini -Pattern '^root_directory=\{path\}/altroot$' -Quiet) -and
+                    (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBeforeRoot + 1)) -and
+                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+                } 60
+                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
+                    throw 'DocumentRoot change unexpectedly restarted MariaDB'
+                }
+                Wait-Until 'Apache to serve content from the new DocumentRoot' {
+                    try { return (Get-HttpText "http://127.0.0.1:$apachePort1/r3b-root.txt").Trim() -eq 'R3B-ALT-ROOT-OK' }
+                    catch { return $false }
+                } 30
+                Write-Host 'PASS F-01: DocumentRoot auto-apply reloaded Apache and served altroot without restarting MariaDB'
+
+                # F-01: Apache port change restarts Apache on new port and leaves MariaDB untouched.
+                Set-SettingField $hwnd 'ApachePort' ([string] $apachePort2)
+                Wait-Until 'Apache port change applied and serving on new port' {
+                    (Select-String -LiteralPath $ini -Pattern "^apache_port=$apachePort2$" -Quiet) -and
+                    (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort2" -Quiet) -and
+                    ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
+                } 60
+                if (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ne $dbStartsBeforeRoot) {
+                    throw 'Apache port change unexpectedly restarted MariaDB'
+                }
+                if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
+                    throw 'Apache did not serve altroot on its new port'
+                }
+                Write-Host "PASS F-01: Apache moved to $apachePort2 without restarting MariaDB"
+            }
+
+            Invoke-Button $hwnd 'Overview'
+            Wait-Until 'the Overview page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
+            Save-WindowPng $hwnd (Join-Path $OutputDirectory "$theme-after-apply.png")
             if (!$isDark) {
                 $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
                 $settingResult = [IntPtr]::Zero

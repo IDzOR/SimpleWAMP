@@ -159,6 +159,7 @@ namespace SimpleWamp.App
             BackColor = theme.Page;
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
             view.SettingsApplyRequested += RequestApplySettings;
+            view.NoticeDismissed += () => view.HideNotice();
             Controls.Add(view);
             view.ShowPage(page);
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
@@ -326,19 +327,19 @@ namespace SimpleWamp.App
             if (testExit != null) testExitWait = Watch(ui, testExit, Exit);
             tray.Visible = true;
             timer.Start();
+            // R-3 / F-05: advisory startup & PHP-path warnings are non-modal so Exit/logoff is never blocked.
+            var notices = new List<string>(startupWarnings);
+            if (phpWarning != null) notices.Add(phpWarning);
+            if (notices.Count > 0)
+            {
+                var combined = string.Join("  •  ", notices);
+                view.ShowNotice(combined);
+                if (!Visible)
+                    tray.ShowBalloonTip(6000, Text, combined.Substring(0, Math.Min(combined.Length, 250)), ToolTipIcon.Warning);
+            }
             BeginOperation(async () =>
             {
-                foreach (string message in startupWarnings)
-                    MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                try
-                {
-                    if (settings.AutoStart) await StartBothAsync();
-                }
-                finally
-                {
-                    if (!closing && phpWarning != null)
-                        MessageBox.Show(Visible ? this : null, phpWarning, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                if (settings.AutoStart) await StartBothAsync();
                 if (!closing && settings.OpenBrowser && (!settings.AutoStart || apache.Status() == ServerStatus.Running))
                     OpenWithShell(Localhost);
             });

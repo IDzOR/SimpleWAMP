@@ -23,13 +23,25 @@ namespace SimpleWamp.Core
         }
 
         // Null means render the original configuration, not a partially usable alias.
-        public static string SelectPhpFolder(string folder, Func<string> shortPath, Func<string> junctionPath)
+        // R-1 / F-04: unexpected provider exceptions never break startup; log and fall back.
+        public static string SelectPhpFolder(string folder, Func<string> shortPath, Func<string> junctionPath, Action<string> log = null)
         {
             if (!NeedsPhpShortPath(folder)) return null;
-            var alias = shortPath();
+            var alias = TryProvider(shortPath, "8.3 short path", log);
             if (IsAsciiPath(alias)) return alias;
-            alias = junctionPath();
+            alias = TryProvider(junctionPath, "junction", log);
             return IsAsciiPath(alias) ? alias : null;
+        }
+
+        private static string TryProvider(Func<string> provider, string kind, Action<string> log)
+        {
+            if (provider == null) return null;
+            try { return provider(); }
+            catch (Exception e)
+            {
+                log?.Invoke("PHP: " + kind + " provider failed unexpectedly: " + e.Message);
+                return null;
+            }
         }
 
         private static bool IsAsciiPath(string path) => !string.IsNullOrEmpty(path) && !NeedsPhpShortPath(path);

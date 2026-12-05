@@ -15,15 +15,25 @@ namespace SimpleWamp.App
         internal PhpPath(string folder, LauncherLog log)
         {
             if (!Configuration.NeedsPhpShortPath(folder)) return;
-            var path = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            uint codePage = GetACP();
-            log.Write($"PHP: system ANSI code page {codePage}; package path representable: {CanEncode(path, (int)codePage)}");
-            Alias = Configuration.SelectPhpFolder(path, () => TryShortPath(path, log), () =>
+            try
             {
-                try { junction = PhpJunction.TryOpen(path, log); }
-                catch (Exception e) when (PhpJunction.IsPathFailure(e)) { log.Write("PHP: junction unavailable: " + e.Message); }
-                return junction?.Path;
-            });
+                var path = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                uint codePage = GetACP();
+                log.Write($"PHP: system ANSI code page {codePage}; package path representable: {CanEncode(path, (int)codePage)}");
+                Alias = Configuration.SelectPhpFolder(path, () => TryShortPath(path, log), () =>
+                {
+                    junction = PhpJunction.TryOpen(path, log);
+                    return junction?.Path;
+                }, log.Write);
+            }
+            catch (Exception e)
+            {
+                // R-1 / F-04: never break startup on any unexpected alias error.
+                log.Write("PHP: unexpected alias error: " + e.Message);
+                junction?.Dispose();
+                junction = null;
+                Alias = null;
+            }
             Unavailable = Alias == null;
             if (Unavailable) log.Write("PHP: no ASCII 8.3 or junction path available; keeping original paths");
         }

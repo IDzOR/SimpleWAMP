@@ -231,7 +231,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
     $mechanism = 'original'
     try {
         if ($Unicode) {
-            $decisionPattern = 'PHP: using ASCII (8\.3 package path|junction \((created|reused)\)): (.+)$|PHP: no ASCII 8\.3 or junction path available; keeping original paths'
+            $decisionPattern = 'PHP: using ASCII (8\.3 package path|junction \((created|reused|adopted)\)): (.+)$|PHP: no ASCII 8\.3 or junction path available; keeping original paths'
             Wait-Until 'the PHP alias decision' {
                 (Test-Path -LiteralPath $launcherLog) -and
                 (Select-String -LiteralPath $launcherLog -Pattern $decisionPattern -Quiet)
@@ -245,7 +245,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
                 $mechanism = $decision.Groups[1].Value
                 if ($decision.Groups[2].Success) {
                     $junction = $phpAlias
-                    $createdJunction = $decision.Groups[2].Value -eq 'created'
+                    $createdJunction = $decision.Groups[2].Value -in @('created', 'adopted')
                     if ((Get-Item -LiteralPath $junction -Force).LinkType -ne 'Junction') { throw "Not a junction: $junction" }
                     if ((Get-FileHash -LiteralPath (Join-Path $junction 'root/r3-ci-mysqli.php')).Hash -cne (Get-FileHash -LiteralPath $probe).Hash) {
                         throw 'PHP junction did not resolve to the probed package'
@@ -305,12 +305,13 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
             $outcome = "PASS ($mechanism)"
         }
         if ($noAlias) {
-            if ($warning -eq [IntPtr]::Zero -or ![SimpleWampCiWindow]::ClosePhpPathWarning($warning)) { throw 'Could not acknowledge PHP path warning' }
-            Wait-Until 'the PHP path warning to close' { ![SimpleWampCiWindow]::IsWindowVisible($warning) } 10
+            # R-3 / F-05: non-modal notice must NOT block Exit when left open.
+            if ($warning -eq [IntPtr]::Zero) { throw 'PHP path notice was not displayed' }
         }
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
             throw 'Path-probe launcher did not exit gracefully'
         }
+        if ($noAlias) { Write-Host "PASS $Label`: graceful exit succeeded without dismissing the non-modal notice (R-3)" }
         if ($junction) {
             if ((Test-Path -LiteralPath $junction) -eq $createdJunction) {
                 throw "Unexpected junction state after exit: $junction (created by launcher: $createdJunction)"
@@ -394,6 +395,42 @@ function Invoke-BlockedAliasProbe {
     }
 }
 
+function Invoke-EmptyStubRepairProbe {
+    $parent = Join-Path $WorkDirectory 'junction self repair'
+    $folder = New-Copy 'Složka Čeština' $parent
+    $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
+    if ([SimpleWampCiWindow]::HasAsciiShortPath($folder)) {
+        return "NEOVĚŘENO (runner neposkytl absenci 8.3, Win32 $shortError)"
+    }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes($folder))).ToLowerInvariant()
+    $base = [Environment]::GetFolderPath('LocalApplicationData')
+    if (!$base -or $base -match '[^\x00-\x7f]') { return 'NEOVĚŘENO (LocalApplicationData není ASCII)' }
+    $root = Join-Path $base "SimpleWAMP-links-$sid-$sessionId"
+    $stub = Join-Path $root $key
+    $createdRoot = $false
+    try {
+        if (!(Test-Path -LiteralPath $root)) {
+            $acl = [Security.AccessControl.DirectorySecurity]::new()
+            $acl.SetOwner($sid)
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl',
+                'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+            [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root), $acl)
+            $createdRoot = $true
+        }
+        [void](New-Item -ItemType Directory -Path $stub)
+        $result = Invoke-PhpPathProbe $folder 'oprava prázdného pahýlu (R-4)' -Unicode -ExpectedMechanism 'junction (created)'
+        Assert-NoStackProcesses $folder
+        if (Test-Path -LiteralPath $stub) { throw "Repaired junction was not removed on exit: $stub" }
+        return $result
+    } finally {
+        if (Test-Path -LiteralPath $stub) { Remove-Item -LiteralPath $stub -Force }
+        if ($createdRoot -and (Test-Path -LiteralPath $root)) { try { [IO.Directory]::Delete($root) } catch { } }
+    }
+}
+
 function Invoke-ShortAliasProbe {
     $parent = Join-Path $publicCopy 'AC9 short path'
     $dest = (New-Item -ItemType Directory -Force -Path (Join-Path $parent 'Složka Čeština')).FullName
@@ -450,6 +487,7 @@ function Invoke-Ac9Scenarios {
         }
     }
     foreach ($fixture in @(@{ Label = 'krátká cesta 8.3'; Run = { Invoke-ShortAliasProbe } },
+        @{ Label = 'oprava pahýlu junctionu (R-4)'; Run = { Invoke-EmptyStubRepairProbe } },
         @{ Label = 'kontrolní fallback bez aliasů'; Run = { Invoke-BlockedAliasProbe } })) {
         try { $results.Add("$($fixture.Label): $(& $fixture.Run)") }
         catch {
@@ -518,22 +556,20 @@ public static class SimpleWampCiWindow
     public static IntPtr FindPhpPathWarning(uint launcherId)
     {
         IntPtr found = IntPtr.Zero;
-        EnumWindows((dialog, _) =>
+        EnumWindows((window, _) =>
         {
             uint owner;
-            GetWindowThreadProcessId(dialog, out owner);
-            if (owner != launcherId || !IsWindowVisible(dialog)) return true;
-            var className = new StringBuilder(128);
-            GetClassName(dialog, className, className.Capacity);
-            if (className.ToString() != "#32770") return true;
-            EnumChildWindows(dialog, (child, unused) =>
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != launcherId || !IsWindowVisible(window)) return true;
+            EnumChildWindows(window, (child, unused) =>
             {
+                if (!IsWindowVisible(child)) return true;
                 var text = new StringBuilder(4096);
                 IntPtr ignored;
                 SendMessageTimeout(child, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out ignored); // WM_GETTEXT
                 var message = text.ToString();
                 if (!message.Contains("PHP extensions such as mysqli") || !message.Contains("spaces are fine")) return true;
-                found = dialog;
+                found = child;
                 return false;
             }, IntPtr.Zero);
             return found == IntPtr.Zero;
