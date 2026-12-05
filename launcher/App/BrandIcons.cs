@@ -1,24 +1,28 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using SimpleWamp.App.Ui;
+using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
     // Single pluggable source for all brand drawing (About logo, window icon, 3-state tray icons).
-    // Current placeholder: dark rounded tile with two server bars + optional status badge.
-    // Final logo artwork (SPEC D-R3-14) can be swapped by replacing only the shape table below.
+    // Parses embedded launcher/App/Artwork/app.svg via BrandArtwork so replacing app.svg + running
+    // Artwork/generate.py updates About logo, window icon, tray icons and SimpleWAMP.exe PE icon together.
     internal static class BrandIcons
     {
-        private static readonly Color TileColor = Color.FromArgb(0x1C, 0x31, 0x55);
-        private static readonly Color TopBarColor = Color.FromArgb(0xE6, 0xF1, 0xFF);
-        private static readonly Color BottomBarColor = Color.FromArgb(0x91, 0xBC, 0xFF);
-        private static readonly Color IndicatorColor = Color.FromArgb(0x23, 0x4A, 0x84);
-        private static readonly Color RunningBadge = Color.FromArgb(0x38, 0xCE, 0x88);
-        private static readonly Color StoppedBadge = Color.FromArgb(0xF5, 0x6B, 0x75);
-        private static readonly Color TransitionBadge = Color.FromArgb(0xF2, 0xBF, 0x57);
+        private static readonly BrandArtwork Artwork = LoadArtwork();
+
+        private static BrandArtwork LoadArtwork()
+        {
+            using (var stream = typeof(BrandIcons).Assembly.GetManifestResourceStream("SimpleWamp.Artwork.app.svg"))
+                return BrandArtwork.LoadOrPlaceholder(stream);
+        }
+
+        private static Color FromRgb(int rgb) => Color.FromArgb(0xFF, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 
         internal static void DrawLogo(Graphics g, RectangleF bounds, TrayState? badge = null)
         {
@@ -29,29 +33,23 @@ namespace SimpleWamp.App
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 float size = Math.Min(bounds.Width, bounds.Height);
-                float scale = size / 64f;
+                float scale = size / BrandArtwork.ViewBoxSize;
                 float dx = bounds.X + (bounds.Width - size) / 2f;
                 float dy = bounds.Y + (bounds.Height - size) / 2f;
                 g.TranslateTransform(dx, dy);
                 g.ScaleTransform(scale, scale);
 
-                DrawHelpers.FillRounded(g, new RectangleF(3f, 3f, 58f, 58f), 13f, TileColor);
-                DrawHelpers.FillRounded(g, new RectangleF(13f, 16f, 38f, 13f), 4f, TopBarColor);
-                DrawHelpers.FillRounded(g, new RectangleF(13f, 35f, 38f, 13f), 4f, BottomBarColor);
-                using (var dot = new SolidBrush(IndicatorColor))
-                {
-                    g.FillEllipse(dot, 18.5f, 20f, 5f, 5f);
-                    g.FillEllipse(dot, 18.5f, 39f, 5f, 5f);
-                }
+                foreach (var shape in Artwork.Shapes)
+                    DrawShape(g, shape);
 
                 if (badge.HasValue)
                 {
-                    Color color = badge.Value == TrayState.Running ? RunningBadge
-                        : badge.Value == TrayState.Transition ? TransitionBadge
-                        : StoppedBadge;
-                    using (var ring = new SolidBrush(TileColor))
+                    int rgb = badge.Value == TrayState.Running ? BrandArtwork.BadgeRunningRgb
+                        : badge.Value == TrayState.Transition ? BrandArtwork.BadgeTransitionRgb
+                        : BrandArtwork.BadgeStoppedRgb;
+                    using (var ring = new SolidBrush(FromRgb(BrandArtwork.BadgeRingRgb)))
                         g.FillEllipse(ring, 35f, 35f, 28f, 28f);
-                    using (var fill = new SolidBrush(color))
+                    using (var fill = new SolidBrush(FromRgb(rgb)))
                         g.FillEllipse(fill, 39f, 39f, 20f, 20f);
                 }
             }
@@ -59,6 +57,78 @@ namespace SimpleWamp.App
             {
                 g.Restore(state);
             }
+        }
+
+        private static void DrawShape(Graphics g, BrandShape shape)
+        {
+            if (shape.Kind == BrandShapeKind.RoundRect)
+            {
+                var rect = new RectangleF(shape.X, shape.Y, shape.Width, shape.Height);
+                if (shape.FillRgb.HasValue)
+                    DrawHelpers.FillRounded(g, rect, shape.Radius, FromRgb(shape.FillRgb.Value));
+                if (shape.StrokeRgb.HasValue && shape.StrokeWidth > 0f)
+                    DrawHelpers.DrawRounded(g, rect, shape.Radius, FromRgb(shape.StrokeRgb.Value), shape.StrokeWidth);
+            }
+            else if (shape.Kind == BrandShapeKind.Circle)
+            {
+                var rect = new RectangleF(shape.X - shape.Radius, shape.Y - shape.Radius, shape.Radius * 2f, shape.Radius * 2f);
+                if (shape.FillRgb.HasValue)
+                    using (var brush = new SolidBrush(FromRgb(shape.FillRgb.Value))) g.FillEllipse(brush, rect);
+                if (shape.StrokeRgb.HasValue && shape.StrokeWidth > 0f)
+                    using (var pen = new Pen(FromRgb(shape.StrokeRgb.Value), shape.StrokeWidth)) g.DrawEllipse(pen, rect);
+            }
+            else if (shape.Kind == BrandShapeKind.Path && shape.Commands.Count > 0)
+            {
+                using (var path = BuildGraphicsPath(shape.Commands))
+                {
+                    if (shape.FillRgb.HasValue)
+                        using (var brush = new SolidBrush(FromRgb(shape.FillRgb.Value))) g.FillPath(brush, path);
+                    if (shape.StrokeRgb.HasValue && shape.StrokeWidth > 0f)
+                        using (var pen = new Pen(FromRgb(shape.StrokeRgb.Value), shape.StrokeWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                            g.DrawPath(pen, path);
+                }
+            }
+        }
+
+        private static GraphicsPath BuildGraphicsPath(IReadOnlyList<PathCommand> commands)
+        {
+            var path = new GraphicsPath();
+            float cx = 0f, cy = 0f;
+            bool started = false;
+            foreach (var c in commands)
+            {
+                var v = c.Values;
+                switch (c.Kind)
+                {
+                    case PathCommandKind.MoveTo:
+                        path.StartFigure();
+                        cx = v[0]; cy = v[1];
+                        started = true;
+                        break;
+                    case PathCommandKind.LineTo:
+                        if (!started) { path.StartFigure(); started = true; }
+                        path.AddLine(cx, cy, v[0], v[1]);
+                        cx = v[0]; cy = v[1];
+                        break;
+                    case PathCommandKind.CubicTo:
+                        if (!started) { path.StartFigure(); started = true; }
+                        path.AddBezier(cx, cy, v[0], v[1], v[2], v[3], v[4], v[5]);
+                        cx = v[4]; cy = v[5];
+                        break;
+                    case PathCommandKind.QuadTo:
+                        if (!started) { path.StartFigure(); started = true; }
+                        // Elevate quadratic Bezier (cx,cy -> qx,qy -> x,y) to exact cubic Bezier.
+                        float c1x = cx + (2f / 3f) * (v[0] - cx), c1y = cy + (2f / 3f) * (v[1] - cy);
+                        float c2x = v[2] + (2f / 3f) * (v[0] - v[2]), c2y = v[3] + (2f / 3f) * (v[1] - v[3]);
+                        path.AddBezier(cx, cy, c1x, c1y, c2x, c2y, v[2], v[3]);
+                        cx = v[2]; cy = v[3];
+                        break;
+                    case PathCommandKind.Close:
+                        path.CloseFigure();
+                        break;
+                }
+            }
+            return path;
         }
 
         internal static Icon CreateAppIcon(int size = 32) => RenderIcon(size, null);

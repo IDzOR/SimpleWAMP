@@ -315,5 +315,29 @@ class OfflinePackageTests(unittest.TestCase):
                     self.assertNotRegex(data.lower(), rb'eltima|border-it')
 
 
+class BrandArtworkGeneratorTests(unittest.TestCase):
+    def test_app_ico_matches_app_svg_and_supports_path_swap(self):
+        artwork_dir = ROOT / 'launcher/App/Artwork'
+        sys.path.insert(0, str(artwork_dir))
+        try:
+            gen = import_module('generate')
+        finally:
+            sys.path.remove(str(artwork_dir))
+        expected_ico, _ = gen.render_ico_bytes(artwork_dir / 'app.svg', include_256=True)
+        self.assertEqual((artwork_dir / 'app.ico').read_bytes(), expected_ico)
+        with tempfile.TemporaryDirectory() as temp:
+            custom = pathlib.Path(temp) / 'custom.svg'
+            custom.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                '<path d="M8 8 H56 V56 H8 Z" fill="#2563eb"/>'
+                '<path d="M20 20 C20 12 44 12 44 20 L44 44 Q32 52 20 44 Z" fill="#ffffff"/>'
+                '</svg>', encoding='utf-8')
+            pixels = gen.raster(custom, 32)
+            self.assertEqual(len(pixels), 32 * 32 * 4)
+            # Center pixel should be white from the second path.
+            mid = (16 * 32 + 16) * 4
+            self.assertEqual(tuple(pixels[mid:mid + 4]), (255, 255, 255, 255))
+
+
 if __name__ == '__main__':
     unittest.main()
