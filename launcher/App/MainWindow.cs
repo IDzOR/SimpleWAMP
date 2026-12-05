@@ -36,6 +36,7 @@ namespace SimpleWamp.App
         private ContextMenuStrip trayMenu, logs;
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
+        private LauncherSettings queuedSettings;
         private double currentScale = 1.0;
         private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
@@ -155,7 +156,7 @@ namespace SimpleWamp.App
             theme = UiTheme.FromSetting(settings.Theme);
             BackColor = theme.Page;
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
-            view.SettingsApplyRequested += proposed => BeginOperation(() => SaveAsync(proposed));
+            view.SettingsApplyRequested += RequestApplySettings;
             Controls.Add(view);
             view.ShowPage(page);
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
@@ -429,54 +430,93 @@ namespace SimpleWamp.App
             }
         }
 
-        private async Task SaveAsync(LauncherSettings choice)
+        private void RequestApplySettings(LauncherSettings choice)
         {
-            var restart = SettingsRestartPlan.ForSave(folder, settings, choice, apache.HasProcesses, db.HasProcesses,
-                apache.Status() == ServerStatus.Running);
-            var fallback = new List<string>();
+            if (Preview || closing) return;
+            if (!pending.IsCompleted)
+            {
+                queuedSettings = choice;
+                return;
+            }
+            BeginOperation(() => ApplySettingsLoopAsync(choice));
+        }
+
+        private async Task ApplySettingsLoopAsync(LauncherSettings first)
+        {
+            var next = first;
+            while (next != null && !closing)
+            {
+                queuedSettings = null;
+                await ApplyOneSettingChangeAsync(next);
+                next = queuedSettings;
+            }
+        }
+
+        private async Task ApplyOneSettingChangeAsync(LauncherSettings choice)
+        {
+            var runtime = new WindowSettingsRuntime(this);
             try
             {
-                await Both(() => restart.StopApache ? StopCheckedAsync(apache) : Task.CompletedTask,
-                    () => restart.RestartMariaDb ? StopCheckedAsync(db) : Task.CompletedTask);
-                closingToken.Token.ThrowIfCancellationRequested();
-                Configuration.Save(folder, choice, System.Text.Encoding.Default, fallback.Add, phpFolder);
-            }
-            catch
-            {
+                var outcome = await SettingsApplier.ApplyAsync(folder, settings, choice, runtime, closingToken.Token);
                 if (!closing)
-                    await RunSafely(() => Both(() => restart.StopApache && !apache.HasProcesses ? Start(apache) : Task.CompletedTask,
-                        () => restart.RestartMariaDb && !db.HasProcesses ? Start(db) : Task.CompletedTask));
-                throw;
+                {
+                    view.SetSettingsStatus(SettingsStatusKind.Applied, text.Get("Applied"));
+                    foreach (string name in outcome.AnsiFallbacks)
+                    {
+                        var message = text.Format("AnsiTemplate", name);
+                        log.Write("Warning: " + message);
+                        view.ShowNotice(message);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (closing) { }
+            catch (Exception e)
+            {
+                var message = Describe(e);
+                log.Write("Error: " + message);
+                if (!closing)
+                {
+                    view.SyncSettings(settings, text);
+                    view.SetSettingsStatus(SettingsStatusKind.Error, message);
+                }
+            }
+        }
+
+        private sealed class WindowSettingsRuntime : ISettingsRuntime
+        {
+            private readonly MainWindow owner;
+            internal WindowSettingsRuntime(MainWindow owner) => this.owner = owner;
+            public bool ApacheHasProcesses => owner.apache.HasProcesses;
+            public bool MariaDbHasProcesses => owner.db.HasProcesses;
+            public bool ApacheCanReload => owner.apache.Status() == ServerStatus.Running;
+            public Task StopApacheAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.apache);
+            public Task StartApacheAsync(CancellationToken cancel) => owner.apache.StartAsync(cancel);
+            public Task ReloadApacheAsync(CancellationToken cancel) => owner.apache.RestartApacheAsync(cancel);
+            public Task StopMariaDbAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.db);
+            public Task StartMariaDbAsync(CancellationToken cancel) => owner.db.StartAsync(cancel);
+
+            public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback) =>
+                Configuration.Save(owner.folder, choice, System.Text.Encoding.Default, ansiFallback, owner.phpFolder);
+
+            public void CommitLiveSettings(LauncherSettings choice, bool languageChanged)
+            {
+                owner.settings = choice;
+                if (languageChanged) owner.text = Localizer.Load(owner.folder, owner.settings.Language);
+                owner.apache.Reconfigure(owner.settings.ApachePort, owner.text);
+                owner.db.Reconfigure(owner.settings.MariaDbPort, owner.text);
+                if (languageChanged) owner.RebuildMenus();
+                owner.view.SyncSettings(owner.settings, owner.text);
+                owner.ApplyCurrentTheme();
+                owner.RefreshStatus();
             }
 
-            bool languageChanged = settings.Language != choice.Language;
-            settings = choice;
-            if (languageChanged) text = Localizer.Load(folder, settings.Language);
-            apache.Reconfigure(settings.ApachePort, text);
-            db.Reconfigure(settings.MariaDbPort, text);
-            if (languageChanged)
+            public void OnRestarting(SettingsRestartNotice notice)
             {
-                RebuildMenus();
-                view.SyncSettings(settings, text);
-            }
-            else
-            {
-                view.SyncSettings(settings, text);
-                ApplyCurrentTheme();
-            }
-            RefreshStatus();
-            await Both(() => restart.ReloadApache ? apache.RestartApacheAsync(closingToken.Token) :
-                restart.StopApache ? Start(apache) : Task.CompletedTask,
-                () => restart.RestartMariaDb ? Start(db) : Task.CompletedTask);
-            if (!closing)
-            {
-                view.SetSettingsStatus(SettingsStatusKind.Applied, text.Get("Applied"));
-                foreach (string name in fallback)
-                {
-                    var message = text.Format("AnsiTemplate", name);
-                    log.Write("Warning: " + message);
-                    MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                string message = notice == SettingsRestartNotice.Both ? owner.text.Get("RestartingBoth")
+                    : notice == SettingsRestartNotice.Apache ? owner.text.Format("RestartingService", "Apache")
+                    : notice == SettingsRestartNotice.MariaDb ? owner.text.Format("RestartingService", "MariaDB")
+                    : string.Empty;
+                if (message.Length > 0) owner.view.SetSettingsStatus(SettingsStatusKind.Busy, message);
             }
         }
 
@@ -486,7 +526,16 @@ namespace SimpleWamp.App
             pending = RunSafely(action);
             RefreshStatus();
             await pending;
-            if (!closing) RefreshStatus();
+            if (!closing)
+            {
+                RefreshStatus();
+                if (queuedSettings != null)
+                {
+                    var next = queuedSettings;
+                    queuedSettings = null;
+                    BeginOperation(() => ApplySettingsLoopAsync(next));
+                }
+            }
         }
 
         private async Task RunSafely(Func<Task> action)

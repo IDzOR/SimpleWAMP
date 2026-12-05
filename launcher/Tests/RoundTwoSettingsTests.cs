@@ -203,9 +203,11 @@ namespace SimpleWamp.Tests
         [InlineData(true, true, false, false, false, false, false, false)]
         [InlineData(true, true, true, false, false, true, false, false)]
         [InlineData(true, true, false, true, false, false, true, false)]
-        [InlineData(true, true, false, false, true, false, false, true)]
+        [InlineData(true, true, false, false, true, false, true, true)]
         [InlineData(true, true, true, true, true, true, false, true)]
         [InlineData(false, false, true, true, true, false, false, false)]
+        [InlineData(false, true, false, false, true, false, false, true)]
+        [InlineData(true, false, false, false, true, false, true, false)]
         public void RestartPlanOnlyTouchesActiveServersWithRelevantChanges(bool apache, bool db, bool apachePortChanged,
             bool rootChanged, bool dbPortChanged, bool stopApache, bool reloadApache, bool restartDb)
         {

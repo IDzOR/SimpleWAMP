@@ -1,0 +1,243 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using SimpleWamp.Core;
+using Xunit;
+
+namespace SimpleWamp.Tests
+{
+    public class SettingsApplierTests
+    {
+        private const string Pkg = @"C:\SimpleWAMP";
+
+        private sealed class FakeRuntime : ISettingsRuntime
+        {
+            public bool ApacheHasProcesses { get; set; } = true;
+            public bool MariaDbHasProcesses { get; set; } = true;
+            public bool ApacheCanReload { get; set; } = true;
+            public List<string> Trace { get; } = new List<string>();
+            public Exception FailStopApache { get; set; }
+            public Exception FailStopDb { get; set; }
+            public Exception FailSave { get; set; }
+            public Exception FailStartApache { get; set; }
+            public string AnsiFallbackPath { get; set; }
+            public LauncherSettings Committed { get; private set; }
+            public bool CommittedLanguageChanged { get; private set; }
+            public List<SettingsRestartNotice> Notices { get; } = new List<SettingsRestartNotice>();
+
+            public Task StopApacheAsync(CancellationToken cancel)
+            {
+                Trace.Add("stop-apache");
+                if (FailStopApache != null) throw FailStopApache;
+                ApacheHasProcesses = false;
+                return Task.CompletedTask;
+            }
+
+            public Task StartApacheAsync(CancellationToken cancel)
+            {
+                Trace.Add("start-apache");
+                if (FailStartApache != null) throw FailStartApache;
+                ApacheHasProcesses = true;
+                return Task.CompletedTask;
+            }
+
+            public Task ReloadApacheAsync(CancellationToken cancel)
+            {
+                Trace.Add("reload-apache");
+                return Task.CompletedTask;
+            }
+
+            public Task StopMariaDbAsync(CancellationToken cancel)
+            {
+                Trace.Add("stop-db");
+                if (FailStopDb != null) throw FailStopDb;
+                MariaDbHasProcesses = false;
+                return Task.CompletedTask;
+            }
+
+            public Task StartMariaDbAsync(CancellationToken cancel)
+            {
+                Trace.Add("start-db");
+                MariaDbHasProcesses = true;
+                return Task.CompletedTask;
+            }
+
+            public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback)
+            {
+                Trace.Add("save");
+                if (FailSave != null) throw FailSave;
+                if (AnsiFallbackPath != null) ansiFallback?.Invoke(AnsiFallbackPath);
+            }
+
+            public void CommitLiveSettings(LauncherSettings choice, bool languageChanged)
+            {
+                Trace.Add("commit");
+                Committed = choice;
+                CommittedLanguageChanged = languageChanged;
+            }
+
+            public void OnRestarting(SettingsRestartNotice notice) => Notices.Add(notice);
+        }
+
+        [Fact]
+        public async Task UiOnlyChangeWritesConfigAndAppliesLiveWithoutAnyRestart()
+        {
+            var rt = new FakeRuntime { AnsiFallbackPath = "httpd.conf" };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.Theme = "dark";
+            next.Language = "cs";
+            next.CloseToTray = false;
+
+            var outcome = await SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+
+            Assert.Equal(new[] { "save", "commit" }, rt.Trace);
+            Assert.Empty(rt.Notices);
+            Assert.True(outcome.LanguageChanged);
+            Assert.Equal("httpd.conf", Assert.Single(outcome.AnsiFallbacks));
+            Assert.False(outcome.Plan.AnyRestart);
+            Assert.Equal("dark", rt.Committed.Theme);
+        }
+
+        [Fact]
+        public async Task ApachePortChangeStopsSavesCommitsThenStartsApacheOnly()
+        {
+            var rt = new FakeRuntime();
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8181;
+
+            var outcome = await SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+
+            Assert.Equal(new[] { "stop-apache", "save", "commit", "start-apache" }, rt.Trace);
+            Assert.Equal(new[] { SettingsRestartNotice.Apache }, rt.Notices);
+            Assert.True(outcome.Plan.StopApache);
+            Assert.False(outcome.Plan.ReloadApache);
+            Assert.False(outcome.Plan.RestartMariaDb);
+        }
+
+        [Fact]
+        public async Task MariaDbPortChangeRestartsDbAndGracefullyReloadsApachePerDR312()
+        {
+            var rt = new FakeRuntime();
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.MariaDbPort = 3399;
+
+            var outcome = await SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+
+            Assert.Equal("stop-db", rt.Trace[0]);
+            Assert.Equal("save", rt.Trace[1]);
+            Assert.Equal("commit", rt.Trace[2]);
+            Assert.Contains("reload-apache", rt.Trace);
+            Assert.Contains("start-db", rt.Trace);
+            Assert.DoesNotContain("stop-apache", rt.Trace);
+            Assert.Equal(new[] { SettingsRestartNotice.Both }, rt.Notices);
+            Assert.True(outcome.Plan.ReloadApache);
+            Assert.True(outcome.Plan.RestartMariaDb);
+            Assert.False(outcome.Plan.StopApache);
+        }
+
+        [Fact]
+        public async Task MariaDbPortChangeStopsAndStartsBothWhenApacheCannotReload()
+        {
+            var rt = new FakeRuntime { ApacheCanReload = false };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.MariaDbPort = 3399;
+
+            var outcome = await SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+
+            Assert.Contains("stop-apache", rt.Trace);
+            Assert.Contains("stop-db", rt.Trace);
+            Assert.Contains("start-apache", rt.Trace);
+            Assert.Contains("start-db", rt.Trace);
+            Assert.DoesNotContain("reload-apache", rt.Trace);
+            Assert.True(outcome.Plan.StopApache);
+            Assert.True(outcome.Plan.RestartMariaDb);
+        }
+
+        [Fact]
+        public async Task RootChangeReloadsApacheGracefullyWithoutTouchingMariaDb()
+        {
+            var rt = new FakeRuntime();
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.RootDirectory = "{path}/site";
+
+            var outcome = await SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+
+            Assert.Equal(new[] { "save", "commit", "reload-apache" }, rt.Trace);
+            Assert.Equal(new[] { SettingsRestartNotice.Apache }, rt.Notices);
+            Assert.True(outcome.Plan.ReloadApache);
+            Assert.False(outcome.Plan.RestartMariaDb);
+        }
+
+        [Fact]
+        public async Task SaveFailureRollsBackStoppedServersAndDoesNotCommitLiveSettings()
+        {
+            var rt = new FakeRuntime { FailSave = new IOException("disk full") };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8181;
+            next.MariaDbPort = 3399;
+
+            await Assert.ThrowsAsync<IOException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None));
+
+            Assert.Null(rt.Committed);
+            Assert.True(rt.ApacheHasProcesses);
+            Assert.True(rt.MariaDbHasProcesses);
+            Assert.Contains("start-apache", rt.Trace);
+            Assert.Contains("start-db", rt.Trace);
+        }
+
+        [Fact]
+        public async Task StopFailureOnOneServerRollsBackTheOtherStoppedServer()
+        {
+            var rt = new FakeRuntime { FailStopDb = new InvalidOperationException("db stuck") };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8181;
+            next.MariaDbPort = 3399;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None));
+
+            Assert.Null(rt.Committed);
+            Assert.True(rt.ApacheHasProcesses);
+            Assert.Contains("start-apache", rt.Trace);
+            Assert.DoesNotContain("save", rt.Trace);
+        }
+
+        [Fact]
+        public async Task CancelledOperationDoesNotRollBackDuringShutdown()
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var rt = new FakeRuntime();
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8181;
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, cts.Token));
+            Assert.DoesNotContain("start-apache", rt.Trace);
+            Assert.Null(rt.Committed);
+        }
+
+        [Theory]
+        [InlineData(0, 3307)]
+        [InlineData(65536, 3307)]
+        [InlineData(8080, 0)]
+        [InlineData(8080, 8080)]
+        public async Task RejectsInvalidPortsBeforeTouchingRuntime(int apachePort, int dbPort)
+        {
+            var rt = new FakeRuntime();
+            var prev = new LauncherSettings();
+            var next = new LauncherSettings { ApachePort = apachePort, MariaDbPort = dbPort };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None));
+            Assert.Empty(rt.Trace);
+        }
+    }
+}
