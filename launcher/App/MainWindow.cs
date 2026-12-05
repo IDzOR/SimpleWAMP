@@ -6,12 +6,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using SimpleWamp.Core;
 using Microsoft.Win32;
+using SimpleWamp.App.Ui;
+using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
@@ -35,6 +35,7 @@ namespace SimpleWamp.App
         private ContextMenuStrip trayMenu, logs;
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
+        private double currentScale = 1.0;
         private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
         internal int ExitCode { get; private set; }
@@ -56,31 +57,32 @@ namespace SimpleWamp.App
             this.testExit = testExit;
             this.startupWarnings = startupWarnings;
             this.previewScale = previewScale;
+            currentScale = previewScale > 0 ? previewScale : 1.0;
             appIcon = TrayMenu.ReadAppIcon();
             if (!Preview)
             {
-                trayIcons = new[] { TrayMenu.ReadIcon("stopped"), TrayMenu.ReadIcon("running"), TrayMenu.ReadIcon("transition") };
+                trayIcons = new[]
+                {
+                    TrayMenu.ReadIcon(TrayState.Stopped),
+                    TrayMenu.ReadIcon(TrayState.Running),
+                    TrayMenu.ReadIcon(TrayState.Transition)
+                };
                 tray = new NotifyIcon();
                 tray.DoubleClick += (_, __) => ShowWindow();
             }
+
             SuspendLayout();
             Icon = appIcon;
             Text = "SimpleWAMP";
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = Preview ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
             if (Preview)
             {
-                AutoScaleMode = AutoScaleMode.None;
                 Location = new Point(-16000, -16000);
                 ShowInTaskbar = false;
             }
-            else
-            {
-                AutoScaleDimensions = new SizeF(96, 96);
-                AutoScaleMode = AutoScaleMode.Dpi;
-                MinimumSize = new Size(592, 438);
-            }
-            ClientSize = new Size(Px(640), Px(474));
-            RebuildView(Page.General);
+            ClientSize = new Size(Px(LauncherView.LogicalWidth), Px(LauncherView.LogicalHeight));
+            BuildView(Page.General);
             ResumeLayout(true);
             if (!Preview)
             {
@@ -91,15 +93,13 @@ namespace SimpleWamp.App
         }
 
         private bool Preview => previewScale != 0;
-        private int Px(int units) => (int)Math.Round(units * (Preview ? previewScale : 1));
+        private int Px(int units) => (int)Math.Round(units * currentScale);
         protected override bool ShowWithoutActivation => Preview;
 
         internal void Run()
         {
             using (var context = new ApplicationContext())
             {
-                // Application.Run(Form) always shows its main form at startup. Bind the lifetime
-                // to this form after the pump starts, without showing it if starting in the tray.
                 Application.Idle += Start;
                 try { Application.Run(context); }
                 finally { Application.Idle -= Start; }
@@ -122,22 +122,23 @@ namespace SimpleWamp.App
         internal void RenderPages(string directory, int percent)
         {
             TrayMenu.Verify(trayMenu, text);
-            Show(); // Off-screen: WinForms creates all native child handles; no service or tray is started.
-            var size = new Size(Px(640), Px(474));
+            Show(); // Off-screen: WinForms creates native child handles; no service or tray is started.
+            var size = new Size(Px(LauncherView.LogicalWidth), Px(LauncherView.LogicalHeight));
             ClientSize = size;
-            view.SetServer(0, ServerStatus.Running, true, true);
-            view.SetServer(1, ServerStatus.Stopped, false, true);
+            view.Bounds = new Rectangle(Point.Empty, size);
+            view.ApplyLayout(theme, currentScale);
+            view.SetServer(0, ServerStatus.Running, true, true, settings.ApachePort, null);
+            view.SetServer(1, ServerStatus.Stopped, false, true, settings.MariaDbPort, null);
             foreach (Page page in Enum.GetValues(typeof(Page)))
             {
                 view.ShowPage(page);
-                PerformLayout();
-                view.PerformLayout();
+                view.LayoutAll();
                 using (var bitmap = new Bitmap(size.Width, size.Height))
                 {
                     view.DrawToBitmap(bitmap, new Rectangle(Point.Empty, size));
-                    if (bitmap.GetPixel(Px(4), Px(4)).ToArgb() != theme.Sidebar.ToArgb() ||
-                        bitmap.GetPixel(Px(150), Px(4)).ToArgb() != theme.Background.ToArgb())
-                        throw new InvalidDataException("Screenshot does not contain the expected sidebar and page background.");
+                    if (bitmap.GetPixel(Px(4), Px(LauncherView.TopStripLogicalHeight + 8)).ToArgb() != theme.Bar.ToArgb() ||
+                        bitmap.GetPixel(Px(LauncherView.RailLogicalWidth + 6), Px(LauncherView.TopStripLogicalHeight + 4)).ToArgb() != theme.Page.ToArgb())
+                        throw new InvalidDataException("Screenshot does not contain the expected V2 rail and page background.");
                     bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}-{settings.Language}.png"),
                         System.Drawing.Imaging.ImageFormat.Png);
                 }
@@ -145,17 +146,24 @@ namespace SimpleWamp.App
             Hide();
         }
 
-        private void RebuildView(Page page)
+        private void BuildView(Page page)
         {
             SuspendLayout();
-            bool replacingScaledView = view != null && IsHandleCreated;
             if (view != null) { Controls.Remove(view); view.Dispose(); }
             theme = UiTheme.FromSetting(settings.Theme);
-            view = new LauncherView(folder, settings, text, theme, Dispatch, appIcon,
-                previewScale, replacingScaledView ? DeviceDpi / 96.0 : 1);
+            BackColor = theme.Page;
+            view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
+            view.SettingsApplyRequested += proposed => BeginOperation(() => SaveAsync(proposed));
             Controls.Add(view);
             view.ShowPage(page);
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
+            RebuildMenus();
+            lastTrayState = null;
+            ResumeLayout(true);
+        }
+
+        private void RebuildMenus()
+        {
             var previousTray = trayMenu;
             trayMenu = TrayMenu.Create(text, theme, Dispatch);
             if (tray != null) tray.ContextMenuStrip = trayMenu;
@@ -170,8 +178,6 @@ namespace SimpleWamp.App
             AddLog("MariaDbConsole", LogFiles.MariaDbConsole);
             AddLog("LauncherLog", LogFiles.Launcher);
             theme.ApplyMenu(logs);
-            lastTrayState = null;
-            ResumeLayout(true);
 
             void AddLog(string key, string path) => logs.Items.Add(text.Get(key), null, (_, __) => SafeUi(() => OpenLog(path)));
         }
@@ -194,7 +200,6 @@ namespace SimpleWamp.App
 
         private void QueueSystemThemeRefresh()
         {
-            // SystemEvents may run on another thread. Read the registry afresh on the UI thread.
             if (!IsHandleCreated || IsDisposed) return;
             try
             {
@@ -211,6 +216,7 @@ namespace SimpleWamp.App
             var updated = UiTheme.FromSetting(settings.Theme);
             if (theme.Dark == updated.Dark) return;
             theme = updated;
+            BackColor = theme.Page;
             view.ApplyTheme(theme);
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
             theme.ApplyMenu(trayMenu);
@@ -222,7 +228,7 @@ namespace SimpleWamp.App
         {
             var ui = SynchronizationContext.Current;
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-            ApplyCurrentTheme(); // Catch a change between initial construction and handle creation.
+            ApplyCurrentTheme();
             activationWait = Watch(ui, activation, () =>
             {
                 log.Write("Activation UI callback entered");
@@ -242,7 +248,6 @@ namespace SimpleWamp.App
                 }
                 finally
                 {
-                    // A missing PHP alias is advisory: never gate auto-start on dismissing this dialog.
                     if (!closing && phpWarning != null)
                         MessageBox.Show(Visible ? this : null, phpWarning, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
@@ -276,18 +281,15 @@ namespace SimpleWamp.App
             Show();
             var hwnd = Handle;
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            // Restore the native window even if WinForms' managed state is out of sync.
             if (IsIconic(hwnd)) NativeShowWindow(hwnd, 9); // SW_RESTORE
             else if (!IsWindowVisible(hwnd)) NativeShowWindow(hwnd, 5); // SW_SHOW
-            Activate(); // Foreground focus is best-effort; visibility does not depend on it.
+            Activate();
         }
 
         [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr hwnd);
-
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hwnd);
-
         [DllImport("user32.dll", EntryPoint = "ShowWindow")]
         private static extern bool NativeShowWindow(IntPtr hwnd, int command);
 
@@ -305,18 +307,13 @@ namespace SimpleWamp.App
                     case "ToggleDb": BeginOperation(() => ToggleAsync(db)); break;
                     case "StartAll": BeginOperation(StartBothAsync); break;
                     case "StopAll": BeginOperation(() => Both(() => StopCheckedAsync(apache), () => StopCheckedAsync(db))); break;
-                    case "Save":
-                        view.ClearSaved();
-                        if (view.TryReadSettings(out var chosen, out var error)) BeginOperation(() => SaveAsync(chosen));
-                        else Report(error);
-                        break;
                     case "OpenLocalhost": OpenWithShell(Localhost); break;
                     case "PhpMyAdmin": OpenWithShell(Localhost + "phpmyadmin/"); break;
                     case "OpenRoot": OpenWithShell(Configuration.ResolveRoot(folder, settings.RootDirectory)); break;
                     case "GitHub": OpenWithShell("https://github.com/IDzOR/SimpleWAMP"); break;
                     case "Logs":
-                        var button = view.Controls.Find("Logs", true).Single();
-                        logs.Show(button, new Point(0, button.Height));
+                        var anchor = view.LogsAnchor;
+                        logs.Show(anchor, new Point(0, anchor.Height));
                         break;
                     case "Show": ShowWindow(); break;
                     case "Exit": Exit(); break;
@@ -357,7 +354,7 @@ namespace SimpleWamp.App
                 await Both(() => restart.StopApache ? StopCheckedAsync(apache) : Task.CompletedTask,
                     () => restart.RestartMariaDb ? StopCheckedAsync(db) : Task.CompletedTask);
                 closingToken.Token.ThrowIfCancellationRequested();
-                Configuration.Save(folder, choice, Encoding.Default, fallback.Add, phpFolder);
+                Configuration.Save(folder, choice, System.Text.Encoding.Default, fallback.Add, phpFolder);
             }
             catch
             {
@@ -372,10 +369,14 @@ namespace SimpleWamp.App
             if (languageChanged) text = Localizer.Load(folder, settings.Language);
             apache.Reconfigure(settings.ApachePort, text);
             db.Reconfigure(settings.MariaDbPort, text);
-            if (languageChanged) RebuildView(view.CurrentPage);
+            if (languageChanged)
+            {
+                RebuildMenus();
+                view.SyncSettings(settings, text);
+            }
             else
             {
-                view.ShowStoredRoot(settings.RootDirectory);
+                view.SyncSettings(settings, text);
                 ApplyCurrentTheme();
             }
             RefreshStatus();
@@ -384,7 +385,7 @@ namespace SimpleWamp.App
                 () => restart.RestartMariaDb ? Start(db) : Task.CompletedTask);
             if (!closing)
             {
-                view.ShowSaved();
+                view.SetSettingsStatus(SettingsStatusKind.Applied, text.Get("Applied"));
                 foreach (string name in fallback)
                 {
                     var message = text.Format("AnsiTemplate", name);
@@ -405,7 +406,7 @@ namespace SimpleWamp.App
 
         private async Task RunSafely(Func<Task> action)
         {
-            await Task.Yield(); // Assign pending before an operation can display a modal dialog.
+            await Task.Yield();
             try
             {
                 var running = action();
@@ -432,8 +433,8 @@ namespace SimpleWamp.App
                 var sql = db.Status();
                 var hasApache = apache.HasProcesses;
                 var hasDb = db.HasProcesses;
-                view.SetServer(0, web, hasApache, active);
-                view.SetServer(1, sql, hasDb, active);
+                view.SetServer(0, web, hasApache, active, settings.ApachePort, null);
+                view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, null);
                 view.SetBusy(!active);
                 trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
                 trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);

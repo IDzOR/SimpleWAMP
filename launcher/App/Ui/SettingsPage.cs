@@ -1,0 +1,484 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Windows.Forms;
+using SimpleWamp.Core;
+
+namespace SimpleWamp.App.Ui
+{
+    internal enum SettingsStatusKind { None, Applied, Valid, Error, Busy }
+
+    // V2 Settings page: 2 columns (Ports + Appearance left, Behavior right), Web root full-width bottom, right-aligned status line.
+    // No Save button: switches and selects apply immediately; ports and root apply on Enter or blur when valid.
+    internal sealed class SettingsPage : Panel
+    {
+        private static readonly string[] ThemeValues = { "system", "light", "dark" };
+        private readonly List<string> languages = new List<string> { "en", "cs" };
+        private readonly string folder;
+        private readonly FieldBox apachePortBox, mariaDbPortBox, rootBox;
+        private readonly FlatButton browseButton;
+        private readonly FlatCombo themeCombo, languageCombo;
+        private readonly ToggleSwitch browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch;
+        private UiTheme theme;
+        private double scale = 1.0;
+        private Font sectionFont, labelFont, statusFont;
+        private Localizer text;
+        private LauncherSettings committed;
+        private bool syncing;
+        private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect, statusRect;
+        private SettingsStatusKind statusKind = SettingsStatusKind.None;
+        private string statusText = string.Empty;
+
+        internal event Action<LauncherSettings> ApplyRequested;
+
+        internal SettingsPage(string folder, LauncherSettings initial, Localizer localizer)
+        {
+            this.folder = folder;
+            committed = initial.Clone();
+            text = localizer;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+
+            apachePortBox = MakeField("ApachePort", 5);
+            mariaDbPortBox = MakeField("MariaDbPort", 5);
+            rootBox = MakeField("DocumentRoot", 0);
+            browseButton = new FlatButton { Name = "Browse", Kind = FlatButtonKind.Default };
+            browseButton.Click += (_, __) => BrowseFolder();
+
+            themeCombo = new FlatCombo { Name = "ThemeSelect" };
+            languageCombo = new FlatCombo { Name = "LanguageSelect" };
+            themeCombo.SelectedIndexChanged += (_, __) => OnImmediateOptionChanged();
+            languageCombo.SelectedIndexChanged += (_, __) => OnImmediateOptionChanged();
+
+            browserSwitch = MakeSwitch("OpenBrowser");
+            minimizedSwitch = MakeSwitch("StartMinimized", divider: true);
+            closeToTraySwitch = MakeSwitch("CloseToTray", divider: true);
+            autoStartSwitch = MakeSwitch("AutoStart", divider: true);
+
+            apachePortBox.Input.TextChanged += (_, __) => OnPortTextChanged(isApache: true);
+            mariaDbPortBox.Input.TextChanged += (_, __) => OnPortTextChanged(isApache: false);
+            rootBox.Input.TextChanged += (_, __) => OnRootTextChanged();
+            apachePortBox.CommitRequested += (_, __) => CommitPort(isApache: true);
+            mariaDbPortBox.CommitRequested += (_, __) => CommitPort(isApache: false);
+            rootBox.CommitRequested += (_, __) => CommitRoot();
+
+            Controls.AddRange(new Control[]
+            {
+                apachePortBox, mariaDbPortBox, rootBox, browseButton,
+                themeCombo, languageCombo,
+                browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch
+            });
+
+            SyncFromSettings(initial, localizer);
+        }
+
+        private FieldBox MakeField(string name, int maxLength)
+        {
+            var box = new FieldBox { Name = name + "Box", Text = name };
+            box.Input.Name = name;
+            if (maxLength > 0) box.Input.MaxLength = maxLength;
+            return box;
+        }
+
+        private ToggleSwitch MakeSwitch(string name, bool divider = false)
+        {
+            var sw = new ToggleSwitch { Name = name, ShowTopDivider = divider };
+            sw.CheckedChanged += (_, __) => OnImmediateOptionChanged();
+            return sw;
+        }
+
+        internal void SyncFromSettings(LauncherSettings settings, Localizer localizer)
+        {
+            syncing = true;
+            try
+            {
+                committed = settings.Clone();
+                text = localizer;
+                apachePortBox.Value = settings.ApachePort.ToString(CultureInfo.InvariantCulture);
+                mariaDbPortBox.Value = settings.MariaDbPort.ToString(CultureInfo.InvariantCulture);
+                rootBox.Value = settings.RootDirectory;
+                apachePortBox.State = FieldState.Normal;
+                mariaDbPortBox.State = FieldState.Normal;
+                rootBox.State = FieldState.Normal;
+                apachePortBox.Input.AccessibleName = text.Get("ApachePort");
+                mariaDbPortBox.Input.AccessibleName = text.Get("MySqlPort");
+                rootBox.Input.AccessibleName = text.Get("DocumentRoot");
+                browseButton.Text = browseButton.AccessibleName = text.Get("Browse");
+
+                languages.Clear();
+                languages.Add("en");
+                languages.Add("cs");
+                languageCombo.Items.Clear();
+                languageCombo.Items.Add("English");
+                languageCombo.Items.Add("Čeština");
+                if (!languages.Contains(settings.Language))
+                {
+                    languages.Add(settings.Language);
+                    languageCombo.Items.Add(settings.Language);
+                }
+                languageCombo.SelectedIndex = Math.Max(0, languages.IndexOf(settings.Language));
+                languageCombo.AccessibleName = text.Get("Language");
+
+                themeCombo.Items.Clear();
+                themeCombo.Items.Add(text.Get("SystemTheme"));
+                themeCombo.Items.Add(text.Get("LightTheme"));
+                themeCombo.Items.Add(text.Get("DarkTheme"));
+                themeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeValues, settings.Theme));
+                themeCombo.AccessibleName = text.Get("Theme");
+
+                browserSwitch.Text = browserSwitch.AccessibleName = text.Get("OpenBrowserShort");
+                minimizedSwitch.Text = minimizedSwitch.AccessibleName = text.Get("StartMinimizedShort");
+                closeToTraySwitch.Text = closeToTraySwitch.AccessibleName = text.Get("CloseToTrayShort");
+                autoStartSwitch.Text = autoStartSwitch.AccessibleName = text.Get("AutoStartShort");
+                browserSwitch.Checked = settings.OpenBrowser;
+                minimizedSwitch.Checked = settings.StartMinimized;
+                closeToTraySwitch.Checked = settings.CloseToTray;
+                autoStartSwitch.Checked = settings.AutoStart;
+            }
+            finally { syncing = false; }
+            Invalidate();
+        }
+
+        internal void FocusPort(int serverIndex)
+        {
+            if (serverIndex == 0) apachePortBox.FocusAndSelect();
+            else mariaDbPortBox.FocusAndSelect();
+        }
+
+        internal void SetStatus(SettingsStatusKind kind, string message)
+        {
+            statusKind = kind;
+            statusText = message ?? string.Empty;
+            Invalidate(statusRect.IsEmpty ? ClientRectangle : statusRect);
+        }
+
+        internal void SetBusy(bool busy)
+        {
+            apachePortBox.Input.ReadOnly = busy;
+            mariaDbPortBox.Input.ReadOnly = busy;
+            rootBox.Input.ReadOnly = busy;
+            browseButton.Enabled = !busy;
+            themeCombo.Enabled = !busy;
+            languageCombo.Enabled = !busy;
+            browserSwitch.Enabled = !busy;
+            minimizedSwitch.Enabled = !busy;
+            closeToTraySwitch.Enabled = !busy;
+            autoStartSwitch.Enabled = !busy;
+        }
+
+        internal void ApplyLayout(UiTheme palette, double uiScale, Localizer localizer)
+        {
+            theme = palette;
+            scale = uiScale;
+            text = localizer;
+            BackColor = theme.Page;
+            sectionFont?.Dispose();
+            labelFont?.Dispose();
+            statusFont?.Dispose();
+            sectionFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
+            labelFont = DrawHelpers.MakeFont(12f, scale, FontStyle.Regular);
+            statusFont = DrawHelpers.MakeFont(11f, scale, FontStyle.Bold);
+            LayoutChildren();
+            Invalidate();
+        }
+
+        private void LayoutChildren()
+        {
+            if (theme == null) return;
+            int padX = DrawHelpers.Px(12, scale);
+            int padY = DrawHelpers.Px(10, scale);
+            int gap = DrawHelpers.Px(8, scale);
+            int innerW = Math.Max(220, Width - padX * 2);
+            int leftW = (int)Math.Round((innerW - gap) / 2.3); // V2 ratio: 1fr : 1.3fr
+            int rightW = innerW - gap - leftW;
+            int rightX = padX + leftW + gap;
+
+            int cardPadX = DrawHelpers.Px(10, scale);
+            int cardPadY = DrawHelpers.Px(7, scale);
+            int labH = DrawHelpers.Px(16, scale);
+            int ctlH = DrawHelpers.Px(26, scale);
+            int rowGap = DrawHelpers.Px(5, scale);
+            int smallCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + rowGap + ctlH + cardPadY;
+
+            portsCardRect = new Rectangle(padX, padY, leftW, smallCardH);
+            lookCardRect = new Rectangle(padX, portsCardRect.Bottom + gap, leftW, smallCardH);
+            behavCardRect = new Rectangle(rightX, padY, rightW, lookCardRect.Bottom - padY);
+
+            int rootCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + cardPadY;
+            rootCardRect = new Rectangle(padX, lookCardRect.Bottom + gap, innerW, rootCardH);
+            statusRect = new Rectangle(padX, rootCardRect.Bottom + DrawHelpers.Px(4, scale), innerW, DrawHelpers.Px(20, scale));
+
+            // Ports controls (stacked).
+            int portLabelW = DrawHelpers.Px(64, scale);
+            int portFieldW = Math.Min(DrawHelpers.Px(86, scale), Math.Max(DrawHelpers.Px(54, scale), leftW - cardPadX * 2 - portLabelW - DrawHelpers.Px(4, scale)));
+            int p1Y = portsCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            apachePortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y, portFieldW, ctlH);
+            mariaDbPortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y + ctlH + rowGap, portFieldW, ctlH);
+            apachePortBox.ApplyStyle(theme, scale);
+            mariaDbPortBox.ApplyStyle(theme, scale);
+
+            // Appearance selects.
+            int lookLabelW = DrawHelpers.Px(56, scale);
+            int comboX = lookCardRect.X + cardPadX + lookLabelW;
+            int comboW = Math.Max(DrawHelpers.Px(60, scale), lookCardRect.Right - cardPadX - comboX);
+            int l1Y = lookCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            themeCombo.Bounds = new Rectangle(comboX, l1Y, comboW, ctlH);
+            languageCombo.Bounds = new Rectangle(comboX, l1Y + ctlH + rowGap, comboW, ctlH);
+            themeCombo.ApplyStyle(theme, scale);
+            languageCombo.ApplyStyle(theme, scale);
+
+            // Behavior switches (4 equal rows).
+            int swTop = behavCardRect.Y + cardPadY + labH + DrawHelpers.Px(2, scale);
+            int swAvail = behavCardRect.Bottom - cardPadY - swTop;
+            int swH = Math.Max(DrawHelpers.Px(26, scale), swAvail / 4);
+            var switches = new[] { browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch };
+            for (int i = 0; i < switches.Length; i++)
+            {
+                switches[i].Bounds = new Rectangle(behavCardRect.X + cardPadX, swTop + i * swH, behavCardRect.Width - cardPadX * 2, swH);
+                switches[i].ApplyStyle(theme, scale);
+            }
+
+            // Document root field + Browse button.
+            int browseW = DrawHelpers.Px(92, scale);
+            int rY = rootCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            int rootW = Math.Max(DrawHelpers.Px(100, scale), rootCardRect.Width - cardPadX * 2 - browseW - DrawHelpers.Px(6, scale));
+            rootBox.Bounds = new Rectangle(rootCardRect.X + cardPadX, rY, rootW, ctlH);
+            browseButton.Bounds = new Rectangle(rootBox.Right + DrawHelpers.Px(6, scale), rY, browseW, ctlH);
+            rootBox.ApplyStyle(theme, scale);
+            browseButton.ApplyStyle(theme, scale);
+        }
+
+        private void OnImmediateOptionChanged()
+        {
+            if (syncing) return;
+            if (themeCombo.SelectedIndex < 0 || languageCombo.SelectedIndex < 0) return;
+            var next = committed.Clone();
+            next.Theme = ThemeValues[themeCombo.SelectedIndex];
+            next.Language = languages[languageCombo.SelectedIndex];
+            next.OpenBrowser = browserSwitch.Checked;
+            next.StartMinimized = minimizedSwitch.Checked;
+            next.CloseToTray = closeToTraySwitch.Checked;
+            next.AutoStart = autoStartSwitch.Checked;
+            if (SameSettings(committed, next)) return;
+            committed = next.Clone();
+            ApplyRequested?.Invoke(next);
+        }
+
+        private void OnPortTextChanged(bool isApache)
+        {
+            if (syncing) return;
+            var box = isApache ? apachePortBox : mariaDbPortBox;
+            int other = isApache ? committed.MariaDbPort : committed.ApachePort;
+            string otherName = isApache ? "MariaDB" : "Apache";
+            string error = ValidateSinglePort(box.Value, other, otherName, out int port);
+            if (error != null)
+            {
+                box.State = FieldState.Invalid;
+                SetStatus(SettingsStatusKind.Error, error);
+                return;
+            }
+            int current = isApache ? committed.ApachePort : committed.MariaDbPort;
+            if (port != current)
+            {
+                box.State = FieldState.Valid;
+                SetStatus(SettingsStatusKind.Valid, text.Get("ValidChange"));
+            }
+            else
+            {
+                box.State = FieldState.Normal;
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                    SetStatus(SettingsStatusKind.None, string.Empty);
+            }
+        }
+
+        private void CommitPort(bool isApache)
+        {
+            if (syncing) return;
+            var box = isApache ? apachePortBox : mariaDbPortBox;
+            int other = isApache ? committed.MariaDbPort : committed.ApachePort;
+            string otherName = isApache ? "MariaDB" : "Apache";
+            string error = ValidateSinglePort(box.Value, other, otherName, out int port);
+            if (error != null)
+            {
+                box.State = FieldState.Invalid;
+                SetStatus(SettingsStatusKind.Error, error);
+                return;
+            }
+            box.State = FieldState.Normal;
+            int current = isApache ? committed.ApachePort : committed.MariaDbPort;
+            if (port == current)
+            {
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                    SetStatus(SettingsStatusKind.None, string.Empty);
+                return;
+            }
+            syncing = true;
+            box.Value = port.ToString(CultureInfo.InvariantCulture);
+            syncing = false;
+            var next = committed.Clone();
+            if (isApache) next.ApachePort = port;
+            else next.MariaDbPort = port;
+            committed = next.Clone();
+            ApplyRequested?.Invoke(next);
+        }
+
+        private void OnRootTextChanged()
+        {
+            if (syncing) return;
+            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value.Trim(), out string stored))
+            {
+                rootBox.State = FieldState.Invalid;
+                SetStatus(SettingsStatusKind.Error, text.Get("InvalidRoot"));
+                return;
+            }
+            if (!string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
+            {
+                rootBox.State = FieldState.Valid;
+                SetStatus(SettingsStatusKind.Valid, text.Get("ValidChange"));
+            }
+            else
+            {
+                rootBox.State = FieldState.Normal;
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                    SetStatus(SettingsStatusKind.None, string.Empty);
+            }
+        }
+
+        private void CommitRoot()
+        {
+            if (syncing) return;
+            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value.Trim(), out string stored))
+            {
+                rootBox.State = FieldState.Invalid;
+                SetStatus(SettingsStatusKind.Error, text.Get("InvalidRoot"));
+                return;
+            }
+            rootBox.State = FieldState.Normal;
+            if (string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
+            {
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                    SetStatus(SettingsStatusKind.None, string.Empty);
+                return;
+            }
+            syncing = true;
+            rootBox.Value = stored;
+            syncing = false;
+            var next = committed.Clone();
+            next.RootDirectory = stored;
+            committed = next.Clone();
+            ApplyRequested?.Invoke(next);
+        }
+
+        private void BrowseFolder()
+        {
+            using (var picker = new FolderBrowserDialog
+            {
+                Description = text.Get("DocumentRoot"),
+                SelectedPath = Configuration.ResolveRoot(folder, rootBox.Value)
+            })
+            {
+                if (picker.ShowDialog(FindForm()) == DialogResult.OK)
+                {
+                    rootBox.Value = Configuration.StoreRoot(folder, picker.SelectedPath);
+                    CommitRoot();
+                }
+            }
+        }
+
+        private string ValidateSinglePort(string raw, int otherPort, string otherName, out int port)
+        {
+            port = 0;
+            var trimmed = (raw ?? string.Empty).Trim();
+            if (!int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port < 1 || port > 65535)
+                return text.Get("PortRangeShort");
+            if (port == otherPort)
+                return text.Format("PortDuplicate", otherName);
+            return null;
+        }
+
+        private static bool SameSettings(LauncherSettings a, LauncherSettings b) =>
+            a.ApachePort == b.ApachePort && a.MariaDbPort == b.MariaDbPort &&
+            string.Equals(a.RootDirectory, b.RootDirectory, StringComparison.Ordinal) &&
+            a.Language == b.Language && a.Theme == b.Theme &&
+            a.OpenBrowser == b.OpenBrowser && a.StartMinimized == b.StartMinimized &&
+            a.CloseToTray == b.CloseToTray && a.AutoStart == b.AutoStart;
+
+        protected override void OnResize(EventArgs eventargs)
+        {
+            base.OnResize(eventargs);
+            if (theme != null) LayoutChildren();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (theme == null || text == null || sectionFont == null) return;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            float r = DrawHelpers.Px(8, scale);
+            float bw = Math.Max(1f, (float)Math.Round(scale));
+            int cardPadX = DrawHelpers.Px(10, scale);
+            int cardPadY = DrawHelpers.Px(7, scale);
+            int labH = DrawHelpers.Px(16, scale);
+
+            DrawCard(portsCardRect, text.Get("Ports"));
+            DrawCard(lookCardRect, text.Get("Appearance"));
+            DrawCard(behavCardRect, text.Get("Behavior"));
+            DrawCard(rootCardRect, text.Get("WebRoot"));
+
+            // Field labels inside Ports & Appearance cards.
+            DrawRowLabel(portsCardRect.X + cardPadX, apachePortBox.Top, apachePortBox.Left - portsCardRect.X - cardPadX, apachePortBox.Height, "Apache");
+            DrawRowLabel(portsCardRect.X + cardPadX, mariaDbPortBox.Top, mariaDbPortBox.Left - portsCardRect.X - cardPadX, mariaDbPortBox.Height, "MariaDB");
+            DrawRowLabel(lookCardRect.X + cardPadX, themeCombo.Top, themeCombo.Left - lookCardRect.X - cardPadX, themeCombo.Height, text.Get("Theme"));
+            DrawRowLabel(lookCardRect.X + cardPadX, languageCombo.Top, languageCombo.Left - lookCardRect.X - cardPadX, languageCombo.Height, text.Get("Language"));
+
+            // Right-aligned status line.
+            if (statusKind != SettingsStatusKind.None && !string.IsNullOrEmpty(statusText))
+            {
+                Color fg = statusKind == SettingsStatusKind.Error ? theme.Red
+                    : statusKind == SettingsStatusKind.Busy ? theme.Muted
+                    : theme.Green;
+                var activeFont = statusKind == SettingsStatusKind.Busy ? labelFont : statusFont;
+                var measured = TextRenderer.MeasureText(statusText, activeFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                int textW = Math.Min(measured.Width + 2, statusRect.Width);
+                int textX = statusRect.Right - textW;
+                TextRenderer.DrawText(g, statusText, activeFont, new Rectangle(textX, statusRect.Y, textW, statusRect.Height), fg,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                if (statusKind == SettingsStatusKind.Applied || statusKind == SettingsStatusKind.Valid)
+                {
+                    int icoSz = DrawHelpers.Px(13, scale);
+                    int icoX = textX - icoSz - DrawHelpers.Px(4, scale);
+                    if (icoX >= statusRect.X)
+                        SvgIcons.Draw(g, UiIcon.Check, new RectangleF(icoX, statusRect.Y + (statusRect.Height - icoSz) / 2f, icoSz, icoSz), fg, 2f);
+                }
+            }
+
+            void DrawCard(Rectangle rect, string heading)
+            {
+                DrawHelpers.FillAndDrawRounded(g, rect, r, theme.Card, theme.Border, bw);
+                TextRenderer.DrawText(g, heading, sectionFont,
+                    new Rectangle(rect.X + cardPadX, rect.Y + cardPadY, Math.Max(20, rect.Width - cardPadX * 2), labH),
+                    theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+
+            void DrawRowLabel(int x, int y, int w, int h, string caption)
+            {
+                TextRenderer.DrawText(g, caption, labelFont, new Rectangle(x, y, Math.Max(10, w - 4), h), theme.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                sectionFont?.Dispose();
+                labelFont?.Dispose();
+                statusFont?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

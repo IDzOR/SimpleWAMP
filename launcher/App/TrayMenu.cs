@@ -40,23 +40,14 @@ namespace SimpleWamp.App
                 StateOf(ServerStatus.Restarting, ServerStatus.Running) != TrayState.Transition ||
                 StateOf(ServerStatus.Running, ServerStatus.Unresponsive) != TrayState.Transition)
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
-            foreach (var name in new[] { "running", "stopped", "transition" })
-                using (ReadIcon(name)) { }
+            foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
+                foreach (int sz in new[] { 16, 20, 24, 32 })
+                    using (BrandIcons.CreateTrayIcon(state, sz)) { }
         }
 
-        internal static Icon ReadAppIcon()
-        {
-            // Load the full ICO; WinForms can select its own large and small frames.
-            using (var stream = OpenIcon("app")) return new Icon(stream);
-        }
+        internal static Icon ReadAppIcon() => BrandIcons.CreateMultiSizeAppIcon();
 
-        internal static Icon ReadIcon(string name)
-        {
-            using (var stream = OpenIcon(name)) return new Icon(stream, SystemInformation.SmallIconSize);
-        }
-
-        private static Stream OpenIcon(string name) =>
-            typeof(TrayMenu).Assembly.GetManifestResourceStream("SimpleWamp.Artwork." + name + ".ico");
+        internal static Icon ReadIcon(TrayState state) => BrandIcons.CreateTrayIcon(state, Math.Max(16, SystemInformation.SmallIconSize.Width));
 
         internal static TrayState StateOf(ServerStatus apache, ServerStatus db) =>
             IsTransition(apache) || IsTransition(db) ? TrayState.Transition :

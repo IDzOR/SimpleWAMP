@@ -17,6 +17,19 @@ namespace SimpleWamp.Core
         public bool CloseToTray { get; set; } = true;
         public string Theme { get; set; } = "system";
 
+        public LauncherSettings Clone() => new LauncherSettings
+        {
+            ApachePort = ApachePort,
+            MariaDbPort = MariaDbPort,
+            RootDirectory = RootDirectory,
+            Language = Language,
+            AutoStart = AutoStart,
+            OpenBrowser = OpenBrowser,
+            StartMinimized = StartMinimized,
+            CloseToTray = CloseToTray,
+            Theme = Theme
+        };
+
         public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null, string uiLanguage = null,
             Action<string> fallback = null)
         {
