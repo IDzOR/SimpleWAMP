@@ -20,7 +20,7 @@ Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd
 - **Na co nikdy nesahat:** `mysql/data/` (vaše databáze), `root/` (vaše weby), `settings/` (šablony a `simplewamp.ini`) a `logs/`.
 - **Kompatibilita větví:** držte stejnou hlavní/vedlejší větev — Apache **2.4.x** (x64), PHP **8.4.x Thread Safe (TS) x64** včetně odpovídajícího `php8apache2_4.dll`, MariaDB **11.4.x** (x64) a phpMyAdmin **5.2.x**. Jiná větev může vyžadovat úpravu šablon v `settings/`.
 - **MariaDB nelze downgradovat:** formát datového adresáře `mysql/data/` je dopředný. Před každou aktualizací MariaDB si zazálohujte `mysql/data/` nebo udělejte SQL dump (`mariadb-dump`).
-- **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17) vyžadují přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy — při chybě načtení DLL aktualizujte i app-local `vcruntime140*.dll` / `msvcp140.dll`.
+- **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17) můžou vyžadovat přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy. Při chybě načtení DLL aktualizujte i knihovny Microsoft Visual C++ (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) ve třech složkách: `apache2\bin\`, `php\` a `mysql\bin\`.
 - **Když něco selže:** zkontrolujte `logs/simplewamp.log`, `logs/apache-console.log`, `logs/mariadb-console.log`, `apache2/logs/error.log`, `apache2/logs/php_error.log` a `mysql/data/mysql_error.log`, případně spusťte `SimpleWAMP.exe --selftest`.
 
 ### Oznamovací oblast (tray)
