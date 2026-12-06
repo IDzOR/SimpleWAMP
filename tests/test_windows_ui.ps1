@@ -636,7 +636,53 @@ if ($hadPreference) {
 }
 $oldTestDpi = $env:SIMPLEWAMP_TEST_DPI
 $failures = [Collections.Generic.List[string]]::new()
-$expectedPngs = [Collections.Generic.List[string]]::new()
+# Shared scenario matrix; the inventory does not depend on which saves ran.
+$themes = 'light','dark'
+$languages = 'en','cs'
+$pageDpis = 100,125,150,200
+$aboutDpis = 100,150,200
+$stateDpis = 100,150
+$notice200Cases = @(@{ Theme = 'light'; Lang = 'cs' }, @{ Theme = 'dark'; Lang = 'en' })
+$afterApplyPng = 'after-apply-light-100-en.png'
+
+function Get-ExpectedRealWindowPngs {
+    $stateKinds = 'notice','notice-settings','status-applied','conflict','focus',
+        'invalid-port','reverted-port','reverted-root','status-error','status-restarting'
+    foreach ($theme in $themes) {
+        foreach ($lang in $languages) {
+            foreach ($dpi in $pageDpis) {
+                $tag = "$theme-$dpi-$lang"
+                "first-start-$tag.png"
+                "settings-$tag.png"
+                if ($dpi -in $aboutDpis) { "about-$tag.png" }
+                if ($lang -eq 'en' -and $dpi -eq 100) { "dropdown-$tag.png" }
+            }
+            foreach ($dpi in $stateDpis) {
+                $tag = "$theme-$dpi-$lang"
+                foreach ($kind in $stateKinds) { "state-$kind-$tag.png" }
+                if ($lang -eq 'en' -and $dpi -eq 100) { "state-status-cleared-$tag.png" }
+            }
+        }
+    }
+    $afterApplyPng
+    foreach ($spec in $notice200Cases) { "state-notice-settings-$($spec.Theme)-200-$($spec.Lang).png" }
+}
+
+function Assert-RealWindowPngInventory([string] $Directory) {
+    $wanted = @(Get-ExpectedRealWindowPngs)
+    $actual = @(Get-ChildItem -LiteralPath $Directory -Filter '*.png' -File | ForEach-Object { $_.Name })
+    $missing = @($wanted | Where-Object { $_ -cnotin $actual } | Sort-Object)
+    $unexpected = @($actual | Where-Object { $_ -cnotin $wanted } | Sort-Object)
+    if ($missing.Count -or $unexpected.Count -or $actual.Count -ne $wanted.Count) {
+        throw "Expected $($wanted.Count) real-window PNGs, got $($actual.Count). Missing: [$($missing -join ', ')]. Unexpected: [$($unexpected -join ', ')]."
+    }
+    $breakdown = foreach ($group in 'first-start','Settings','About','dropdown','after-apply','state') {
+        $count = @($wanted | Where-Object { $_ -like "$group-*" }).Count
+        $label = if ($group -eq 'state') { 'states' } else { $group }
+        "$count $label"
+    }
+    Write-Host "PASS: captured and verified all $($actual.Count) real-window PNGs ($($breakdown -join ' + '))"
+}
 try {
     # Part A: Real-window first-start evidence across DPI 100/125/150/200 x light/dark x en/cs + non-blank card verification.
     $matrixDest = Join-Path $WorkDirectory 'real-matrix'
@@ -646,12 +692,12 @@ try {
     $matrixLegacy = Join-Path $matrixFolder 'settings/usbwebserver.ini'
     $matrixLog = Join-Path $matrixFolder 'logs/simplewamp.log'
 
-    foreach ($theme in 'light','dark') {
+    foreach ($theme in $themes) {
         $isDark = $theme -eq 'dark'
         $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
-        foreach ($lang in 'en','cs') {
+        foreach ($lang in $languages) {
             $legacyLang = if ($lang -eq 'cs') { 'Czech' } else { 'English' }
-            foreach ($dpi in 100,125,150,200) {
+            foreach ($dpi in $pageDpis) {
                 $tag = "$theme-$dpi-$lang"
                 $exitId = [Guid]::NewGuid().ToString('N')
                 $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
@@ -680,7 +726,6 @@ try {
                     }
                     $outFile = Join-Path $OutputDirectory "first-start-$tag.png"
                     Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards
-                    $expectedPngs.Add([IO.Path]::GetFileName($outFile))
 
                     $settingsNav = Get-UiLabel $lang 'Settings'
                     $closeSwitch = Get-UiLabel $lang 'CloseToTray'
@@ -690,19 +735,16 @@ try {
                     Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
                     $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
                     Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
                     if ($lang -eq 'en' -and $dpi -eq 100) {
                         $comboFile = Join-Path $OutputDirectory "dropdown-$tag.png"
                         Save-OpenComboPng $hwnd $comboFile $isDark
-                        $expectedPngs.Add([IO.Path]::GetFileName($comboFile))
                     }
 
-                    if ($dpi -eq 100 -or $dpi -eq 150 -or $dpi -eq 200) {
+                    if ($dpi -in $aboutDpis) {
                         Invoke-Button $hwnd $aboutNav
                         Wait-Until "About page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'GitHub', $true) -ne [IntPtr]::Zero }
                         $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
                         Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark
-                        $expectedPngs.Add([IO.Path]::GetFileName($aboutFile))
                     }
 
                     $overflows = @(Select-String -LiteralPath $matrixLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
@@ -883,9 +925,8 @@ echo json_encode($out);
 
         Invoke-Button $hwnd 'Overview'
         Wait-Until 'the Overview page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
-        $afterFile = Join-Path $OutputDirectory 'after-apply-light-100-en.png'
+        $afterFile = Join-Path $OutputDirectory $afterApplyPng
         Save-WindowPng $hwnd $afterFile -TestDpi 100 -IsDark $false -CheckOverviewCards
-        $expectedPngs.Add([IO.Path]::GetFileName($afterFile))
 
         # Runtime System theme change via ImmersiveColorSet.
         $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)
@@ -928,17 +969,17 @@ echo json_encode($out);
     $stateLegacy = Join-Path $statesFolder 'settings/usbwebserver.ini'
     $stateLog = Join-Path $statesFolder 'logs/simplewamp.log'
 
-    foreach ($theme in 'light','dark') {
+    foreach ($theme in $themes) {
         $isDark = $theme -eq 'dark'
         $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
-        foreach ($lang in 'en','cs') {
+        foreach ($lang in $languages) {
             $overviewNav = Get-UiLabel $lang 'Overview'
             $settingsNav = Get-UiLabel $lang 'Settings'
             $closeSwitch = Get-UiLabel $lang 'CloseToTray'
             $changePortBtn = Get-UiLabel $lang 'ChangePort'
             $dismissBtn = Get-UiLabel $lang 'Dismiss'
             $startBtn = Get-UiLabel $lang 'Start'
-            foreach ($dpi in 100,150) {
+            foreach ($dpi in $stateDpis) {
                 $tag = "$theme-$dpi-$lang"
                 $exitId = [Guid]::NewGuid().ToString('N')
                 $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
@@ -972,7 +1013,6 @@ echo json_encode($out);
                     # 1. Overview with NoticeBar + Apache conflict card + Settings amber badge (window expanded by 28 logical px).
                     $fNotice = Join-Path $OutputDirectory "state-notice-$tag.png"
                     Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
-                    $expectedPngs.Add([IO.Path]::GetFileName($fNotice))
 
                     # 2. Switch to Settings via ChangePort while NoticeBar is still visible, trigger green Applied status.
                     Invoke-Button $hwnd $changePortBtn
@@ -985,7 +1025,6 @@ echo json_encode($out);
                     Start-Sleep -Milliseconds 120
                     $fNoticeSettings = Join-Path $OutputDirectory "state-notice-settings-$tag.png"
                     Save-WindowPng $hwnd $fNoticeSettings -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
-                    $expectedPngs.Add([IO.Path]::GetFileName($fNoticeSettings))
 
                     # 3. Dismiss NoticeBar and capture Settings with green Applied/Pouzito status line.
                     Invoke-Button $hwnd $dismissBtn
@@ -993,7 +1032,6 @@ echo json_encode($out);
                     Start-Sleep -Milliseconds 120
                     $fApplied = Join-Path $OutputDirectory "state-status-applied-$tag.png"
                     Save-WindowPng $hwnd $fApplied -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($fApplied))
 
                     # 4. Clean Overview with amber port-conflict card + amber dot + hovered ChangePort button.
                     Invoke-Button $hwnd $overviewNav
@@ -1002,7 +1040,6 @@ echo json_encode($out);
                     Start-Sleep -Milliseconds 100
                     $fConflict = Join-Path $OutputDirectory "state-conflict-$tag.png"
                     Save-WindowPng $hwnd $fConflict -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($fConflict))
 
                     # 5. Click ChangePort -> Settings opens with ApachePort focused & selected.
                     Invoke-Button $hwnd $changePortBtn
@@ -1010,14 +1047,12 @@ echo json_encode($out);
                     Start-Sleep -Milliseconds 120
                     $fFocus = Join-Path $OutputDirectory "state-focus-$tag.png"
                     Save-WindowPng $hwnd $fFocus -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($fFocus))
 
                     # 6. Type invalid port 70000 without Enter -> red border + red status error.
                     Set-SettingFieldText $hwnd 'ApachePort' '70000'
                     Start-Sleep -Milliseconds 150
                     $fInvalid = Join-Path $OutputDirectory "state-invalid-port-$tag.png"
                     Save-WindowPng $hwnd $fInvalid -TestDpi $dpi -IsDark $isDark -MessageTone 'red'
-                    $expectedPngs.Add([IO.Path]::GetFileName($fInvalid))
 
                     # Real Tab moves focus out of the invalid port; it must restore the saved text without a save.
                     $portEdit = [RealLauncherWindow]::FindVisibleEditByParent($hwnd, 'ApachePort')
@@ -1027,12 +1062,10 @@ echo json_encode($out);
                     } 2
                     $fReverted = Join-Path $OutputDirectory "state-reverted-port-$tag.png"
                     Save-WindowPng $hwnd $fReverted -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
-                    $expectedPngs.Add([IO.Path]::GetFileName($fReverted))
                     if ($lang -eq 'en' -and $dpi -eq 100) {
                         Start-Sleep -Milliseconds 4200
                         $fCleared = Join-Path $OutputDirectory "state-status-cleared-$tag.png"
                         Save-WindowPng $hwnd $fCleared -TestDpi $dpi -IsDark $isDark -MessageTone 'clear'
-                        $expectedPngs.Add([IO.Path]::GetFileName($fCleared))
                     }
 
                     # Navigation also restores invalid root text, and shows the warning on the destination page.
@@ -1043,7 +1076,6 @@ echo json_encode($out);
                     if ([RealLauncherWindow]::ReadEditText($rootEdit) -ne $savedRoot) { throw "Saved root not restored on navigation [$tag]" }
                     $fRevertedRoot = Join-Path $OutputDirectory "state-reverted-root-$tag.png"
                     Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
-                    $expectedPngs.Add([IO.Path]::GetFileName($fRevertedRoot))
 
                     # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
                     Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null
@@ -1067,7 +1099,6 @@ echo json_encode($out);
                     Start-Sleep -Milliseconds 120
                     $fError = Join-Path $OutputDirectory "state-status-error-$tag.png"
                     Save-WindowPng $hwnd $fError -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($fError))
                     Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
 
                     # 8. Change MariaDB port -> capture Restarting status line live while MariaDB restarts.
@@ -1077,7 +1108,6 @@ echo json_encode($out);
                     } 15 25
                     $fRestarting = Join-Path $OutputDirectory "state-status-restarting-$tag.png"
                     Save-WindowPng $hwnd $fRestarting -TestDpi $dpi -IsDark $isDark
-                    $expectedPngs.Add([IO.Path]::GetFileName($fRestarting))
                     Wait-Until "MariaDB restarted on $db2 [$tag]" {
                         (Select-String -LiteralPath $stateLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$db2" -Quiet) -and
                         ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
@@ -1110,7 +1140,7 @@ echo json_encode($out);
     }
 
     # Additional 200% DPI NoticeBar + Settings status-line captures (RV-05 acceptance at 200%).
-    foreach ($spec in @(@{ Theme = 'light'; Lang = 'cs' }, @{ Theme = 'dark'; Lang = 'en' })) {
+    foreach ($spec in $notice200Cases) {
         $theme = $spec.Theme; $lang = $spec.Lang; $dpi = 200; $isDark = $theme -eq 'dark'
         $tag = "$theme-$dpi-$lang"
         $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
@@ -1147,7 +1177,6 @@ echo json_encode($out);
             Start-Sleep -Milliseconds 120
             $fNotice200 = Join-Path $OutputDirectory "state-notice-settings-$tag.png"
             Save-WindowPng $hwnd $fNotice200 -TestDpi 200 -IsDark $isDark -ExtraLogicalHeight 28
-            $expectedPngs.Add([IO.Path]::GetFileName($fNotice200))
             $ov200 = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
             if ($ov200.Count -gt 0) { throw "Text overflow at 200% with NoticeBar [$tag]: $($ov200 -join ' | ')" }
             if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw "200% NoticeBar launcher [$tag] did not exit gracefully" }
@@ -1167,12 +1196,7 @@ echo json_encode($out);
     }
 
     if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
-    $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
-    $wantedPngs = @($expectedPngs | Sort-Object)
-    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 111) {
-        throw "Expected 111 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
-    }
-    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 12 About + 1 after-apply + 66 states)"
+    Assert-RealWindowPngInventory $OutputDirectory
 } finally {
     $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }
