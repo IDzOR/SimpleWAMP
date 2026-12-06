@@ -36,7 +36,6 @@ namespace SimpleWamp.App
         private ContextMenuStrip trayMenu, logs;
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
-        private LauncherSettings queuedSettings;
         private readonly string[] serverConflicts = new string[2];
         private readonly string[] serverFailures = new string[2];
         private readonly HashSet<string> loggedOverflows = new HashSet<string>(StringComparer.Ordinal);
@@ -538,29 +537,14 @@ namespace SimpleWamp.App
 
         private void RequestApplySettings(LauncherSettings choice)
         {
-            if (Preview || closing) return;
-            if (!pending.IsCompleted)
-            {
-                queuedSettings = choice;
-                return;
-            }
-            BeginOperation(() => ApplySettingsLoopAsync(choice));
+            if (Preview || closing || !pending.IsCompleted) return;
+            int visit = view.SettingsVisit;
+            BeginOperation(() => ApplyOneSettingChangeAsync(choice, visit));
         }
 
-        private async Task ApplySettingsLoopAsync(LauncherSettings first)
+        private async Task ApplyOneSettingChangeAsync(LauncherSettings choice, int visit)
         {
-            var next = first;
-            while (next != null && !closing)
-            {
-                queuedSettings = null;
-                await ApplyOneSettingChangeAsync(next);
-                next = queuedSettings;
-            }
-        }
-
-        private async Task ApplyOneSettingChangeAsync(LauncherSettings choice)
-        {
-            var runtime = new WindowSettingsRuntime(this);
+            var runtime = new WindowSettingsRuntime(this, visit);
             try
             {
                 var result = await SettingsApplier.TryApplyAsync(folder, settings, choice, runtime, closingToken.Token);
@@ -568,7 +552,7 @@ namespace SimpleWamp.App
                 if (result.Succeeded)
                 {
                     log.Write("Settings applied");
-                    view.SetSettingsStatus(SettingsStatusKind.Applied, text.Get("Applied"));
+                    view.SetApplyStatus(SettingsStatusKind.Applied, text.Get("Applied"), visit);
                     foreach (string name in result.Outcome.AnsiFallbacks)
                     {
                         var message = text.Format("AnsiTemplate", name);
@@ -580,8 +564,7 @@ namespace SimpleWamp.App
                 {
                     string statusMessage = FormatSettingsFailure(result.Failure);
                     log.Write("Settings apply failed: " + Describe(result.Failure));
-                    view.SyncSettings(settings, text);
-                    view.SetSettingsStatus(SettingsStatusKind.Error, statusMessage);
+                    view.ShowApplyFailure(settings, text, statusMessage, visit, result.Committed);
                     RefreshStatus();
                 }
             }
@@ -607,7 +590,12 @@ namespace SimpleWamp.App
         private sealed class WindowSettingsRuntime : ISettingsRuntime
         {
             private readonly MainWindow owner;
-            internal WindowSettingsRuntime(MainWindow owner) => this.owner = owner;
+            private readonly int visit;
+            internal WindowSettingsRuntime(MainWindow owner, int visit)
+            {
+                this.owner = owner;
+                this.visit = visit;
+            }
             public bool ApacheHasProcesses => owner.apache.HasProcesses;
             public bool MariaDbHasProcesses => owner.db.HasProcesses;
             public bool ApacheCanReload => owner.apache.Status() == ServerStatus.Running;
@@ -640,7 +628,7 @@ namespace SimpleWamp.App
                     : string.Empty;
                 if (message.Length > 0)
                 {
-                    owner.view.SetSettingsStatus(SettingsStatusKind.Busy, message);
+                    owner.view.SetApplyStatus(SettingsStatusKind.Busy, message, visit);
                     owner.view.Update();
                     owner.log?.Write("Settings restarting: " + message);
                 }
@@ -653,16 +641,7 @@ namespace SimpleWamp.App
             pending = RunSafely(action);
             RefreshStatus();
             await pending;
-            if (!closing)
-            {
-                RefreshStatus();
-                if (queuedSettings != null)
-                {
-                    var next = queuedSettings;
-                    queuedSettings = null;
-                    BeginOperation(() => ApplySettingsLoopAsync(next));
-                }
-            }
+            if (!closing) RefreshStatus();
         }
 
         private async Task RunSafely(Func<Task> action)
@@ -699,6 +678,7 @@ namespace SimpleWamp.App
                     ProbeStoppedConflicts();
                 }
                 var active = !closing && pending.IsCompleted;
+                view.SetSettingsInputBlocked(!active);
                 var web = apache.Status();
                 var sql = db.Status();
                 var hasApache = apache.HasProcesses;
@@ -707,7 +687,6 @@ namespace SimpleWamp.App
                 if (hasDb) { serverConflicts[1] = null; serverFailures[1] = null; }
                 view.SetServer(0, web, hasApache, active, settings.ApachePort, serverConflicts[0]);
                 view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, serverConflicts[1]);
-                view.SetBusy(!active);
                 trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
                 trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);
                 bool apacheFailed = serverConflicts[0] != null || serverFailures[0] != null || apache.UnexpectedExit;

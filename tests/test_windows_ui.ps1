@@ -47,7 +47,7 @@ public static class RealLauncherWindow
         uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
     private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, EnumProc callback, IntPtr param);
@@ -167,6 +167,43 @@ public static class RealLauncherWindow
         if (SendMessageTimeout(edit, 0x000C, IntPtr.Zero, value, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_SETTEXT
         if (SendMessageTimeout(edit, 0x0100, (IntPtr)0x0D, (IntPtr)0x001C0001, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_KEYDOWN VK_RETURN
         SendMessageTimeout(edit, 0x0101, (IntPtr)0x0D, new IntPtr(unchecked((int)0xC01C0001)), 2, 5000, out ignored); // WM_KEYUP VK_RETURN
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretRect;
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+
+    public static bool EditHasFocus(IntPtr edit)
+    {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(edit, out pid);
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        if (thread == 0 || !GetGUIThreadInfo(thread, ref info)) throw new InvalidOperationException("Cannot query edit focus");
+        return info.Focus == edit;
+    }
+
+    public static bool FocusEditByClick(IntPtr edit)
+    {
+        IntPtr ignored;
+        IntPtr point = (IntPtr)((5 << 16) | 5);
+        return SendMessageTimeout(edit, 0x0201, (IntPtr)1, point, 2, 1000, out ignored) != IntPtr.Zero &&
+            SendMessageTimeout(edit, 0x0202, IntPtr.Zero, point, 2, 1000, out ignored) != IntPtr.Zero && EditHasFocus(edit);
+    }
+
+    public static bool SameCrop(Bitmap idle, Bitmap active, Rectangle crop)
+    {
+        if (idle.Size != active.Size || crop.Width <= 0 || crop.Height <= 0 ||
+            !new Rectangle(Point.Empty, idle.Size).Contains(crop)) return false;
+        for (int y = crop.Top; y < crop.Bottom; y++)
+            for (int x = crop.Left; x < crop.Right; x++)
+                if (idle.GetPixel(x, y).ToArgb() != active.GetPixel(x, y).ToArgb()) return false;
         return true;
     }
 
@@ -521,13 +558,48 @@ function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark) {
     } finally { [void] [RealLauncherWindow]::OpenComboList($combo, $false) }
 }
 
+function Get-SettingsControlCrops([IntPtr] $Hwnd) {
+    $win = New-Object RealLauncherWindow+Rect
+    if (![RealLauncherWindow]::GetWindowRect($Hwnd, [ref] $win)) { throw 'Launcher bounds unavailable' }
+    $controls = [ordered]@{
+        Theme = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, 'System')
+        Language = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, 'English')
+        Browse = [RealLauncherWindow]::FindVisibleButton($Hwnd, ('Browse' + [char]0x2026), $true)
+    }
+    $crops = [ordered]@{}
+    foreach ($control in $controls.GetEnumerator()) {
+        $rect = New-Object RealLauncherWindow+Rect
+        if ($control.Value -eq [IntPtr]::Zero -or ![RealLauncherWindow]::GetWindowRect($control.Value, [ref] $rect)) {
+            throw "Idle control '$($control.Key)' or its bounds unavailable"
+        }
+        $crops[$control.Key] = [Drawing.Rectangle]::FromLTRB(($rect.Left - $win.Left), ($rect.Top - $win.Top),
+            ($rect.Right - $win.Left), ($rect.Bottom - $win.Top))
+    }
+    return $crops
+}
+
+function Assert-SettingsCropsUnchanged($Crops, [string] $IdlePath, [string] $ActionPath) {
+    $idle = [Drawing.Bitmap]::new($IdlePath)
+    try {
+        $active = [Drawing.Bitmap]::new($ActionPath)
+        try {
+            foreach ($crop in $Crops.GetEnumerator()) {
+                if (![RealLauncherWindow]::SameCrop($idle, $active, $crop.Value)) {
+                    throw "'$($crop.Key)' pixels changed between $IdlePath and $ActionPath"
+                }
+            }
+        } finally { $active.Dispose() }
+    } finally { $idle.Dispose() }
+    Write-Host "PASS: Theme, Language and Browse crops unchanged in $ActionPath"
+}
+
 function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
     [int] $actual = -1
     return ([RealLauncherWindow]::DwmGetWindowAttribute($Hwnd, 20, [ref] $actual, 4) -eq 0) -and
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '') {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorChip, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -584,8 +656,42 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         $barRgb = if ($IsDark) { 0x21252C } else { 0xFFFFFF }
         if (($bitmap.GetPixel($barX, $barY).ToArgb() -band 0xFFFFFF) -ne $barRgb) { throw 'Global bottom status bar is missing' }
         $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
+        $redRgb = if ($IsDark) { 0xFF9B9E } else { 0xC62828 }
+        if ($RejectedEdit -ne [IntPtr]::Zero) {
+            $field = New-Object RealLauncherWindow+Rect
+            if (![RealLauncherWindow]::GetWindowRect([RealLauncherWindow]::GetParent($RejectedEdit), [ref] $field)) {
+                throw 'Rejected field bounds unavailable'
+            }
+            $borderX = [int](($field.Left + $field.Right) / 2) - $rect.Left
+            $borderY = $field.Top - $rect.Top
+            $redBorder = 0
+            for ($dy = 0; $dy -lt [Math]::Ceiling(3 * $scale); $dy++) {
+                for ($dx = -10; $dx -le 10; $dx++) {
+                    $c = $bitmap.GetPixel($borderX + $dx, $borderY + $dy)
+                    # At 100% the 1.5 px antialiased stroke has no exact theme-red pixels.
+                    if (($c.R - $c.G) -gt 50 -and [Math]::Abs($c.G - $c.B) -lt 14) { $redBorder++ }
+                }
+            }
+            if ($redBorder -lt 8) { throw "Rejected edit has no red border in $FileName ($redBorder pixels)" }
+        }
+        if ($CheckErrorChip) {
+            $chipFill = if ($IsDark) { 0x4C2B33 } else { 0xFDECEC }
+            $chipPixels = 0
+            $chipInk = 0
+            $clientX = $origin.X - $rect.Left
+            $clientY = $origin.Y - $rect.Top
+            for ($x = $clientX + 12; $x -lt $clientX + [int]($client.Right * 0.4) + 12; $x++) {
+                for ($y = $clientY + $client.Bottom - 20; $y -lt $barY; $y++) {
+                    $rgb = $bitmap.GetPixel($x, $y).ToArgb() -band 0xFFFFFF
+                    if ($rgb -eq $chipFill) { $chipPixels++ }
+                    if ($rgb -eq $redRgb) { $chipInk++ }
+                }
+            }
+            if ($chipPixels -lt 100 -or $chipInk -lt 8) { throw "Red Error chip not painted in $FileName ($chipPixels fill, $chipInk text pixels)" }
+        }
         if ($MessageTone) {
             $statusPixels = 0
+            $mutedRgb = if ($IsDark) { 0xA9B2C0 } else { 0x5B6577 }
             $clientX = $origin.X - $rect.Left
             $clientY = $origin.Y - $rect.Top
             for ($y = $clientY + $client.Bottom - [int][Math]::Round(22 * $scale); $y -lt $barY; $y++) {
@@ -594,8 +700,10 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
                     $isAmber = if ($IsDark) { $c.R -gt 140 -and ($c.R - $c.G) -gt 19 -and ($c.G - $c.B) -gt 22 }
                         else { $c.R -lt 240 -and ($c.R - $c.G) -gt 18 -and ($c.G - $c.B) -gt 20 }
                     $isRed = ($c.R - $c.G) -gt 42 -and [Math]::Abs($c.G - $c.B) -lt 24
+                    $rgb = $c.ToArgb() -band 0xFFFFFF
                     if (($MessageTone -eq 'amber' -and $isAmber) -or ($MessageTone -eq 'red' -and $isRed) -or
-                        ($MessageTone -eq 'clear' -and ($c.ToArgb() -band 0xFFFFFF) -ne $barRgb)) { $statusPixels++ }
+                        ($MessageTone -eq 'muted' -and $rgb -eq $mutedRgb) -or ($MessageTone -eq 'red-exact' -and $rgb -eq $redRgb) -or
+                        ($MessageTone -eq 'clear' -and $rgb -ne $barRgb)) { $statusPixels++ }
                 }
             }
             if (($MessageTone -eq 'clear' -and $statusPixels -ne 0) -or ($MessageTone -ne 'clear' -and $statusPixels -lt 8)) {
@@ -644,6 +752,12 @@ $aboutDpis = 100,150,200
 $stateDpis = 100,150
 $notice200Cases = @(@{ Theme = 'light'; Lang = 'cs' }, @{ Theme = 'dark'; Lang = 'en' })
 $afterApplyPng = 'after-apply-light-100-en.png'
+$cropsPngs = @{
+    BeforeToggle = 'after-apply-crops-before-toggle-light-100-en.png'
+    AfterToggle = 'after-apply-crops-after-toggle-light-100-en.png'
+    BeforeApacheRestart = 'after-apply-crops-before-apache-restart-light-100-en.png'
+    ApacheRestart = 'after-apply-crops-apache-restarting-light-100-en.png'
+}
 
 function Get-ExpectedRealWindowPngs {
     $stateKinds = 'notice','notice-settings','status-applied','conflict','focus',
@@ -657,6 +771,7 @@ function Get-ExpectedRealWindowPngs {
                 if ($dpi -in $aboutDpis) { "about-$tag.png" }
                 if ($lang -eq 'en' -and $dpi -eq 100) { "dropdown-$tag.png" }
             }
+            "state-error-chip-$theme-100-$lang.png"
             foreach ($dpi in $stateDpis) {
                 $tag = "$theme-$dpi-$lang"
                 foreach ($kind in $stateKinds) { "state-$kind-$tag.png" }
@@ -665,6 +780,7 @@ function Get-ExpectedRealWindowPngs {
         }
     }
     $afterApplyPng
+    $cropsPngs.Values
     foreach ($spec in $notice200Cases) { "state-notice-settings-$($spec.Theme)-200-$($spec.Lang).png" }
 }
 
@@ -821,12 +937,16 @@ echo json_encode($out);
         if ($before.Count -ne 2) { throw 'Expected exactly two original server starts' }
 
         Invoke-Button $hwnd 'Settings'
-        Invoke-Button $hwnd 'Close to tray'
+        $toggleCrops = Get-SettingsControlCrops $hwnd
+        $beforeToggle = Join-Path $OutputDirectory $cropsPngs.BeforeToggle
+        $afterToggle = Join-Path $OutputDirectory $cropsPngs.AfterToggle
+        Save-WindowPng $hwnd $beforeToggle
+        $toggle = [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true)
+        if ($toggle -eq [IntPtr]::Zero -or ![RealLauncherWindow]::ClickButton($toggle)) { throw 'Close to tray toggle failed' }
+        Save-WindowPng $hwnd $afterToggle
+        Assert-SettingsCropsUnchanged $toggleCrops $beforeToggle $afterToggle
         Wait-Until 'auto-apply to persist close_to_tray=0' {
             Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
-        }
-        Wait-Until 'Settings idle after close_to_tray toggle' {
-            [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero
         }
         Set-SettingCombo $hwnd 'System' 2
         Wait-Until 'theme=dark persisted and DWM updated' {
@@ -909,7 +1029,16 @@ echo json_encode($out);
         Write-Host 'PASS F-01: DocumentRoot auto-apply reloaded Apache and served altroot without restarting MariaDB'
 
         # F-01: Apache port change restarts Apache on new port and leaves MariaDB untouched.
+        $restartCrops = Get-SettingsControlCrops $hwnd
+        $beforeRestart = Join-Path $OutputDirectory $cropsPngs.BeforeApacheRestart
+        $duringRestart = Join-Path $OutputDirectory $cropsPngs.ApacheRestart
+        Save-WindowPng $hwnd $beforeRestart
         Set-SettingField $hwnd 'ApachePort' ([string] $apachePort2)
+        Wait-Until 'Apache-only restart notice' {
+            Select-String -LiteralPath $log -SimpleMatch 'Settings restarting: Restarting Apache' -Quiet
+        } 10 5
+        Save-WindowPng $hwnd $duringRestart -MessageTone 'muted'
+        Assert-SettingsCropsUnchanged $restartCrops $beforeRestart $duringRestart
         Wait-Until 'Apache port change applied and serving on new port' {
             (Select-String -LiteralPath $ini -Pattern "^apache_port=$apachePort2$" -Quiet) -and
             (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort2" -Quiet) -and
@@ -994,10 +1123,27 @@ echo json_encode($out);
                     # Invalid root_directory={path} triggers real startup NoticeBar + fallback to {path}/root (no backdoor).
                     Write-StateIni -Path $stateIni -ApachePort $ap1 -MariaDbPort $db1 -RootDirectory '{path}' -Language $lang -Theme $theme -AutoStart 1
                     $script:stateListener1 = Start-PortBlocker $ap1
+                    if ($dpi -eq 100) { $script:stateListener2 = Start-PortBlocker $db1 }
 
                     $env:SIMPLEWAMP_TEST_DPI = [string] $dpi
                     $proc = Start-Process -FilePath (Join-Path $statesFolder 'SimpleWAMP.exe') -WorkingDirectory $statesFolder `
                         -ArgumentList @('--ci-exit-event', $exitId) -PassThru
+                    if ($dpi -eq 100) {
+                        Wait-Until "both startup ports blocked [$tag]" {
+                            $proc.Refresh()
+                            if ($proc.HasExited) { throw "Error-chip launcher exited prematurely [$tag]" }
+                            $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $stateLog) -and
+                                (Select-String -LiteralPath $stateLog -SimpleMatch "Port $ap1" -Quiet) -and
+                                (Select-String -LiteralPath $stateLog -SimpleMatch "Port $db1" -Quiet) -and
+                                ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $changePortBtn, $true) -ne [IntPtr]::Zero) -and
+                                ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
+                        } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-error-chip" -DiagOutputDir $OutputDirectory
+                        if (@(Get-ServerStartLines $stateLog).Count -ne 0) { throw "A server started despite both blockers [$tag]" }
+                        $fErrorChip = Join-Path $OutputDirectory "state-error-chip-$tag.png"
+                        Save-WindowPng $proc.MainWindowHandle $fErrorChip -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorChip
+                        Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
+                        Invoke-Button $proc.MainWindowHandle $startBtn # Only MariaDB's port is free.
+                    }
                     Wait-Until "state-capture launcher [$tag] notice + Apache port conflict + MariaDB ready" {
                         $proc.Refresh()
                         if ($proc.HasExited) { throw "State launcher exited prematurely [$tag] (exit $($proc.ExitCode))" }
@@ -1087,6 +1233,7 @@ echo json_encode($out);
                     Wait-Until "Settings ready for busy-port apply [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
                     $appliedBeforeErr = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied').Count
                     $script:stateListener2 = Start-PortBlocker $busyAp
+                    if (![RealLauncherWindow]::FocusEditByClick($portEdit)) { throw "Could not focus Apache port [$tag]" }
                     Set-SettingField $hwnd 'ApachePort' ([string] $busyAp)
                     Wait-Until "Settings apply failure on occupied port [$tag]" {
                         (Select-String -LiteralPath $stateLog -SimpleMatch 'Settings apply failed:' -Quiet) -and
@@ -1096,15 +1243,21 @@ echo json_encode($out);
                     if ($appliedAfterErr -ne $appliedBeforeErr) {
                         throw "Apply to occupied port unexpectedly logged 'Settings applied' [$tag]"
                     }
-                    Start-Sleep -Milliseconds 120
+                    if (![RealLauncherWindow]::TabFromEdit($portEdit)) { throw "Could not leave rejected Apache port [$tag]" }
+                    Wait-Until "Apache edit lost focus [$tag]" { ![RealLauncherWindow]::EditHasFocus($portEdit) } 2
+                    # The occupied port was already saved, so blur alone must not dismiss its error.
+                    if ($lang -eq 'en' -and $dpi -eq 100) { Start-Sleep -Milliseconds 4200 }
+                    if ([RealLauncherWindow]::ReadEditText($portEdit) -ne [string] $busyAp) { throw "Rejected saved port was overwritten [$tag]" }
                     $fError = Join-Path $OutputDirectory "state-status-error-$tag.png"
-                    Save-WindowPng $hwnd $fError -TestDpi $dpi -IsDark $isDark
+                    Save-WindowPng $hwnd $fError -TestDpi $dpi -IsDark $isDark -MessageTone 'red-exact' -RejectedEdit $portEdit
+                    Invoke-Button $hwnd $overviewNav
+                    Invoke-Button $hwnd $settingsNav
                     Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
 
                     # 8. Change MariaDB port -> capture Restarting status line live while MariaDB restarts.
                     Set-SettingField $hwnd 'MariaDbPort' ([string] $db2)
-                    Wait-Until "Settings restarting status [$tag]" {
-                        Select-String -LiteralPath $stateLog -SimpleMatch 'Settings restarting:' -Quiet
+                    Wait-Until "Settings restarting MariaDB [$tag]" {
+                        Select-String -LiteralPath $stateLog -Pattern 'Settings restarting: (Restarting|Restartuji) MariaDB' -Quiet
                     } 15 25
                     $fRestarting = Join-Path $OutputDirectory "state-status-restarting-$tag.png"
                     Save-WindowPng $hwnd $fRestarting -TestDpi $dpi -IsDark $isDark

@@ -8,6 +8,7 @@ namespace SimpleWamp.Core
     {
         private readonly Func<TimeSpan> clock;
         private TimeSpan? expires;
+        private bool globalApplyError;
         private SettingsStatusKind kind;
         private string message = string.Empty;
 
@@ -19,9 +20,23 @@ namespace SimpleWamp.Core
         public void Show(SettingsStatusKind next, string text)
         {
             kind = next;
+            globalApplyError = false;
             message = text ?? string.Empty;
             expires = next == SettingsStatusKind.None || next == SettingsStatusKind.Invalid || next == SettingsStatusKind.Busy
                 ? (TimeSpan?)null : clock() + TimeSpan.FromSeconds(4);
+        }
+
+        // Apply is asynchronous: only failures are relevant outside the visit that initiated it.
+        public bool ShowApply(SettingsStatusKind next, string text, bool sameVisit)
+        {
+            if (!sameVisit && next != SettingsStatusKind.Error) return false;
+            Show(next, text);
+            if (!sameVisit)
+            {
+                globalApplyError = true;
+                expires = clock() + TimeSpan.FromSeconds(6);
+            }
+            return true;
         }
 
         public void Corrected()
@@ -32,7 +47,8 @@ namespace SimpleWamp.Core
         public void PageChanged(bool leavingEditor)
         {
             // A navigation click can cause blur before its Click handler selects the new page.
-            // Carry that timed warning onto the destination page; all other messages clear.
+            // Carry a blur warning onto the destination page, and keep a late apply failure global.
+            if (globalApplyError && Kind == SettingsStatusKind.Error) return;
             if (!(leavingEditor && Kind == SettingsStatusKind.Reverted)) Clear();
         }
 

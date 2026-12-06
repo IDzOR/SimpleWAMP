@@ -94,6 +94,7 @@ namespace SimpleWamp.App
         {
             if (CurrentPage != page)
             {
+                SettingsVisit++;
                 bool leavingSettings = CurrentPage == Page.Settings;
                 statusBar.PageChanged(leavingSettings);
                 if (leavingSettings) settingsPage.RevertInvalidFields();
@@ -225,8 +226,22 @@ namespace SimpleWamp.App
         private void SyncSummary() => statusBar.UpdateSummary(trayState,
             (serverStatuses[0] == ServerStatus.Running ? 1 : 0) + (serverStatuses[1] == ServerStatus.Running ? 1 : 0), errorDetail, text);
 
-        internal void SetBusy(bool busy) => settingsPage.SetBusy(busy);
-        internal void SetSettingsStatus(SettingsStatusKind kind, string message)
+        internal int SettingsVisit { get; private set; }
+        private bool IsSettingsVisit(int visit) => CurrentPage == Page.Settings && SettingsVisit == visit;
+
+        internal void SetSettingsInputBlocked(bool blocked) => settingsPage.SetInputBlocked(blocked);
+
+        internal void SetApplyStatus(SettingsStatusKind kind, string message, int visit) =>
+            statusBar.SetApplyMessage(kind, message, IsSettingsVisit(visit));
+
+        internal void ShowApplyFailure(LauncherSettings saved, Localizer localizer, string message, int visit, bool committed)
+        {
+            bool sameVisit = IsSettingsVisit(visit);
+            bool retained = settingsPage.SyncAfterApplyFailure(saved, localizer, sameVisit, committed, message);
+            statusBar.SetApplyMessage(retained ? SettingsStatusKind.Invalid : SettingsStatusKind.Error, message, sameVisit);
+        }
+
+        private void SetSettingsStatus(SettingsStatusKind kind, string message)
         {
             if (CurrentPage == Page.Settings) statusBar.SetMessage(kind, message);
         }

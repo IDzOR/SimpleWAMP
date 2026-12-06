@@ -67,6 +67,11 @@ namespace SimpleWamp.App.Ui
             RefreshMessage();
         }
 
+        internal void SetApplyMessage(SettingsStatusKind kind, string message, bool sameVisit)
+        {
+            if (status.ShowApply(kind, message, sameVisit)) RefreshMessage();
+        }
+
         internal void PageChanged(bool leavingEditor)
         {
             status.PageChanged(leavingEditor);

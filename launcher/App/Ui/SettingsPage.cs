@@ -25,7 +25,10 @@ namespace SimpleWamp.App.Ui
         private Localizer text;
         private LauncherSettings committed;
         private LauncherSettings saved;
-        private bool syncing;
+        private bool syncing, inputBlocked;
+        private FieldBox applyingField;
+        private readonly Dictionary<FieldBox, string> rejected = new Dictionary<FieldBox, string>();
+        private readonly ToolTip rejectedHints = new ToolTip();
         private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect;
 
         internal event Action<LauncherSettings> ApplyRequested;
@@ -87,6 +90,21 @@ namespace SimpleWamp.App.Ui
             return sw;
         }
 
+        internal bool SyncAfterApplyFailure(LauncherSettings settings, Localizer localizer, bool sameVisit,
+            bool savedBeforeFailure, string message)
+        {
+            // If saved, the failed value is still displayed even after blur. Otherwise retain it only in the active edit.
+            var field = applyingField;
+            bool retained = sameVisit && field != null && (savedBeforeFailure || field.Input.Focused);
+            if (retained)
+            {
+                rejected[field] = field.Value;
+                rejectedHints.SetToolTip(field.Input, message);
+            }
+            SyncFromSettings(settings, localizer);
+            return retained;
+        }
+
         internal void SyncFromSettings(LauncherSettings settings, Localizer localizer)
         {
             bool relocalize = languageCombo.Items.Count == 0 || !ReferenceEquals(text, localizer);
@@ -96,12 +114,9 @@ namespace SimpleWamp.App.Ui
                 saved = settings.Clone();
                 committed = settings.Clone();
                 text = localizer;
-                apachePortBox.Value = settings.ApachePort.ToString(CultureInfo.InvariantCulture);
-                mariaDbPortBox.Value = settings.MariaDbPort.ToString(CultureInfo.InvariantCulture);
-                rootBox.Value = settings.RootDirectory;
-                apachePortBox.State = FieldState.Normal;
-                mariaDbPortBox.State = FieldState.Normal;
-                rootBox.State = FieldState.Normal;
+                SyncField(apachePortBox, SavedPort(isApache: true));
+                SyncField(mariaDbPortBox, SavedPort(isApache: false));
+                SyncField(rootBox, saved.RootDirectory);
                 if (relocalize)
                 {
                     apachePortBox.Input.AccessibleName = text.Get("ApachePort");
@@ -133,16 +148,31 @@ namespace SimpleWamp.App.Ui
                     closeToTraySwitch.Text = closeToTraySwitch.AccessibleName = text.Get("CloseToTrayShort");
                     autoStartSwitch.Text = autoStartSwitch.AccessibleName = text.Get("AutoStartShort");
                 }
-                languageCombo.SelectedIndex = Math.Max(0, languages.IndexOf(settings.Language));
-                themeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeValues, settings.Theme));
-                browserSwitch.Checked = settings.OpenBrowser;
-                minimizedSwitch.Checked = settings.StartMinimized;
-                closeToTraySwitch.Checked = settings.CloseToTray;
-                autoStartSwitch.Checked = settings.AutoStart;
+                SyncImmediateOptions();
             }
             finally { syncing = false; }
             if (relocalize && theme != null) LayoutChildren();
             if (relocalize) Invalidate();
+
+            void SyncField(FieldBox field, string value)
+            {
+                if (rejected.ContainsKey(field)) field.State = FieldState.Invalid;
+                else
+                {
+                    field.Value = value;
+                    field.State = FieldState.Normal;
+                }
+            }
+        }
+
+        private void SyncImmediateOptions()
+        {
+            languageCombo.SelectedIndex = Math.Max(0, languages.IndexOf(committed.Language));
+            themeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeValues, committed.Theme));
+            browserSwitch.Checked = committed.OpenBrowser;
+            minimizedSwitch.Checked = committed.StartMinimized;
+            closeToTraySwitch.Checked = committed.CloseToTray;
+            autoStartSwitch.Checked = committed.AutoStart;
         }
 
         internal void FocusPort(int serverIndex)
@@ -153,19 +183,8 @@ namespace SimpleWamp.App.Ui
 
         private void SetStatus(SettingsStatusKind kind, string message) => StatusChanged?.Invoke(kind, message);
 
-        internal void SetBusy(bool busy)
-        {
-            apachePortBox.Input.ReadOnly = busy;
-            mariaDbPortBox.Input.ReadOnly = busy;
-            rootBox.Input.ReadOnly = busy;
-            browseButton.Enabled = !busy;
-            themeCombo.Enabled = !busy;
-            languageCombo.Enabled = !busy;
-            browserSwitch.Enabled = !busy;
-            minimizedSwitch.Enabled = !busy;
-            closeToTraySwitch.Enabled = !busy;
-            autoStartSwitch.Enabled = !busy;
-        }
+        // An operation serializes requests, not painting or focus. Ignore concurrent input at the event boundary.
+        internal void SetInputBlocked(bool blocked) => inputBlocked = blocked;
 
         internal void ApplyLayout(UiTheme palette, double uiScale, Localizer localizer)
         {
@@ -294,6 +313,13 @@ namespace SimpleWamp.App.Ui
         private void OnImmediateOptionChanged()
         {
             if (syncing) return;
+            if (inputBlocked)
+            {
+                syncing = true;
+                try { SyncImmediateOptions(); }
+                finally { syncing = false; }
+                return;
+            }
             if (themeCombo.SelectedIndex < 0 || languageCombo.SelectedIndex < 0) return;
             var next = committed.Clone();
             next.Theme = ThemeValues[themeCombo.SelectedIndex];
@@ -303,14 +329,20 @@ namespace SimpleWamp.App.Ui
             next.CloseToTray = closeToTraySwitch.Checked;
             next.AutoStart = autoStartSwitch.Checked;
             if (SameSettings(committed, next)) return;
+            RequestApply(next, field: null);
+        }
+
+        private void RequestApply(LauncherSettings next, FieldBox field)
+        {
+            applyingField = field;
             committed = next.Clone();
             ApplyRequested?.Invoke(next);
         }
 
         private void OnPortTextChanged(bool isApache)
         {
-            if (syncing) return;
             var box = isApache ? apachePortBox : mariaDbPortBox;
+            if (IgnoreTextChange(box, (isApache ? committed.ApachePort : committed.MariaDbPort).ToString(CultureInfo.InvariantCulture))) return;
             int other = isApache ? committed.MariaDbPort : committed.ApachePort;
             string otherName = isApache ? "MariaDB" : "Apache";
             string error = ValidateSinglePort(box.Value, other, otherName, out int port);
@@ -334,8 +366,8 @@ namespace SimpleWamp.App.Ui
 
         private void CommitPort(bool isApache, bool leavingField)
         {
-            if (syncing) return;
             var box = isApache ? apachePortBox : mariaDbPortBox;
+            if (IgnoreCommit(box, leavingField, SavedPort(isApache))) return;
             int other = isApache ? committed.MariaDbPort : committed.ApachePort;
             string otherName = isApache ? "MariaDB" : "Apache";
             string error = ValidateSinglePort(box.Value, other, otherName, out int port);
@@ -357,13 +389,12 @@ namespace SimpleWamp.App.Ui
             var next = committed.Clone();
             if (isApache) next.ApachePort = port;
             else next.MariaDbPort = port;
-            committed = next.Clone();
-            ApplyRequested?.Invoke(next);
+            RequestApply(next, box);
         }
 
         private void OnRootTextChanged()
         {
-            if (syncing) return;
+            if (IgnoreTextChange(rootBox, committed.RootDirectory)) return;
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 HandleInvalid(rootBox, leavingField: false, savedValue: null, WebRootValidator.FormatError(validation, text));
@@ -383,7 +414,7 @@ namespace SimpleWamp.App.Ui
 
         private void CommitRoot(bool leavingField = false)
         {
-            if (syncing) return;
+            if (IgnoreCommit(rootBox, leavingField, saved.RootDirectory)) return;
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 HandleInvalid(rootBox, leavingField, saved.RootDirectory, WebRootValidator.FormatError(validation, text));
@@ -400,15 +431,68 @@ namespace SimpleWamp.App.Ui
             syncing = false;
             var next = committed.Clone();
             next.RootDirectory = stored;
-            committed = next.Clone();
-            ApplyRequested?.Invoke(next);
+            RequestApply(next, rootBox);
+        }
+
+        private bool IgnoreTextChange(FieldBox box, string proposedValue)
+        {
+            if (syncing) return true;
+            if (inputBlocked)
+            {
+                SetFieldValue(box, rejected.TryGetValue(box, out string value) ? value : proposedValue);
+                return true;
+            }
+            ClearRejection(box);
+            return false;
+        }
+
+        private bool IgnoreCommit(FieldBox box, bool leavingField, string savedValue)
+        {
+            if (syncing) return true;
+            if (rejected.ContainsKey(box))
+            {
+                // Blur can revert an unsaved edit. A post-save restart failure is still relevant
+                // as long as the committed value is displayed, so only navigation or editing clears it.
+                if (leavingField && !string.Equals(box.Value, savedValue, StringComparison.Ordinal))
+                    RestoreRejectedField(box, savedValue);
+                return true;
+            }
+            // Navigation must still restore already-invalid input even during an operation.
+            return inputBlocked && !(leavingField && box.State == FieldState.Invalid);
+        }
+
+        private void SetFieldValue(FieldBox box, string value)
+        {
+            syncing = true;
+            try { box.Value = value; }
+            finally { syncing = false; }
+        }
+
+        private void ClearRejection(FieldBox box)
+        {
+            if (!rejected.Remove(box)) return;
+            rejectedHints.SetToolTip(box.Input, null);
+            EditCorrected?.Invoke();
+        }
+
+        private void RestoreRejectedField(FieldBox box, string savedValue)
+        {
+            SetFieldValue(box, savedValue);
+            box.State = FieldState.Normal;
+            ClearRejection(box);
         }
 
         internal void RevertInvalidFields()
         {
-            if (apachePortBox.State == FieldState.Invalid) CommitPort(isApache: true, leavingField: true);
-            if (mariaDbPortBox.State == FieldState.Invalid) CommitPort(isApache: false, leavingField: true);
-            if (rootBox.State == FieldState.Invalid) CommitRoot(leavingField: true);
+            Revert(apachePortBox, SavedPort(isApache: true), () => CommitPort(isApache: true, leavingField: true));
+            Revert(mariaDbPortBox, SavedPort(isApache: false), () => CommitPort(isApache: false, leavingField: true));
+            Revert(rootBox, saved.RootDirectory, () => CommitRoot(leavingField: true));
+
+            void Revert(FieldBox box, string value, Action leave)
+            {
+                if (rejected.ContainsKey(box)) RestoreRejectedField(box, value);
+                else if (box.State == FieldState.Invalid) leave();
+            }
         }
 
         private string SavedPort(bool isApache) => (isApache ? saved.ApachePort : saved.MariaDbPort).ToString(CultureInfo.InvariantCulture);
@@ -428,6 +512,7 @@ namespace SimpleWamp.App.Ui
 
         private void BrowseFolder()
         {
+            if (inputBlocked) return;
             using (var picker = new FolderBrowserDialog
             {
                 Description = text.Get("DocumentRoot"),
@@ -510,6 +595,7 @@ namespace SimpleWamp.App.Ui
             base.Dispose(disposing);
             if (disposing)
             {
+                rejectedHints.Dispose();
                 UiFonts.DisposeOwned(ref sectionFont);
                 UiFonts.DisposeOwned(ref labelFont);
             }

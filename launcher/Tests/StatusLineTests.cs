@@ -71,6 +71,47 @@ namespace SimpleWamp.Tests
             Assert.Empty(status.Message);
         }
 
+        [Theory]
+        [InlineData(SettingsStatusKind.Applied)]
+        [InlineData(SettingsStatusKind.Busy)]
+        public void ApplyNotificationFromPreviousVisitDoesNotReplaceCurrentStatus(SettingsStatusKind kind)
+        {
+            var status = new StatusLine(() => TimeSpan.Zero);
+            status.Show(SettingsStatusKind.Valid, "current");
+            status.ShowApply(kind, "late", sameVisit: false);
+            Assert.Equal("current", status.Message);
+        }
+
+        [Fact]
+        public void LateApplyFailureSurvivesForExactlySixSeconds()
+        {
+            var now = TimeSpan.Zero;
+            var status = new StatusLine(() => now);
+            status.ShowApply(SettingsStatusKind.Error, "apply failed", sameVisit: false);
+            now += TimeSpan.FromMilliseconds(5999);
+            status.PageChanged(leavingEditor: false);
+            Assert.Equal(SettingsStatusKind.Error, status.Kind);
+            Assert.Equal("apply failed", status.Message);
+            now += TimeSpan.FromMilliseconds(1);
+            Assert.Empty(status.Message);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ApplyFailureWithRejectedFieldIsInvalidUntilCorrectedOrNavigation(bool navigate)
+        {
+            var now = TimeSpan.Zero;
+            var status = new StatusLine(() => now);
+            status.ShowApply(SettingsStatusKind.Invalid, "rejected port", sameVisit: true);
+            now += TimeSpan.FromMinutes(1);
+            Assert.Equal(SettingsStatusKind.Invalid, status.Kind);
+            Assert.Equal("rejected port", status.Message);
+            if (navigate) status.PageChanged(leavingEditor: true);
+            else status.Corrected();
+            Assert.Empty(status.Message);
+        }
+
         [Fact]
         public void BusyStaysUntilReplacedAndPageChangeClearsImmediately()
         {
