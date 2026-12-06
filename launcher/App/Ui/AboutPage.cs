@@ -93,7 +93,7 @@ namespace SimpleWamp.App.Ui
             UiOverflowCheck.Check(overflows, "About.Tagline", text.Get("Tagline"), bodyFont, textW);
 
             int padX = DrawHelpers.Px(12, scale);
-            int rowW = Math.Max(40, compCardRect.Width - padX * 2);
+            int rowW = Math.Max(40, compCardRect.Width - padX * 2 - DrawHelpers.Px(21, scale));
             for (int i = 0; i < components.Length; i++)
             {
                 string ver = components[i].Value ?? text.Get("UnknownVersion");
@@ -161,7 +161,14 @@ namespace SimpleWamp.App.Ui
                         g.DrawLine(pen, compCardRect.X + padX, y, compCardRect.Right - padX, y);
                 }
                 var rowRect = new Rectangle(compCardRect.X + padX, y, Math.Max(40, compCardRect.Width - padX * 2), rowH);
-                TextRenderer.DrawText(g, components[i].Key, bodyFont, rowRect, theme.Text,
+                UiIcon? componentIcon = components[i].Key == "Apache" ? UiIcon.Feather
+                    : components[i].Key == "MariaDB" ? UiIcon.Database : (UiIcon?)null;
+                int iconSize = DrawHelpers.Px(16, scale);
+                if (componentIcon.HasValue)
+                    SvgIcons.Draw(g, componentIcon.Value, new RectangleF(rowRect.X, y + (rowH - iconSize) / 2f, iconSize, iconSize), theme.Muted);
+                int iconSpace = DrawHelpers.Px(21, scale);
+                var nameRect = new Rectangle(rowRect.X + iconSpace, y, Math.Max(0, rowRect.Width - iconSpace), rowH);
+                TextRenderer.DrawText(g, components[i].Key, bodyFont, nameRect, theme.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 string ver = components[i].Value ?? text.Get("UnknownVersion");
                 TextRenderer.DrawText(g, ver, bodyFont, rowRect, theme.Muted,

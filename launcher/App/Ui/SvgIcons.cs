@@ -13,7 +13,7 @@ namespace SimpleWamp.App.Ui
         Database,
         Folder,
         Document,
-        Server,
+        Feather,
         ChevronDown,
         Check,
         External,
@@ -128,14 +128,19 @@ namespace SimpleWamp.App.Ui
                             g.DrawLine(pen, 9f, 16f, 15f, 16f);
                             break;
 
-                        case UiIcon.Server:
-                            // Neutral two-unit server icon (SPEC D-R3-8: neutral server, not a feather).
-                            DrawRoundedBox(g, pen, 3f, 4.5f, 18f, 6.2f, 1.5f);
-                            DrawRoundedBox(g, pen, 3f, 13.3f, 18f, 6.2f, 1.5f);
-                            Dot(g, dotBrush, 7f, 7.6f, strokeInViewBox);
-                            Dot(g, dotBrush, 7f, 16.4f, strokeInViewBox);
-                            g.DrawLine(pen, 11f, 7.6f, 17f, 7.6f);
-                            g.DrawLine(pen, 11f, 16.4f, 17f, 16.4f);
+                        case UiIcon.Feather:
+                            // R3c preview feather, viewBox 24, 1.65 stroke with round caps.
+                            using (var feather = new GraphicsPath())
+                            {
+                                feather.AddBeziers(new[] { new PointF(20, 4), new PointF(12, 4), new PointF(7, 8.5f), new PointF(7, 15),
+                                    new PointF(7, 16.2f), new PointF(7.2f, 17.3f), new PointF(7.6f, 18.3f) });
+                                feather.StartFigure();
+                                feather.AddBeziers(new[] { new PointF(20, 4), new PointF(20, 12), new PointF(15.5f, 18), new PointF(8, 18),
+                                    new PointF(7.6f, 18), new PointF(7.2f, 18), new PointF(6.8f, 17.9f) });
+                                feather.StartFigure();
+                                feather.AddLine(4, 21, 13, 12);
+                                g.DrawPath(pen, feather);
+                            }
                             break;
 
                         case UiIcon.ChevronDown:

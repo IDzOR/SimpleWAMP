@@ -24,7 +24,7 @@ namespace SimpleWamp.App.Ui
         internal OverviewPage(Action<string> dispatch, Action<int> openConflictPort)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            apacheCard = new ServerCard("Apache", UiIcon.Server, supportsRestart: true);
+            apacheCard = new ServerCard("Apache", UiIcon.Feather, supportsRestart: true);
             mariaDbCard = new ServerCard("MariaDB", UiIcon.Database, supportsRestart: false);
             apacheCard.PrimaryActionClicked += () => dispatch("ToggleApache");
             apacheCard.RestartClicked += () => dispatch("RestartApache");
