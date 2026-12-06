@@ -22,6 +22,8 @@ namespace SimpleWamp.Tests
             public Exception FailStopDb { get; set; }
             public Exception FailSave { get; set; }
             public Exception FailStartApache { get; set; }
+            public Exception FailReloadApache { get; set; }
+            public Exception FailStartDb { get; set; }
             public string AnsiFallbackPath { get; set; }
             public LauncherSettings Committed { get; private set; }
             public bool CommittedLanguageChanged { get; private set; }
@@ -46,6 +48,7 @@ namespace SimpleWamp.Tests
             public Task ReloadApacheAsync(CancellationToken cancel)
             {
                 Trace.Add("reload-apache");
+                if (FailReloadApache != null) throw FailReloadApache;
                 return Task.CompletedTask;
             }
 
@@ -60,6 +63,7 @@ namespace SimpleWamp.Tests
             public Task StartMariaDbAsync(CancellationToken cancel)
             {
                 Trace.Add("start-db");
+                if (FailStartDb != null) throw FailStartDb;
                 MariaDbHasProcesses = true;
                 return Task.CompletedTask;
             }
@@ -238,6 +242,84 @@ namespace SimpleWamp.Tests
 
             await Assert.ThrowsAsync<InvalidOperationException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None));
             Assert.Empty(rt.Trace);
+        }
+
+        [Fact]
+        public async Task StartPortConflictPropagatesFailureAndNeverReportsApplied()
+        {
+            var conflict = new InvalidOperationException("Port 8181 is used by busy.exe (PID 4242)");
+            var rt = new FakeRuntime { FailStartApache = conflict };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8181;
+
+            var result = await SettingsApplier.TryApplyAsync(Pkg, prev, next, rt, CancellationToken.None);
+            bool showedApplied = result.Succeeded;
+
+            Assert.False(result.Succeeded);
+            Assert.False(showedApplied);
+            Assert.True(result.Committed); // D-R3-10: INI keeps new port while conflict card offers Change port
+            Assert.Same(conflict, result.Failure);
+            Assert.Equal(8181, rt.Committed.ApachePort);
+            Assert.Equal(new[] { "stop-apache", "save", "commit", "start-apache" }, rt.Trace);
+        }
+
+        [Fact]
+        public async Task ApacheExitDuringRestartFailsApplyAndNeverReportsApplied()
+        {
+            var exited = new InvalidOperationException("Apache exited before becoming ready (exit code 1). Check its logs.");
+            var rt = new FakeRuntime { FailStartApache = exited };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8182;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SettingsApplier.ApplyAsync(Pkg, prev, next, rt, CancellationToken.None));
+            var rt2 = new FakeRuntime { FailStartApache = exited };
+            var result = await SettingsApplier.TryApplyAsync(Pkg, prev, next, rt2, CancellationToken.None);
+            Assert.False(result.Succeeded);
+            Assert.Same(exited, result.Failure);
+            Assert.True(result.Committed);
+        }
+
+        [Fact]
+        public async Task MariaDbStartConflictAndApacheReloadFailureBothFailTryApply()
+        {
+            var dbConflict = new InvalidOperationException("Port 3399 is used by other.exe (PID 99)");
+            var rtDb = new FakeRuntime { FailStartDb = dbConflict };
+            var prev = new LauncherSettings();
+            var nextDb = prev.Clone();
+            nextDb.MariaDbPort = 3399;
+            var dbResult = await SettingsApplier.TryApplyAsync(Pkg, prev, nextDb, rtDb, CancellationToken.None);
+            Assert.False(dbResult.Succeeded);
+            Assert.Same(dbConflict, dbResult.Failure);
+
+            var reloadErr = new InvalidOperationException("Could not restart Apache. Check its logs.");
+            var rtReload = new FakeRuntime { FailReloadApache = reloadErr };
+            var nextRoot = prev.Clone();
+            nextRoot.RootDirectory = "{path}/site";
+            var reloadResult = await SettingsApplier.TryApplyAsync(Pkg, prev, nextRoot, rtReload, CancellationToken.None);
+            Assert.False(reloadResult.Succeeded);
+            Assert.Same(reloadErr, reloadResult.Failure);
+        }
+
+        [Fact]
+        public async Task TryApplyReportsCommittedFalseWhenSaveFailsAndSucceededTrueOnRealSuccess()
+        {
+            var rtFail = new FakeRuntime { FailSave = new IOException("readonly") };
+            var prev = new LauncherSettings();
+            var next = prev.Clone();
+            next.ApachePort = 8183;
+            var failed = await SettingsApplier.TryApplyAsync(Pkg, prev, next, rtFail, CancellationToken.None);
+            Assert.False(failed.Succeeded);
+            Assert.False(failed.Committed);
+            Assert.IsType<IOException>(failed.Failure);
+
+            var rtOk = new FakeRuntime();
+            var ok = await SettingsApplier.TryApplyAsync(Pkg, prev, next, rtOk, CancellationToken.None);
+            Assert.True(ok.Succeeded);
+            Assert.True(ok.Committed);
+            Assert.Null(ok.Failure);
+            Assert.NotNull(ok.Outcome);
         }
     }
 }

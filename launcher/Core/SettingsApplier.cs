@@ -36,9 +36,67 @@ namespace SimpleWamp.Core
         public bool LanguageChanged { get; }
     }
 
+    public sealed class SettingsApplyResult
+    {
+        private SettingsApplyResult(SettingsApplyOutcome outcome, Exception failure, bool committed)
+        {
+            Outcome = outcome;
+            Failure = failure;
+            Committed = committed;
+        }
+
+        public bool Succeeded => Failure == null && Outcome != null;
+        public SettingsApplyOutcome Outcome { get; }
+        public Exception Failure { get; }
+        public bool Committed { get; }
+
+        public static SettingsApplyResult Success(SettingsApplyOutcome outcome) => new SettingsApplyResult(outcome, null, true);
+        public static SettingsApplyResult Failed(Exception failure, bool committed) => new SettingsApplyResult(null, failure, committed);
+    }
+
     // Orchestrates auto-apply in Core so every stop/save/rollback/restart branch is unit-tested with fakes.
     public static class SettingsApplier
     {
+        // Returns a typed result so callers only show "Applied" when Succeeded is true.
+        // Start/reload failures after save keep the committed INI (D-R3-10 flow) and return Succeeded = false.
+        public static async Task<SettingsApplyResult> TryApplyAsync(string folder, LauncherSettings previous, LauncherSettings choice,
+            ISettingsRuntime runtime, CancellationToken cancel)
+        {
+            var tracker = new CommitTrackingRuntime(runtime);
+            try
+            {
+                var outcome = await ApplyAsync(folder, previous, choice, tracker, cancel);
+                return SettingsApplyResult.Success(outcome);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+            catch (Exception e)
+            {
+                return SettingsApplyResult.Failed(e, tracker.Committed);
+            }
+        }
+
+        private sealed class CommitTrackingRuntime : ISettingsRuntime
+        {
+            private readonly ISettingsRuntime inner;
+            internal CommitTrackingRuntime(ISettingsRuntime inner) => this.inner = inner;
+            internal bool Committed { get; private set; }
+            public bool ApacheHasProcesses => inner.ApacheHasProcesses;
+            public bool MariaDbHasProcesses => inner.MariaDbHasProcesses;
+            public bool ApacheCanReload => inner.ApacheCanReload;
+            public Task StopApacheAsync(CancellationToken cancel) => inner.StopApacheAsync(cancel);
+            public Task StartApacheAsync(CancellationToken cancel) => inner.StartApacheAsync(cancel);
+            public Task ReloadApacheAsync(CancellationToken cancel) => inner.ReloadApacheAsync(cancel);
+            public Task StopMariaDbAsync(CancellationToken cancel) => inner.StopMariaDbAsync(cancel);
+            public Task StartMariaDbAsync(CancellationToken cancel) => inner.StartMariaDbAsync(cancel);
+            public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback) => inner.SaveConfiguration(choice, ansiFallback);
+            public void CommitLiveSettings(LauncherSettings choice, bool languageChanged)
+            {
+                inner.CommitLiveSettings(choice, languageChanged);
+                Committed = true;
+            }
+            public void OnRestarting(SettingsRestartNotice notice) => inner.OnRestarting(notice);
+        }
+
         public static async Task<SettingsApplyOutcome> ApplyAsync(string folder, LauncherSettings previous, LauncherSettings choice,
             ISettingsRuntime runtime, CancellationToken cancel)
         {

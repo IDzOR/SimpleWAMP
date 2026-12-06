@@ -434,7 +434,7 @@ namespace SimpleWamp.App
         }
 
         private Task ToggleAsync(ServerController server) => server.HasProcesses ? StopCheckedAsync(server) : Start(server);
-        private async Task Start(ServerController server)
+        private async Task Start(ServerController server, bool propagateConflict = false)
         {
             try
             {
@@ -447,6 +447,7 @@ namespace SimpleWamp.App
                 int idx = ReferenceEquals(server, apache) ? 0 : 1;
                 serverConflicts[idx] = conflict.ShortMessage;
                 if (!closing) RefreshStatus();
+                if (propagateConflict) throw;
             }
         }
         private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
@@ -497,39 +498,45 @@ namespace SimpleWamp.App
             var runtime = new WindowSettingsRuntime(this);
             try
             {
-                var outcome = await SettingsApplier.ApplyAsync(folder, settings, choice, runtime, closingToken.Token);
-                if (!closing)
+                var result = await SettingsApplier.TryApplyAsync(folder, settings, choice, runtime, closingToken.Token);
+                if (closing) return;
+                if (result.Succeeded)
                 {
+                    log.Write("Settings applied");
                     view.SetSettingsStatus(SettingsStatusKind.Applied, text.Get("Applied"));
-                    foreach (string name in outcome.AnsiFallbacks)
+                    foreach (string name in result.Outcome.AnsiFallbacks)
                     {
                         var message = text.Format("AnsiTemplate", name);
                         log.Write("Warning: " + message);
                         view.ShowNotice(message);
                     }
                 }
+                else
+                {
+                    string statusMessage = FormatSettingsFailure(result.Failure);
+                    log.Write("Settings apply failed: " + Describe(result.Failure));
+                    view.SyncSettings(settings, text);
+                    view.SetSettingsStatus(SettingsStatusKind.Error, statusMessage);
+                    RefreshStatus();
+                }
             }
             catch (OperationCanceledException) when (closing) { }
-            catch (WebRootValidationException e)
+        }
+
+        private string FormatSettingsFailure(Exception failure)
+        {
+            if (failure is WebRootValidationException rootEx)
+                return WebRootValidator.FormatError(rootEx.Result, text);
+            if (failure is PortConflictException conflict)
+                return conflict.ShortMessage;
+            if (failure is AggregateException agg)
             {
-                var message = WebRootValidator.FormatError(e.Result, text);
-                log.Write("Error: " + message);
-                if (!closing)
-                {
-                    view.SyncSettings(settings, text);
-                    view.SetSettingsStatus(SettingsStatusKind.Error, message);
-                }
+                var parts = new List<string>();
+                foreach (var inner in agg.Flatten().InnerExceptions)
+                    parts.Add(FormatSettingsFailure(inner));
+                return string.Join("; ", parts);
             }
-            catch (Exception e)
-            {
-                var message = Describe(e);
-                log.Write("Error: " + message);
-                if (!closing)
-                {
-                    view.SyncSettings(settings, text);
-                    view.SetSettingsStatus(SettingsStatusKind.Error, message);
-                }
-            }
+            return Describe(failure);
         }
 
         private sealed class WindowSettingsRuntime : ISettingsRuntime
@@ -540,10 +547,10 @@ namespace SimpleWamp.App
             public bool MariaDbHasProcesses => owner.db.HasProcesses;
             public bool ApacheCanReload => owner.apache.Status() == ServerStatus.Running;
             public Task StopApacheAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.apache);
-            public Task StartApacheAsync(CancellationToken cancel) => owner.Start(owner.apache);
+            public Task StartApacheAsync(CancellationToken cancel) => owner.Start(owner.apache, propagateConflict: true);
             public Task ReloadApacheAsync(CancellationToken cancel) => owner.apache.RestartApacheAsync(cancel);
             public Task StopMariaDbAsync(CancellationToken cancel) => owner.StopCheckedAsync(owner.db);
-            public Task StartMariaDbAsync(CancellationToken cancel) => owner.Start(owner.db);
+            public Task StartMariaDbAsync(CancellationToken cancel) => owner.Start(owner.db, propagateConflict: true);
 
             public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback) =>
                 Configuration.Save(owner.folder, choice, System.Text.Encoding.Default, ansiFallback, owner.phpFolder);
