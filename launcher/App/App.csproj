@@ -19,6 +19,7 @@
     <!-- Compile the tested portable sources into the exe for single-file deployment. -->
     <Compile Include="../Core/*.cs" Link="Core/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Artwork/app.svg" LogicalName="SimpleWamp.Artwork.app.svg" />
+    <EmbeddedResource Include="Artwork/tray/tray3_*.svg" LogicalName="SimpleWamp.Artwork.tray.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../lang/en.ini" LogicalName="SimpleWamp.English.ini" />
   </ItemGroup>
 </Project>

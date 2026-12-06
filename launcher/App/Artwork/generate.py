@@ -122,18 +122,21 @@ def _parse_shapes(source):
         raise ValueError(f'Unsupported viewBox: {source}')
     shapes = []
     for element in root:
+        tag = element.tag.split('}')[-1]
+        if tag in ('title', 'desc'):
+            continue
         attrs = element.attrib
         rgb = _parse_color(attrs.get('fill'))
         if rgb is None:
             continue
-        if element.tag.endswith('}circle'):
+        if tag == 'circle':
             x, y, radius = (float(attrs[key]) for key in ('cx', 'cy', 'r'))
             shapes.append(('box', x, y, radius, radius, radius, rgb))
-        elif element.tag.endswith('}rect'):
+        elif tag == 'rect':
             x, y, width, height = (float(attrs[key]) for key in ('x', 'y', 'width', 'height'))
             radius = float(attrs.get('rx', '0'))
             shapes.append(('box', x + width / 2, y + height / 2, width / 2, height / 2, radius, rgb))
-        elif element.tag.endswith('}path'):
+        elif tag == 'path':
             shapes.append(('path', _flatten_path(attrs.get('d', '')), rgb))
         else:
             raise ValueError(f'Unsupported shape: {element.tag}')
@@ -191,12 +194,21 @@ def dib(size, pixels):
     return struct.pack('<IiiHHIIIIII', 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0) + bgra + masks
 
 
-def render_ico_bytes(source, include_256=False):
+def render_ico_bytes(source, include_256=False, small_tray_dir=None):
     sizes = [16, 20, 24, 32, 40, 48, 64] + ([256] if include_256 else [])
     entries, images = bytearray(), bytearray()
     png64 = None
+    if small_tray_dir is None and source.stem == 'app':
+        candidate = source.parent / 'tray'
+        if candidate.is_dir():
+            small_tray_dir = candidate
     for size in sizes:
-        pixels = raster(source, size)
+        frame_source = source
+        if small_tray_dir is not None and size in (16, 20, 24, 32):
+            small_svg = small_tray_dir / f'tray3_none_{size}.svg'
+            if small_svg.is_file():
+                frame_source = small_svg
+        pixels = raster(frame_source, size)
         if size == 64:
             png64 = png(size, pixels)
         image = png(size, pixels) if size == 256 else dib(size, pixels)
@@ -204,19 +216,6 @@ def render_ico_bytes(source, include_256=False):
                                len(image), 6 + len(sizes) * 16 + len(images))
         images += image
     return struct.pack('<HHH', 0, 1, len(sizes)) + entries + images, png64
-
-
-def derive_tray_svgs(artwork_dir):
-    base = (artwork_dir / 'app.svg').read_text(encoding='utf-8').rstrip()
-    if not base.endswith('</svg>'):
-        raise ValueError('app.svg must end with </svg>')
-    prefix = base[:-len('</svg>')].rstrip()
-    for name, color in BADGES.items():
-        svg = (f'{prefix}\n'
-               f'  <circle cx="49" cy="49" r="14" fill="{BADGE_RING}"/>\n'
-               f'  <circle cx="49" cy="49" r="10" fill="{color}"/>\n'
-               f'</svg>')
-        (artwork_dir / f'{name}.svg').write_text(svg, encoding='utf-8')
 
 
 def generate(source):
@@ -228,6 +227,4 @@ def generate(source):
 
 if __name__ == '__main__':
     artwork = Path(__file__).parent
-    derive_tray_svgs(artwork)
-    for source in sorted(artwork.glob('*.svg')):
-        generate(source)
+    generate(artwork / 'app.svg')

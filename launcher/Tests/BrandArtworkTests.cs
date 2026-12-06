@@ -55,5 +55,45 @@ namespace SimpleWamp.Tests
             const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 24 24""><rect x=""0"" y=""0"" width=""24"" height=""24"" fill=""#000""/></svg>";
             Assert.Throws<FormatException>(() => BrandArtwork.Parse(svg));
         }
+
+        [Fact]
+        public void ParsesAll8EmbeddedUniform3BarTraySvgsAndRecolorsAll5States()
+        {
+            var trayDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "App", "Artwork", "tray"));
+            Assert.True(Directory.Exists(trayDir), "Missing " + trayDir);
+
+            var files = Directory.GetFiles(trayDir, "tray3_*.svg");
+            Assert.Equal(8, files.Length);
+
+            foreach (int size in new[] { 16, 20, 24, 32 })
+            {
+                var runPath = Path.Combine(trayDir, $"tray3_run_{size}.svg");
+                var nonePath = Path.Combine(trayDir, $"tray3_none_{size}.svg");
+                Assert.True(File.Exists(runPath), "Missing " + runPath);
+                Assert.True(File.Exists(nonePath), "Missing " + nonePath);
+
+                var template = BrandArtwork.Parse(File.ReadAllText(runPath));
+                Assert.Equal(4, template.Shapes.Count); // 1 dark tile + 3 full bars
+                Assert.Equal(BrandShapeKind.Path, template.Shapes[0].Kind);
+                Assert.Equal(TrayStatus.TileRgb, template.Shapes[0].FillRgb);
+                for (int i = 1; i < 4; i++) Assert.Equal(TrayStatus.RunningBarRgb, template.Shapes[i].FillRgb);
+
+                foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
+                {
+                    int expectedBar = TrayStatus.BarColorRgb(state);
+                    var colored = template.WithRecoloredFill(TrayStatus.RunningBarRgb, expectedBar);
+                    Assert.Equal(4, colored.Shapes.Count);
+                    Assert.Equal(TrayStatus.TileRgb, colored.Shapes[0].FillRgb);
+                    for (int i = 1; i < 4; i++) Assert.Equal(expectedBar, colored.Shapes[i].FillRgb);
+                }
+
+                var noState = BrandArtwork.Parse(File.ReadAllText(nonePath));
+                Assert.Equal(4, noState.Shapes.Count);
+                Assert.Equal(TrayStatus.TileRgb, noState.Shapes[0].FillRgb);
+                Assert.Equal(0x22D3EE, noState.Shapes[1].FillRgb);
+                Assert.Equal(0x5E9BF3, noState.Shapes[2].FillRgb);
+                Assert.Equal(0x8B5CF6, noState.Shapes[3].FillRgb);
+            }
+        }
     }
 }

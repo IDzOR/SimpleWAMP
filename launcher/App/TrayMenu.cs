@@ -7,8 +7,6 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
-    internal enum TrayState { Stopped, Running, Transition }
-
     internal static class TrayMenu
     {
         internal static ContextMenuStrip Create(Localizer text, UiTheme theme, Action<string> action)
@@ -33,28 +31,30 @@ namespace SimpleWamp.App
             if (!actual.Select(item => item.Name).SequenceEqual(expected) ||
                 actual.Any(item => item.Text != (item.Name == "PhpMyAdmin" ? "phpMyAdmin" : text.Get(item.Name))))
                 throw new InvalidDataException("Tray menu does not contain the expected commands and labels.");
-            if (StateOf(ServerStatus.Running, ServerStatus.Running) != TrayState.Running ||
-                StateOf(ServerStatus.Stopped, ServerStatus.Running) != TrayState.Stopped ||
-                StateOf(ServerStatus.Running, ServerStatus.Starting) != TrayState.Transition ||
-                StateOf(ServerStatus.Stopping, ServerStatus.Running) != TrayState.Transition ||
-                StateOf(ServerStatus.Restarting, ServerStatus.Running) != TrayState.Transition ||
-                StateOf(ServerStatus.Running, ServerStatus.Unresponsive) != TrayState.Transition)
+            if (TrayStatus.Map(ServerStatus.Running, ServerStatus.Running, false, false) != TrayState.Running ||
+                TrayStatus.Map(ServerStatus.Stopped, ServerStatus.Running, false, false) != TrayState.Partial ||
+                TrayStatus.Map(ServerStatus.Running, ServerStatus.Stopped, false, true) != TrayState.Partial ||
+                TrayStatus.Map(ServerStatus.Stopped, ServerStatus.Stopped, true, false) != TrayState.Error ||
+                TrayStatus.Map(ServerStatus.Stopped, ServerStatus.Stopped, false, false) != TrayState.Idle ||
+                TrayStatus.Map(ServerStatus.Running, ServerStatus.Starting, false, false) != TrayState.Transition ||
+                TrayStatus.Map(ServerStatus.Stopping, ServerStatus.Running, false, false) != TrayState.Transition ||
+                TrayStatus.Map(ServerStatus.Restarting, ServerStatus.Running, false, false) != TrayState.Transition ||
+                TrayStatus.Map(ServerStatus.Running, ServerStatus.Unresponsive, false, false) != TrayState.Transition)
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
+            using (BrandIcons.CreateMultiSizeAppIcon()) { }
             foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
+            {
+                var tip = TrayStatus.FormatTooltip(state, text, state == TrayState.Error ? "Port 8080" : null);
+                if (string.IsNullOrWhiteSpace(tip) || tip.Length > TrayStatus.MaxTooltipLength)
+                    throw new InvalidDataException("Invalid tray tooltip for state " + state + ": " + tip);
                 foreach (int sz in new[] { 16, 20, 24, 32 })
                     using (BrandIcons.CreateTrayIcon(state, sz)) { }
+            }
         }
 
         internal static Icon ReadAppIcon() => BrandIcons.CreateMultiSizeAppIcon();
 
-        internal static Icon ReadIcon(TrayState state) => BrandIcons.CreateTrayIcon(state, Math.Max(16, SystemInformation.SmallIconSize.Width));
-
-        internal static TrayState StateOf(ServerStatus apache, ServerStatus db) =>
-            IsTransition(apache) || IsTransition(db) ? TrayState.Transition :
-            apache == ServerStatus.Running && db == ServerStatus.Running ? TrayState.Running : TrayState.Stopped;
-
-        private static bool IsTransition(ServerStatus state) =>
-            state == ServerStatus.Starting || state == ServerStatus.Stopping || state == ServerStatus.Restarting ||
-            state == ServerStatus.Unresponsive;
+        internal static Icon ReadIcon(TrayState state) =>
+            BrandIcons.CreateTrayIcon(state, Math.Max(16, SystemInformation.SmallIconSize.Width));
     }
 }

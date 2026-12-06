@@ -27,7 +27,7 @@ namespace SimpleWamp.App
         private readonly double previewScale;
         private readonly int? testDpiOverride;
         private readonly Icon appIcon;
-        private readonly Icon[] trayIcons;
+        private readonly Dictionary<TrayState, Icon> trayIcons;
         private readonly NotifyIcon tray;
         private readonly CancellationTokenSource closingToken = new CancellationTokenSource();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 750 };
@@ -38,11 +38,13 @@ namespace SimpleWamp.App
         private Task pending = Task.CompletedTask;
         private LauncherSettings queuedSettings;
         private readonly string[] serverConflicts = new string[2];
+        private readonly string[] serverFailures = new string[2];
         private readonly HashSet<string> loggedOverflows = new HashSet<string>(StringComparer.Ordinal);
         private int conflictTick;
         private double currentScale = 1.0;
         private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
+        private string lastTrayTooltip;
         internal int ExitCode { get; private set; }
 
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
@@ -67,11 +69,13 @@ namespace SimpleWamp.App
             appIcon = TrayMenu.ReadAppIcon();
             if (!Preview)
             {
-                trayIcons = new[]
+                trayIcons = new Dictionary<TrayState, Icon>
                 {
-                    TrayMenu.ReadIcon(TrayState.Stopped),
-                    TrayMenu.ReadIcon(TrayState.Running),
-                    TrayMenu.ReadIcon(TrayState.Transition)
+                    { TrayState.Running, TrayMenu.ReadIcon(TrayState.Running) },
+                    { TrayState.Partial, TrayMenu.ReadIcon(TrayState.Partial) },
+                    { TrayState.Error, TrayMenu.ReadIcon(TrayState.Error) },
+                    { TrayState.Idle, TrayMenu.ReadIcon(TrayState.Idle) },
+                    { TrayState.Transition, TrayMenu.ReadIcon(TrayState.Transition) }
                 };
                 tray = new NotifyIcon();
                 tray.DoubleClick += (_, __) => ShowWindow();
@@ -179,6 +183,7 @@ namespace SimpleWamp.App
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
             RebuildMenus();
             lastTrayState = null;
+            lastTrayTooltip = null;
             ResumeLayout(true);
         }
 
@@ -511,6 +516,8 @@ namespace SimpleWamp.App
         private Task ToggleAsync(ServerController server) => server.HasProcesses ? StopCheckedAsync(server) : Start(server);
         private async Task Start(ServerController server, bool propagateConflict = false)
         {
+            int idx = ReferenceEquals(server, apache) ? 0 : 1;
+            serverFailures[idx] = null;
             try
             {
                 await server.StartAsync(closingToken.Token);
@@ -519,16 +526,24 @@ namespace SimpleWamp.App
             {
                 // D-R3-10: show the port conflict inline in the affected server card (not a blocking dialog).
                 log.Write("Warning: " + conflict.Message);
-                int idx = ReferenceEquals(server, apache) ? 0 : 1;
                 serverConflicts[idx] = conflict.ShortMessage;
                 if (!closing) RefreshStatus();
                 if (propagateConflict) throw;
+            }
+            catch (OperationCanceledException) when (closing) { throw; }
+            catch (Exception failure)
+            {
+                serverFailures[idx] = Describe(failure);
+                if (!closing) RefreshStatus();
+                throw;
             }
         }
         private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
 
         private async Task StopCheckedAsync(ServerController server)
         {
+            int idx = ReferenceEquals(server, apache) ? 0 : 1;
+            serverFailures[idx] = null;
             if (!await server.StopAsync()) throw new InvalidOperationException(text.Format("StopFailed", server.Name));
         }
 
@@ -713,20 +728,27 @@ namespace SimpleWamp.App
                 var sql = db.Status();
                 var hasApache = apache.HasProcesses;
                 var hasDb = db.HasProcesses;
-                if (hasApache) serverConflicts[0] = null;
-                if (hasDb) serverConflicts[1] = null;
+                if (hasApache) { serverConflicts[0] = null; serverFailures[0] = null; }
+                if (hasDb) { serverConflicts[1] = null; serverFailures[1] = null; }
                 view.SetServer(0, web, hasApache, active, settings.ApachePort, serverConflicts[0]);
                 view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, serverConflicts[1]);
                 view.SetBusy(!active);
                 trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
                 trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);
-                var state = TrayMenu.StateOf(web, sql);
+                bool apacheFailed = serverConflicts[0] != null || serverFailures[0] != null || apache.UnexpectedExit;
+                bool dbFailed = serverConflicts[1] != null || serverFailures[1] != null || db.UnexpectedExit;
+                var state = TrayStatus.Map(web, sql, apacheFailed, dbFailed);
+                string errorDetail = serverConflicts[0] ?? serverConflicts[1] ?? serverFailures[0] ?? serverFailures[1];
+                string tooltip = TrayStatus.FormatTooltip(state, text, errorDetail);
                 if (lastTrayState != state)
                 {
-                    tray.Icon = trayIcons[(int)state];
-                    var label = text.Get("Tray" + state);
-                    tray.Text = label.Substring(0, Math.Min(label.Length, 63));
+                    tray.Icon = trayIcons[state];
                     lastTrayState = state;
+                }
+                if (!string.Equals(lastTrayTooltip, tooltip, StringComparison.Ordinal))
+                {
+                    tray.Text = tooltip;
+                    lastTrayTooltip = tooltip;
                 }
             }
             catch (Exception e) { timer.Stop(); Report(Describe(e)); }
@@ -804,7 +826,7 @@ namespace SimpleWamp.App
                 trayMenu?.Dispose();
                 logs?.Dispose();
                 base.Dispose(disposing);
-                if (trayIcons != null) foreach (var icon in trayIcons) icon.Dispose();
+                if (trayIcons != null) foreach (var icon in trayIcons.Values) icon.Dispose();
                 appIcon?.Dispose();
             }
             else base.Dispose(disposing);

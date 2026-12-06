@@ -328,6 +328,11 @@ class BrandArtworkGeneratorTests(unittest.TestCase):
             sys.path.remove(str(artwork_dir))
         expected_ico, _ = gen.render_ico_bytes(artwork_dir / 'app.svg', include_256=True)
         self.assertEqual((artwork_dir / 'app.ico').read_bytes(), expected_ico)
+        tray_svgs = sorted((artwork_dir / 'tray').glob('tray3_*.svg'))
+        self.assertEqual(len(tray_svgs), 8)
+        for svg in tray_svgs:
+            px = gen.raster(svg, 16)
+            self.assertEqual(len(px), 16 * 16 * 4)
         with tempfile.TemporaryDirectory() as temp:
             custom = pathlib.Path(temp) / 'custom.svg'
             custom.write_text(

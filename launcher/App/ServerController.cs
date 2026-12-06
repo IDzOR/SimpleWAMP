@@ -44,6 +44,9 @@ namespace SimpleWamp.App
         private string cachedConflictExe;
         private string latchedConflict;
         private int latchedConflictPort;
+        private bool wasRunning;
+
+        internal bool UnexpectedExit { get; private set; }
 
         internal ServerController(string folder, ServerKind kind, int port, Localizer text, LauncherLog log)
         {
@@ -121,8 +124,15 @@ namespace SimpleWamp.App
 
         internal void SampleStatus()
         {
+            bool alive = ParentAlive;
+            if (phase == ServerPhase.None && wasRunning && !alive)
+            {
+                wasRunning = false;
+                UnexpectedExit = true;
+                log.Write($"{Name}: exited unexpectedly");
+            }
             bool ready = phase == ServerPhase.None && Ready;
-            state.Observe(phase, ParentAlive, ready);
+            state.Observe(phase, alive, ready);
         }
 
         internal void RotateLogs()
@@ -151,6 +161,8 @@ namespace SimpleWamp.App
                 throw new PortConflictException(port, exe, pid, text.PortConflict(port, exe, pid), shortMessage);
             }
             latchedConflict = null;
+            UnexpectedExit = false;
+            wasRunning = false;
             RotateLogs();
             ErrorLogStart = LogFiles.Length(errorLog);
             phase = ServerPhase.Starting;
@@ -169,6 +181,7 @@ namespace SimpleWamp.App
                         throw new ComponentFailure(Name, text.Format("ServerExited", Name, process.ExitCode));
                     if (Ready)
                     {
+                        wasRunning = true;
                         state.Observe(ServerPhase.None, true, true);
                         log.Write($"{Name}: ready on 127.0.0.1:{port}");
                         return;
@@ -188,6 +201,8 @@ namespace SimpleWamp.App
 
         internal async Task<bool> StopAsync()
         {
+            wasRunning = false;
+            UnexpectedExit = false;
             if (!HasProcesses)
             {
                 ReleaseProcess();

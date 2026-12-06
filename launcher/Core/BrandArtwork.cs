@@ -72,6 +72,18 @@ namespace SimpleWamp.Core
 
         private BrandArtwork(IReadOnlyList<BrandShape> shapes) => Shapes = shapes;
 
+        public BrandArtwork WithRecoloredFill(int fromRgb, int toRgb)
+        {
+            if (fromRgb == toRgb) return this;
+            var list = new List<BrandShape>(Shapes.Count);
+            foreach (var s in Shapes)
+            {
+                int? nextFill = s.FillRgb == fromRgb ? toRgb : s.FillRgb;
+                list.Add(new BrandShape(s.Kind, s.X, s.Y, s.Width, s.Height, s.Radius, nextFill, s.StrokeRgb, s.StrokeWidth, s.Commands));
+            }
+            return new BrandArtwork(list);
+        }
+
         public static BrandArtwork Parse(string svgText)
         {
             if (string.IsNullOrWhiteSpace(svgText)) throw new FormatException("Empty brand SVG.");
@@ -87,6 +99,7 @@ namespace SimpleWamp.Core
             foreach (var el in root.Elements())
             {
                 string tag = el.Name.LocalName;
+                if (tag == "title" || tag == "desc") continue;
                 int? fill = ParseColor((string)el.Attribute("fill"));
                 int? stroke = ParseColor((string)el.Attribute("stroke"));
                 float strokeWidth = ParseFloat((string)el.Attribute("stroke-width"), stroke.HasValue ? 1f : 0f);
