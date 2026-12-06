@@ -128,5 +128,19 @@ namespace SimpleWamp.Tests
             Assert.Equal("Text overflow: Settings.Status vertical clip (bottom 289px > viewport 274px)",
                 UiLayout.FormatVerticalClipMessage("Settings.Status", 289, 274));
         }
+
+        [Fact]
+        public void AboutPageComponentsUsePlainTextRowsWithoutComponentIcons()
+        {
+            string aboutPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(
+                System.AppContext.BaseDirectory, "..", "..", "..", "..", "App", "Ui", "AboutPage.cs"));
+            string code = System.IO.File.ReadAllText(aboutPath);
+            Assert.DoesNotContain("SvgIcons.Draw", code, System.StringComparison.Ordinal);
+            Assert.DoesNotContain("UiIcon.Feather", code, System.StringComparison.Ordinal);
+            Assert.DoesNotContain("UiIcon.Database", code, System.StringComparison.Ordinal);
+            Assert.Contains("DrawLogoGlow", code, System.StringComparison.Ordinal);
+            Assert.Contains("BrandIcons.DrawLogo", code, System.StringComparison.Ordinal);
+            Assert.Contains("githubButton", code, System.StringComparison.Ordinal);
+        }
     }
 }
