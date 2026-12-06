@@ -664,7 +664,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
     }
     $scale = $TestDpi / 100.0
-    $expectedH = [int][Math]::Round((288 + $ExtraLogicalHeight) * $scale)
+    $expectedH = [int][Math]::Round((296 + $ExtraLogicalHeight) * $scale)
     $expectedW = [int][Math]::Round(520 * $scale)
     $style = [RealLauncherWindow]::GetWindowLong($Hwnd, -16) # GWL_STYLE
     if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {

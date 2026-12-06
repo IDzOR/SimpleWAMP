@@ -107,7 +107,7 @@ namespace SimpleWamp.Tests
         public void AllThreePagesFitWithoutVerticalClippingWithAndWithoutNoticeBar(double scale, bool noticeVisible)
         {
             int requiredLogicalH = UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible);
-            Assert.Equal(noticeVisible ? 316 : 288, requiredLogicalH);
+            Assert.Equal(noticeVisible ? 324 : 296, requiredLogicalH);
             Assert.Equal(20, UiLayout.TransientMessageLogicalHeight);
 
             int clientH = UiScale.Pixels(requiredLogicalH, scale);
@@ -118,6 +118,49 @@ namespace SimpleWamp.Tests
             Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeOverviewContentBottom(scale, 1), viewport));
             Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeOverviewContentBottom(scale, 2), viewport));
             Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeAboutContentBottom(scale, 5), viewport));
+        }
+
+        [Theory]
+        [InlineData("en")]
+        [InlineData("cs")]
+        public void AllPagesFitWithoutVerticalClippingAcrossEveryIntegerDpi(string lang)
+        {
+            var localizer = Localizer.Load(System.AppContext.BaseDirectory, lang);
+            Assert.False(string.IsNullOrEmpty(localizer.Get("WebRoot")));
+            Assert.False(string.IsNullOrEmpty(localizer.Get("QuickActions")));
+            Assert.False(string.IsNullOrEmpty(localizer.Get("License")));
+
+            for (int dpi = 96; dpi <= 288; dpi++)
+            {
+                double scale = UiScale.Resolve(dpi, testDpiPercent: null, previewScale: 0);
+                foreach (bool noticeVisible in new[] { false, true })
+                {
+                    int clientH = UiScale.Pixels(UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible), scale);
+                    int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);
+                    int maxAllowedBottom = viewport - 1;
+
+                    int settingsBottom = UiLayout.ComputeSettingsContentBottom(scale);
+                    Assert.True(settingsBottom <= maxAllowedBottom,
+                        $"[{lang}] Settings clips at DPI {dpi} (notice={noticeVisible}): bottom {settingsBottom} > viewport-1 {maxAllowedBottom}");
+                    Assert.True(settingsBottom <= clientH - 1,
+                        $"[{lang}] Settings clips client at DPI {dpi} (notice={noticeVisible}): bottom {settingsBottom} > client-1 {clientH - 1}");
+
+                    for (int conflicts = 0; conflicts <= 2; conflicts++)
+                    {
+                        int overviewBottom = UiLayout.ComputeOverviewContentBottom(scale, conflicts);
+                        Assert.True(overviewBottom <= maxAllowedBottom,
+                            $"[{lang}] Overview({conflicts}) clips at DPI {dpi} (notice={noticeVisible}): bottom {overviewBottom} > viewport-1 {maxAllowedBottom}");
+                        Assert.True(overviewBottom <= clientH - 1,
+                            $"[{lang}] Overview({conflicts}) clips client at DPI {dpi} (notice={noticeVisible}): bottom {overviewBottom} > client-1 {clientH - 1}");
+                    }
+
+                    int aboutBottom = UiLayout.ComputeAboutContentBottom(scale, 5);
+                    Assert.True(aboutBottom <= maxAllowedBottom,
+                        $"[{lang}] About clips at DPI {dpi} (notice={noticeVisible}): bottom {aboutBottom} > viewport-1 {maxAllowedBottom}");
+                    Assert.True(aboutBottom <= clientH - 1,
+                        $"[{lang}] About clips client at DPI {dpi} (notice={noticeVisible}): bottom {aboutBottom} > client-1 {clientH - 1}");
+                }
+            }
         }
 
         [Fact]

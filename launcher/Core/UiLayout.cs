@@ -56,7 +56,9 @@ namespace SimpleWamp.Core
         }
 
         public const int BaseClientLogicalWidth = 520;
-        public const int BaseClientLogicalHeight = 288;
+        // Includes >=8 logical px safety margin above Settings content (265 + 20 strip = 285)
+        // so cumulative Math.Round steps never clip at fractional Windows DPIs (96..288).
+        public const int BaseClientLogicalHeight = 296;
         public const int TransientMessageLogicalHeight = 20;
         public const int NoticeBarLogicalHeight = 28;
 
