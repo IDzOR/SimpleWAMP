@@ -17,7 +17,7 @@ namespace SimpleWamp.App.Ui
         private FieldState state = FieldState.Normal;
 
         internal TextBox Input { get; }
-        internal event EventHandler CommitRequested;
+        internal event Action<bool> CommitRequested;
 
         internal FieldBox()
         {
@@ -29,16 +29,21 @@ namespace SimpleWamp.App.Ui
                 Margin = Padding.Empty
             };
             Input.GotFocus += (_, __) => Invalidate();
-            Input.LostFocus += (_, __) => Invalidate();
+            Input.LostFocus += (_, __) =>
+            {
+                Invalidate();
+                // Leave handles normal navigation; LostFocus also covers leaving the window itself.
+                if (state == FieldState.Invalid) CommitRequested?.Invoke(true);
+            };
             Input.KeyDown += (_, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
                 {
                     e.SuppressKeyPress = true;
-                    CommitRequested?.Invoke(this, EventArgs.Empty);
+                    CommitRequested?.Invoke(false);
                 }
             };
-            Input.Leave += (_, __) => CommitRequested?.Invoke(this, EventArgs.Empty);
+            Input.Leave += (_, __) => CommitRequested?.Invoke(true);
             Controls.Add(Input);
             Click += (_, __) => Input.Focus();
         }

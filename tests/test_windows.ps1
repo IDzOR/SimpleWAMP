@@ -239,7 +239,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
             $decision = (Select-String -LiteralPath $launcherLog -Pattern $decisionPattern | Select-Object -Last 1).Matches[0]
             Select-String -LiteralPath $launcherLog -SimpleMatch ' PHP: ' | ForEach-Object { Write-Host $_.Line }
             $noAlias = !$decision.Groups[1].Success
-            if ($noAlias) { $mechanism = 'original; alias nedostupný' }
+            if ($noAlias) { $mechanism = "original; alias nedostupn`u{FD}" }
             else {
                 $phpAlias = $decision.Groups[3].Value
                 $mechanism = $decision.Groups[1].Value
@@ -321,7 +321,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         }
         return $outcome
     } catch {
-        Write-Host "AC-9 failure [$Label] – PHP diagnostics ($Folder): $_"
+        Write-Host "AC-9 failure [$Label] - PHP diagnostics ($Folder): $_"
         if (!$reply) { Write-Host 'No valid apache2handler diagnostics response (loaded ini and extension_dir unavailable)' }
         $proc.Refresh()
         Write-Host "Launcher PID $($proc.Id), exited=$($proc.HasExited), inspected PHP warning HWND=$warning"
@@ -346,7 +346,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
 
 function Invoke-BlockedAliasProbe {
     $parent = Join-Path $WorkDirectory 'forced no alias'
-    $folder = New-Copy 'Složka Čeština' $parent
+    $folder = New-Copy "Slo`u{17E}ka `u{10C}e`u{161}tina" $parent
     $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
     if ([SimpleWampCiWindow]::HasAsciiShortPath($folder)) {
         throw "Fallback fixture still has an ASCII short path (Win32 $shortError)"
@@ -383,7 +383,7 @@ function Invoke-BlockedAliasProbe {
             [IO.File]::Open($blocker, [IO.FileMode]::CreateNew).Dispose()
             $blockers.Add($blocker)
         }
-        $result = Invoke-PhpPathProbe $folder 'řízený fallback' -Unicode -ExpectedMechanism 'original; alias nedostupný' -ExpectDegraded
+        $result = Invoke-PhpPathProbe $folder "`u{159}`u{ED}zen`u{FD} fallback" -Unicode -ExpectedMechanism "original; alias nedostupn`u{FD}" -ExpectDegraded
         Assert-NoStackProcesses $folder
         foreach ($blocker in $blockers) {
             if (!(Test-Path -LiteralPath $blocker -PathType Leaf)) { throw "Launcher modified a foreign alias entry $blocker" }
@@ -397,16 +397,16 @@ function Invoke-BlockedAliasProbe {
 
 function Invoke-EmptyStubRepairProbe {
     $parent = Join-Path $WorkDirectory 'junction self repair'
-    $folder = New-Copy 'Složka Čeština' $parent
+    $folder = New-Copy "Slo`u{17E}ka `u{10C}e`u{161}tina" $parent
     $shortError = [SimpleWampCiWindow]::SetShortName((Split-Path -Parent $folder), '')
     if ([SimpleWampCiWindow]::HasAsciiShortPath($folder)) {
-        return "NEOVĚŘENO (runner neposkytl absenci 8.3, Win32 $shortError)"
+        return "NEOV`u{11A}`u{158}ENO (runner neposkytl absenci 8.3, Win32 $shortError)"
     }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
     $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
     $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes($folder))).ToLowerInvariant()
     $base = [Environment]::GetFolderPath('LocalApplicationData')
-    if (!$base -or $base -match '[^\x00-\x7f]') { return 'NEOVĚŘENO (LocalApplicationData není ASCII)' }
+    if (!$base -or $base -match '[^\x00-\x7f]') { return "NEOV`u{11A}`u{158}ENO (LocalApplicationData nen`u{ED} ASCII)" }
     $root = Join-Path $base "SimpleWAMP-links-$sid-$sessionId"
     $stub = Join-Path $root $key
     $createdRoot = $false
@@ -421,7 +421,7 @@ function Invoke-EmptyStubRepairProbe {
             $createdRoot = $true
         }
         [void](New-Item -ItemType Directory -Path $stub)
-        $result = Invoke-PhpPathProbe $folder 'oprava prázdného pahýlu (R-4)' -Unicode -ExpectedMechanism 'junction (created)'
+        $result = Invoke-PhpPathProbe $folder "oprava pr`u{E1}zdn`u{E9}ho pah`u{FD}lu (R-4)" -Unicode -ExpectedMechanism 'junction (created)'
         Assert-NoStackProcesses $folder
         if (Test-Path -LiteralPath $stub) { throw "Repaired junction was not removed on exit: $stub" }
         return $result
@@ -433,12 +433,12 @@ function Invoke-EmptyStubRepairProbe {
 
 function Invoke-ShortAliasProbe {
     $parent = Join-Path $publicCopy 'AC9 short path'
-    $dest = (New-Item -ItemType Directory -Force -Path (Join-Path $parent 'Složka Čeština')).FullName
+    $dest = (New-Item -ItemType Directory -Force -Path (Join-Path $parent "Slo`u{17E}ka `u{10C}e`u{161}tina")).FullName
     $shortError = [SimpleWampCiWindow]::SetShortName($dest, 'SWCI83')
     if (![SimpleWampCiWindow]::HasAsciiShortPath($dest)) {
-        return "NEOVĚŘENO (runner neposkytl ASCII 8.3, Win32 $shortError)"
+        return "NEOV`u{11A}`u{158}ENO (runner neposkytl ASCII 8.3, Win32 $shortError)"
     }
-    $folder = New-Copy 'Složka Čeština' $parent
+    $folder = New-Copy "Slo`u{17E}ka `u{10C}e`u{161}tina" $parent
     $result = Invoke-PhpPathProbe $folder '8.3' -Unicode -ExplorerDirectory -ExpectedMechanism '8.3 package path'
     Assert-NoStackProcesses $folder
     return $result
@@ -447,7 +447,7 @@ function Invoke-ShortAliasProbe {
 function Invoke-Ac9Scenarios {
     $cases = @(
         @{ Scenario = 'path with spaces'; Label = 'mezery'; Parent = $WorkDirectory; Unicode = $false; Explorer = $false },
-        @{ Scenario = 'Složka Čeština'; Label = 'Složka Čeština'; Parent = $WorkDirectory; Unicode = $true; Explorer = $false },
+        @{ Scenario = "Slo`u{17E}ka `u{10C}e`u{161}tina"; Label = "Slo`u{17E}ka `u{10C}e`u{161}tina"; Parent = $WorkDirectory; Unicode = $true; Explorer = $false },
         @{ Scenario = 'SimpleWAMP R2 test'; Label = 'Public/Documents'; Parent = $publicCopy; Unicode = $false; Explorer = $true }
     )
     $results = [Collections.Generic.List[string]]::new()
@@ -486,9 +486,9 @@ function Invoke-Ac9Scenarios {
             }
         }
     }
-    foreach ($fixture in @(@{ Label = 'krátká cesta 8.3'; Run = { Invoke-ShortAliasProbe } },
-        @{ Label = 'oprava pahýlu junctionu (R-4)'; Run = { Invoke-EmptyStubRepairProbe } },
-        @{ Label = 'kontrolní fallback bez aliasů'; Run = { Invoke-BlockedAliasProbe } })) {
+    foreach ($fixture in @(@{ Label = "kr`u{E1}tk`u{E1} cesta 8.3"; Run = { Invoke-ShortAliasProbe } },
+        @{ Label = "oprava pah`u{FD}lu junctionu (R-4)"; Run = { Invoke-EmptyStubRepairProbe } },
+        @{ Label = "kontroln`u{ED} fallback bez alias`u{16F}"; Run = { Invoke-BlockedAliasProbe } })) {
         try { $results.Add("$($fixture.Label): $(& $fixture.Run)") }
         catch {
             Write-Host "AC-9 $($fixture.Label): $_"
@@ -496,7 +496,7 @@ function Invoke-Ac9Scenarios {
             $failed = $true
         }
     }
-    Write-AC9Result (($results -join '; ') + '. PASS u scénářů mezery, Složka Čeština (junction), Public/Documents a 8.3 potvrzuje skutečné HTTP mysqli, přihlášení do MariaDB a SELECT VERSION(); PASS u fallbacku potvrzuje varování při funkčním HTTP bez mysqli.')
+    Write-AC9Result (($results -join '; ') + ". PASS u sc`u{E9}n`u{E1}`u{159}`u{16F} mezery, Slo`u{17E}ka `u{10C}e`u{161}tina (junction), Public/Documents a 8.3 potvrzuje skute`u{10D}n`u{E9} HTTP mysqli, p`u{159}ihl`u{E1}`u{161}en`u{ED} do MariaDB a SELECT VERSION(); PASS u fallbacku potvrzuje varov`u{E1}n`u{ED} p`u{159}i funk`u{10D}n`u{ED}m HTTP bez mysqli.")
     if ($failed) { throw 'At least one AC-9 path probe failed' }
 }
 

@@ -92,7 +92,12 @@ namespace SimpleWamp.App
 
         internal void ShowPage(Page page)
         {
-            if (CurrentPage != page) statusBar.SetMessage(SettingsStatusKind.None, string.Empty);
+            if (CurrentPage != page)
+            {
+                bool leavingSettings = CurrentPage == Page.Settings;
+                statusBar.PageChanged(leavingSettings);
+                if (leavingSettings) settingsPage.RevertInvalidFields();
+            }
             CurrentPage = page;
             foreach (var entry in pages) entry.Value.Visible = entry.Key == page;
             navRail.SetActivePage(page);

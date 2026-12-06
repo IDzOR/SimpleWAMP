@@ -113,8 +113,8 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 
 ## 5. Auto-apply nastavení, validace kořene webu a logy
 
-1. **Validace portů:** Znovu spusťte SimpleWAMP. V **Nastavení** napište do Port Apache stejné číslo jako MariaDB (např. `3307`) a pak neplatné číslo (`65536`). Pole dostane červený rámeček, dole se zobrazí srozumitelná červená hláška a soubor `settings\simplewamp.ini` se nezmění. Vraťte původní port.
-2. **Validace kořene webu:** Smažte obsah pole **Kořen webu** a stiskněte Enter (nebo klikněte jinam) — musí se zobrazit červená chyba („Kořen webu nesmí být prázdný“) a nic se neaplikuje. Stejně musí být odmítnuta samotná složka balíku `{path}` i složky komponent (`{path}/mysql`, `{path}/settings`).
+1. **Validace portů:** Znovu spusťte SimpleWAMP. V **Nastavení** napište do Port Apache stejné číslo jako MariaDB (např. `3307`) a pak neplatné číslo (`65536`). Pole dostane červený rámeček, dole se zobrazí srozumitelná červená hláška a soubor `settings\simplewamp.ini` se nezmění. Přejděte klávesou Tab na jiné pole: původní uložený port se sám obnoví, červený rámeček zmizí a hláška „Neplatná hodnota – vráceno …“ po cca 4 sekundách zhasne.
+2. **Validace kořene webu:** Smažte obsah pole **Kořen webu** a stiskněte Enter — po dobu fokusu zůstane červená chyba („Kořen webu nesmí být prázdný“) a nic se neaplikuje. Klikněte na **Přehled**: upozornění o vrácení se zobrazí i tam; po návratu zkontrolujte původní kořen. Stejně musí být odmítnuta samotná složka balíku `{path}` i složky komponent (`{path}/mysql`, `{path}/settings`).
 3. **Změna kořene webu a portů (včetně D-R3-12):** Vytvořte zkušební složku webu:
 
    ```powershell

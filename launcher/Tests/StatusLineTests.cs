@@ -36,6 +36,42 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
+        public void InvalidEditUsesSavedValueOnlyOnExitAndThenExpires()
+        {
+            var now = TimeSpan.Zero;
+            var status = new StatusLine(() => now);
+            var focused = InvalidFieldEdit.Decide(false, "{path}/site", "Invalid root", value => "Restored " + value);
+            Assert.Null(focused.RestoredValue);
+            status.Show(focused.Kind, focused.Message);
+            now += TimeSpan.FromSeconds(10);
+            Assert.Equal("Invalid root", status.Message);
+
+            var left = InvalidFieldEdit.Decide(true, "{path}/site", "Invalid root", value => "Restored " + value);
+            Assert.Equal("{path}/site", left.RestoredValue);
+            status.Show(left.Kind, left.Message);
+            status.PageChanged(leavingEditor: true);
+            Assert.Equal(SettingsStatusKind.Reverted, status.Kind);
+            Assert.Equal("Restored {path}/site", status.Message);
+            now += TimeSpan.FromSeconds(4);
+            Assert.Empty(status.Message);
+        }
+
+        [Fact]
+        public void NavigationClearsOrdinaryAndPersistentMessages()
+        {
+            var status = new StatusLine(() => TimeSpan.Zero);
+            status.Show(SettingsStatusKind.Applied, "applied");
+            status.PageChanged(leavingEditor: true);
+            Assert.Empty(status.Message);
+            status.Show(SettingsStatusKind.Invalid, "invalid");
+            status.PageChanged(leavingEditor: true);
+            Assert.Empty(status.Message);
+            status.Show(SettingsStatusKind.Reverted, "restored");
+            status.PageChanged(leavingEditor: false);
+            Assert.Empty(status.Message);
+        }
+
+        [Fact]
         public void BusyStaysUntilReplacedAndPageChangeClearsImmediately()
         {
             var now = TimeSpan.Zero;

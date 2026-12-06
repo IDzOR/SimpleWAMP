@@ -24,6 +24,7 @@ namespace SimpleWamp.App.Ui
         private Font sectionFont, labelFont;
         private Localizer text;
         private LauncherSettings committed;
+        private LauncherSettings saved;
         private bool syncing;
         private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect;
 
@@ -57,9 +58,9 @@ namespace SimpleWamp.App.Ui
             apachePortBox.Input.TextChanged += (_, __) => OnPortTextChanged(isApache: true);
             mariaDbPortBox.Input.TextChanged += (_, __) => OnPortTextChanged(isApache: false);
             rootBox.Input.TextChanged += (_, __) => OnRootTextChanged();
-            apachePortBox.CommitRequested += (_, __) => CommitPort(isApache: true);
-            mariaDbPortBox.CommitRequested += (_, __) => CommitPort(isApache: false);
-            rootBox.CommitRequested += (_, __) => CommitRoot();
+            apachePortBox.CommitRequested += leaving => CommitPort(isApache: true, leavingField: leaving);
+            mariaDbPortBox.CommitRequested += leaving => CommitPort(isApache: false, leavingField: leaving);
+            rootBox.CommitRequested += leaving => CommitRoot(leaving);
 
             Controls.AddRange(new Control[]
             {
@@ -92,6 +93,7 @@ namespace SimpleWamp.App.Ui
             syncing = true;
             try
             {
+                saved = settings.Clone();
                 committed = settings.Clone();
                 text = localizer;
                 apachePortBox.Value = settings.ApachePort.ToString(CultureInfo.InvariantCulture);
@@ -314,8 +316,7 @@ namespace SimpleWamp.App.Ui
             string error = ValidateSinglePort(box.Value, other, otherName, out int port);
             if (error != null)
             {
-                box.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Invalid, error);
+                HandleInvalid(box, leavingField: false, savedValue: null, error);
                 return;
             }
             int current = isApache ? committed.ApachePort : committed.MariaDbPort;
@@ -331,7 +332,7 @@ namespace SimpleWamp.App.Ui
             }
         }
 
-        private void CommitPort(bool isApache)
+        private void CommitPort(bool isApache, bool leavingField)
         {
             if (syncing) return;
             var box = isApache ? apachePortBox : mariaDbPortBox;
@@ -340,8 +341,7 @@ namespace SimpleWamp.App.Ui
             string error = ValidateSinglePort(box.Value, other, otherName, out int port);
             if (error != null)
             {
-                box.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Invalid, error);
+                HandleInvalid(box, leavingField, SavedPort(isApache), error);
                 return;
             }
             box.State = FieldState.Normal;
@@ -366,8 +366,7 @@ namespace SimpleWamp.App.Ui
             if (syncing) return;
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
-                rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Invalid, WebRootValidator.FormatError(validation, text));
+                HandleInvalid(rootBox, leavingField: false, savedValue: null, WebRootValidator.FormatError(validation, text));
                 return;
             }
             if (!string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
@@ -382,13 +381,12 @@ namespace SimpleWamp.App.Ui
             }
         }
 
-        private void CommitRoot()
+        private void CommitRoot(bool leavingField = false)
         {
             if (syncing) return;
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
-                rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Invalid, WebRootValidator.FormatError(validation, text));
+                HandleInvalid(rootBox, leavingField, saved.RootDirectory, WebRootValidator.FormatError(validation, text));
                 return;
             }
             rootBox.State = FieldState.Normal;
@@ -404,6 +402,28 @@ namespace SimpleWamp.App.Ui
             next.RootDirectory = stored;
             committed = next.Clone();
             ApplyRequested?.Invoke(next);
+        }
+
+        internal void RevertInvalidFields()
+        {
+            if (apachePortBox.State == FieldState.Invalid) CommitPort(isApache: true, leavingField: true);
+            if (mariaDbPortBox.State == FieldState.Invalid) CommitPort(isApache: false, leavingField: true);
+            if (rootBox.State == FieldState.Invalid) CommitRoot(leavingField: true);
+        }
+
+        private string SavedPort(bool isApache) => (isApache ? saved.ApachePort : saved.MariaDbPort).ToString(CultureInfo.InvariantCulture);
+
+        private void HandleInvalid(FieldBox box, bool leavingField, string savedValue, string error)
+        {
+            var edit = InvalidFieldEdit.Decide(leavingField, savedValue, error, savedText => text.Format("InvalidValueRestored", savedText));
+            if (edit.RestoredValue == null) box.State = FieldState.Invalid;
+            else
+            {
+                syncing = true;
+                try { box.Value = edit.RestoredValue; box.State = FieldState.Normal; }
+                finally { syncing = false; }
+            }
+            SetStatus(edit.Kind, edit.Message);
         }
 
         private void BrowseFolder()

@@ -145,6 +145,15 @@ public static class RealLauncherWindow
         return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, IntPtr.Zero, 2, 5000, out ignored) != IntPtr.Zero;
     }
 
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    public static bool TabFromEdit(IntPtr edit)
+    {
+        return PostMessage(edit, 0x0100, (IntPtr)9, (IntPtr)0x000F0001) &&
+            PostMessage(edit, 0x0101, (IntPtr)9, new IntPtr(unchecked((int)0xC00F0001)));
+    }
+
+    public static string ReadEditText(IntPtr edit) { return GetWindowTextSafe(edit); }
+
     public static bool SetEditText(IntPtr edit, string value)
     {
         IntPtr ignored;
@@ -517,7 +526,7 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '') {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -557,6 +566,24 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         $barRgb = if ($IsDark) { 0x21252C } else { 0xFFFFFF }
         if (($bitmap.GetPixel($barX, $barY).ToArgb() -band 0xFFFFFF) -ne $barRgb) { throw 'Global bottom status bar is missing' }
         $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
+        if ($MessageTone) {
+            $statusPixels = 0
+            $clientX = $origin.X - $rect.Left
+            $clientY = $origin.Y - $rect.Top
+            for ($y = $clientY + $client.Bottom - [int][Math]::Round(22 * $scale); $y -lt $barY; $y++) {
+                for ($x = $clientX + [int][Math]::Round($client.Right * 0.45); $x -lt $barX; $x++) {
+                    $c = $bitmap.GetPixel($x, $y)
+                    $isAmber = if ($IsDark) { $c.R -gt 140 -and ($c.R - $c.G) -gt 19 -and ($c.G - $c.B) -gt 22 }
+                        else { $c.R -lt 240 -and ($c.R - $c.G) -gt 18 -and ($c.G - $c.B) -gt 20 }
+                    $isRed = ($c.R - $c.G) -gt 42 -and [Math]::Abs($c.G - $c.B) -lt 24
+                    if (($MessageTone -eq 'amber' -and $isAmber) -or ($MessageTone -eq 'red' -and $isRed) -or
+                        ($MessageTone -eq 'clear' -and ($c.ToArgb() -band 0xFFFFFF) -ne $barRgb)) { $statusPixels++ }
+                }
+            }
+            if (($MessageTone -eq 'clear' -and $statusPixels -ne 0) -or ($MessageTone -ne 'clear' -and $statusPixels -lt 8)) {
+                throw "Unexpected bottom status pixels ($statusPixels for '$MessageTone') in $FileName"
+            }
+        }
         $cardInfo = ''
         if ($CheckOverviewCards) {
             $clientOffsetX = $origin.X - $rect.Left
@@ -971,13 +998,37 @@ echo json_encode($out);
                     Set-SettingFieldText $hwnd 'ApachePort' '70000'
                     Start-Sleep -Milliseconds 150
                     $fInvalid = Join-Path $OutputDirectory "state-invalid-port-$tag.png"
-                    Save-WindowPng $hwnd $fInvalid -TestDpi $dpi -IsDark $isDark
+                    Save-WindowPng $hwnd $fInvalid -TestDpi $dpi -IsDark $isDark -MessageTone 'red'
                     $expectedPngs.Add([IO.Path]::GetFileName($fInvalid))
 
-                    # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
-                    Set-SettingFieldText $hwnd 'ApachePort' ([string] $ap1)
-                    Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null
+                    # Real Tab moves focus out of the invalid port; it must restore the saved text without a save.
+                    $portEdit = [RealLauncherWindow]::FindVisibleEditByParent($hwnd, 'ApachePort')
+                    if (![RealLauncherWindow]::TabFromEdit($portEdit)) { throw "Could not Tab out of invalid port [$tag]" }
+                    Wait-Until "saved Apache port restored after blur [$tag]" {
+                        [RealLauncherWindow]::ReadEditText($portEdit) -eq [string] $ap1
+                    } 2
+                    $fReverted = Join-Path $OutputDirectory "state-reverted-port-$tag.png"
+                    Save-WindowPng $hwnd $fReverted -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
+                    $expectedPngs.Add([IO.Path]::GetFileName($fReverted))
+                    if ($lang -eq 'en' -and $dpi -eq 100) {
+                        Start-Sleep -Milliseconds 4200
+                        $fCleared = Join-Path $OutputDirectory "state-status-cleared-$tag.png"
+                        Save-WindowPng $hwnd $fCleared -TestDpi $dpi -IsDark $isDark -MessageTone 'clear'
+                        $expectedPngs.Add([IO.Path]::GetFileName($fCleared))
+                    }
+
+                    # Navigation also restores invalid root text, and shows the warning on the destination page.
+                    $rootEdit = [RealLauncherWindow]::FindVisibleEditByParent($hwnd, 'DocumentRoot')
+                    $savedRoot = [RealLauncherWindow]::ReadEditText($rootEdit)
+                    Set-SettingFieldText $hwnd 'DocumentRoot' ''
                     Invoke-Button $hwnd $overviewNav
+                    if ([RealLauncherWindow]::ReadEditText($rootEdit) -ne $savedRoot) { throw "Saved root not restored on navigation [$tag]" }
+                    $fRevertedRoot = Join-Path $OutputDirectory "state-reverted-root-$tag.png"
+                    Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
+                    $expectedPngs.Add([IO.Path]::GetFileName($fRevertedRoot))
+
+                    # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
+                    Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null
                     Invoke-Button $hwnd $startBtn
                     Wait-Until "Apache started on $ap1 [$tag]" {
                         Select-String -LiteralPath $stateLog -SimpleMatch "Apache: ready on 127.0.0.1:$ap1" -Quiet

@@ -67,6 +67,12 @@ namespace SimpleWamp.App.Ui
             RefreshMessage();
         }
 
+        internal void PageChanged(bool leavingEditor)
+        {
+            status.PageChanged(leavingEditor);
+            RefreshMessage();
+        }
+
         internal void Corrected()
         {
             var before = status.Kind;
@@ -116,7 +122,7 @@ namespace SimpleWamp.App.Ui
             if (kind == SettingsStatusKind.None) return;
             int left = pill.Right + Px(10);
             Color color = kind == SettingsStatusKind.Invalid || kind == SettingsStatusKind.Error ? theme.Red :
-                kind == SettingsStatusKind.Busy ? theme.Muted : theme.Green;
+                kind == SettingsStatusKind.Reverted ? theme.Amber : kind == SettingsStatusKind.Busy ? theme.Muted : theme.Green;
             var messageBounds = new Rectangle(left, 1, Math.Max(0, Width - Px(12) - left), Height - 1);
             TextRenderer.DrawText(g, status.Message, font, messageBounds, color,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

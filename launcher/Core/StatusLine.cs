@@ -2,7 +2,7 @@ using System;
 
 namespace SimpleWamp.Core
 {
-    public enum SettingsStatusKind { None, Applied, Valid, Invalid, Error, Busy }
+    public enum SettingsStatusKind { None, Applied, Valid, Invalid, Error, Busy, Reverted }
 
     public sealed class StatusLine
     {
@@ -27,6 +27,13 @@ namespace SimpleWamp.Core
         public void Corrected()
         {
             if (kind == SettingsStatusKind.Invalid || kind == SettingsStatusKind.Valid) Clear();
+        }
+
+        public void PageChanged(bool leavingEditor)
+        {
+            // A navigation click can cause blur before its Click handler selects the new page.
+            // Carry that timed warning onto the destination page; all other messages clear.
+            if (!(leavingEditor && Kind == SettingsStatusKind.Reverted)) Clear();
         }
 
         public void Clear() => Show(SettingsStatusKind.None, string.Empty);
