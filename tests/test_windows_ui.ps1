@@ -8,6 +8,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies 'System.Drawing' -TypeDefinition @'
 using System;
 using System.Drawing;
@@ -540,12 +541,29 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
     $scale = $TestDpi / 100.0
     $expectedH = [int][Math]::Round((302 + $ExtraLogicalHeight) * $scale)
     $expectedW = [int][Math]::Round(520 * $scale)
-    if ($client.Right -ne $expectedW -or $client.Bottom -ne $expectedH) {
-        throw "Expected fixed client ${expectedW}x${expectedH}, got $($client.Right)x$($client.Bottom) for test DPI $TestDpi"
-    }
     $style = [RealLauncherWindow]::GetWindowLong($Hwnd, -16) # GWL_STYLE
     if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {
         throw 'Expected no WS_THICKFRAME or WS_MAXIMIZEBOX, and WS_MINIMIZEBOX set'
+    }
+    if ($TestDpi -eq 200) {
+        # Use the measured non-client frame (including invisible borders) rather than estimating it at the simulated DPI.
+        $outerWidth = $rect.Right - $rect.Left
+        $frameWidth = $outerWidth - $client.Right
+        $workWidth = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
+        if ($expectedW + $frameWidth -gt $workWidth) {
+            $limitWidth = $workWidth
+            # WinForms Form.SetBoundsCore can clamp to the OS tracking limit instead of the work area.
+            $trackWidth = [System.Windows.Forms.SystemInformation]::MaxWindowTrackSize.Width
+            if ($outerWidth -eq $trackWidth -and $trackWidth -lt ($expectedW + $frameWidth)) {
+                $limitWidth = $trackWidth
+            }
+            $clampedW = $limitWidth - $frameWidth
+            Write-Host "Fixed client width clamped by runner screen: $expectedW -> $clampedW px (work area $workWidth, tracking limit $trackWidth, frame $frameWidth, actual outer width $outerWidth)"
+            $expectedW = $clampedW
+        }
+    }
+    if ($client.Right -ne $expectedW -or $client.Bottom -ne $expectedH) {
+        throw "Expected fixed client ${expectedW}x${expectedH}, got $($client.Right)x$($client.Bottom) for test DPI $TestDpi"
     }
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
