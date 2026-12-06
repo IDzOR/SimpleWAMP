@@ -619,7 +619,12 @@ namespace SimpleWamp.App
                     : notice == SettingsRestartNotice.Apache ? owner.text.Format("RestartingService", "Apache")
                     : notice == SettingsRestartNotice.MariaDb ? owner.text.Format("RestartingService", "MariaDB")
                     : string.Empty;
-                if (message.Length > 0) owner.view.SetSettingsStatus(SettingsStatusKind.Busy, message);
+                if (message.Length > 0)
+                {
+                    owner.view.SetSettingsStatus(SettingsStatusKind.Busy, message);
+                    owner.view.Update();
+                    owner.log?.Write("Settings restarting: " + message);
+                }
             }
         }
 

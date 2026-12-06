@@ -133,6 +133,12 @@ public static class RealLauncherWindow
         return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, IntPtr.Zero, 2, 5000, out ignored) != IntPtr.Zero;
     }
 
+    public static bool SetEditText(IntPtr edit, string value)
+    {
+        IntPtr ignored;
+        return SendMessageTimeout(edit, 0x000C, IntPtr.Zero, value, 2, 5000, out ignored) != IntPtr.Zero; // WM_SETTEXT
+    }
+
     public static bool SetEditAndCommit(IntPtr edit, string value)
     {
         IntPtr ignored;
@@ -140,6 +146,12 @@ public static class RealLauncherWindow
         if (SendMessageTimeout(edit, 0x0100, (IntPtr)0x0D, (IntPtr)0x001C0001, 2, 5000, out ignored) == IntPtr.Zero) return false; // WM_KEYDOWN VK_RETURN
         SendMessageTimeout(edit, 0x0101, (IntPtr)0x0D, new IntPtr(unchecked((int)0xC01C0001)), 2, 5000, out ignored); // WM_KEYUP VK_RETURN
         return true;
+    }
+
+    public static bool HoverControl(IntPtr control)
+    {
+        IntPtr ignored;
+        return SendMessageTimeout(control, 0x0200, IntPtr.Zero, (IntPtr)((5 << 16) | 5), 2, 5000, out ignored) != IntPtr.Zero; // WM_MOUSEMOVE
     }
 
     public static bool SelectComboIndex(IntPtr combo, int index)
@@ -179,7 +191,7 @@ public static class RealLauncherWindow
     }
 
     // Automated regression guard for the R3a first-start blank-server-rows bug:
-    // verifies both Apache and MariaDB cards paint text + controls, match the theme card token, and quick-action tiles render.
+    // verifies both Apache and MariaDB cards paint separate service-name AND "Port NNNN" bands + controls, match theme tokens, and quick-action tiles render.
     public static bool VerifyOverviewCardsNotBlank(Bitmap bmp, int clientX, int clientY, int clientW, int clientH,
         double scale, int expectedCardRgb, int expectedPageRgb, out string report)
     {
@@ -194,11 +206,13 @@ public static class RealLauncherWindow
         Color expectedCard = Color.FromArgb(expectedCardRgb);
         Color expectedPage = Color.FromArgb(expectedPageRgb);
 
-        int minText = Math.Max(30, (int)Math.Round(45 * scale * scale));
+        int minName = Math.Max(30, (int)Math.Round(45 * scale * scale));
+        int minPort = Math.Max(20, (int)Math.Round(30 * scale * scale));
         int minCtrl = Math.Max(60, (int)Math.Round(100 * scale * scale));
         int minTiles = Math.Max(80, (int)Math.Round(120 * scale * scale));
 
-        int[] textCounts = new int[2];
+        int[] nameCounts = new int[2];
+        int[] portCounts = new int[2];
         int[] ctrlCounts = new int[2];
         int[] bgDiffs = new int[2];
         bool ok = true;
@@ -213,13 +227,15 @@ public static class RealLauncherWindow
             int textLeft = cardX + Px(46, scale);
             int textRight = Math.Min(cardX + cardW - Px(195, scale), cardX + Px(200, scale));
             if (textRight <= textLeft + 10) textRight = cardX + cardW / 2;
-            textCounts[i] = CountNonBackground(bmp, textLeft, cy + Px(8, scale), textRight, cy + cardH - Px(8, scale), sampleBg);
+            // Separate regions matching ServerCard.OnPaint: service name (y=10..28) and "Port NNNN" (y=28..43).
+            nameCounts[i] = CountNonBackground(bmp, textLeft, cy + Px(9, scale), textRight, cy + Px(26, scale), sampleBg);
+            portCounts[i] = CountNonBackground(bmp, textLeft, cy + Px(28, scale), textRight, cy + Px(45, scale), sampleBg);
 
             int ctrlLeft = Math.Max(textRight, cardX + cardW - Px(195, scale));
             int ctrlRight = cardX + cardW - Px(8, scale);
             ctrlCounts[i] = CountNonBackground(bmp, ctrlLeft, cy + Px(10, scale), ctrlRight, cy + cardH - Px(10, scale), sampleBg);
 
-            if (textCounts[i] < minText || ctrlCounts[i] < minCtrl) ok = false;
+            if (nameCounts[i] < minName || portCounts[i] < minPort || ctrlCounts[i] < minCtrl) ok = false;
         }
 
         int tilesTop = clientY + stripH + padY + 2 * cardH + gap + Px(30, scale);
@@ -228,9 +244,9 @@ public static class RealLauncherWindow
         if (tilePixels < minTiles) ok = false;
 
         report = string.Format(
-            "Apache(text={0}/{1}, ctrl={2}/{3}, bgDiff={4}) MariaDB(text={5}/{1}, ctrl={6}/{3}, bgDiff={7}) Tiles({8}/{9})",
-            textCounts[0], minText, ctrlCounts[0], minCtrl, bgDiffs[0],
-            textCounts[1], ctrlCounts[1], bgDiffs[1], tilePixels, minTiles);
+            "Apache(name={0}/{1}, port={2}/{3}, ctrl={4}/{5}, bgDiff={6}) MariaDB(name={7}/{1}, port={8}/{3}, ctrl={9}/{5}, bgDiff={10}) Tiles({11}/{12})",
+            nameCounts[0], minName, portCounts[0], minPort, ctrlCounts[0], minCtrl, bgDiffs[0],
+            nameCounts[1], portCounts[1], ctrlCounts[1], bgDiffs[1], tilePixels, minTiles);
         return ok;
     }
 }
@@ -242,13 +258,29 @@ $OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $preferenceName = 'AppsUseLightTheme'
 
-function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seconds = 30) {
+function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seconds = 30, [int] $PollMs = 200) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         if (& $Condition) { return }
-        Start-Sleep -Milliseconds 200
+        Start-Sleep -Milliseconds $PollMs
     } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
     throw "Timed out waiting for $Description"
+}
+
+# Pure-ASCII localized UI labels so Windows PowerShell 5.1 reads this BOM-less script identically to pwsh 7.
+function Get-UiLabel([string] $Lang, [string] $Key) {
+    $cs = $Lang -eq 'cs'
+    switch ($Key) {
+        'Overview'    { if ($cs) { 'P' + [char]0x0159 + 'ehled' } else { 'Overview' } }
+        'Settings'    { if ($cs) { 'Nastaven' + [char]0x00ED } else { 'Settings' } }
+        'About'       { if ($cs) { 'O programu' } else { 'About' } }
+        'CloseToTray' { if ($cs) { 'Zav' + [char]0x00ED + 'rat do traye' } else { 'Close to tray' } }
+        'ChangePort'  { if ($cs) { 'Zm' + [char]0x011B + 'nit port' } else { 'Change port' } }
+        'Dismiss'     { if ($cs) { 'Zav' + [char]0x0159 + [char]0x00ED + 't' } else { 'Dismiss' } }
+        'Start'       { if ($cs) { 'Spustit' } else { 'Start' } }
+        'Czech'       { [string][char]0x010C + 'e' + [char]0x0161 + 'tina' }
+        default       { throw "Unknown UI label key: $Key" }
+    }
 }
 
 function Get-FreePorts([int] $Count = 2) {
@@ -293,6 +325,23 @@ function Set-SettingField([IntPtr] $Hwnd, [string] $ParentName, [string] $Value)
         throw "Could not update field '$ParentName' to '$Value' (HWND $edit)"
     }
     Write-Host "Updated field '$ParentName' -> '$Value' (HWND $edit)"
+}
+
+function Set-SettingFieldText([IntPtr] $Hwnd, [string] $ParentName, [string] $Value) {
+    Wait-Until "visible field '$ParentName'" { [RealLauncherWindow]::FindVisibleEditByParent($Hwnd, $ParentName) -ne [IntPtr]::Zero }
+    $edit = [RealLauncherWindow]::FindVisibleEditByParent($Hwnd, $ParentName)
+    if ($edit -eq [IntPtr]::Zero -or ![RealLauncherWindow]::SetEditText($edit, $Value)) {
+        throw "Could not type into field '$ParentName' (HWND $edit)"
+    }
+    Write-Host "Typed into field '$ParentName' -> '$Value' (HWND $edit)"
+}
+
+function Invoke-HoverButton([IntPtr] $Hwnd, [string] $Name) {
+    Wait-Until "visible enabled '$Name' button for hover" { [RealLauncherWindow]::FindVisibleButton($Hwnd, $Name, $true) -ne [IntPtr]::Zero }
+    $button = [RealLauncherWindow]::FindVisibleButton($Hwnd, $Name, $true)
+    if ($button -eq [IntPtr]::Zero -or ![RealLauncherWindow]::HoverControl($button)) {
+        throw "Could not send WM_MOUSEMOVE to '$Name' (HWND $button)"
+    }
 }
 
 function Set-SettingCombo([IntPtr] $Hwnd, [string] $CurrentText, [int] $Index) {
@@ -421,9 +470,9 @@ try {
                     Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards
                     $expectedPngs.Add([IO.Path]::GetFileName($outFile))
 
-                    $settingsNav = if ($lang -eq 'cs') { 'Nastavení' } else { 'Settings' }
-                    $closeSwitch = if ($lang -eq 'cs') { 'Zavírat do traye' } else { 'Close to tray' }
-                    $aboutNav = if ($lang -eq 'cs') { 'O programu' } else { 'About' }
+                    $settingsNav = Get-UiLabel $lang 'Settings'
+                    $closeSwitch = Get-UiLabel $lang 'CloseToTray'
+                    $aboutNav = Get-UiLabel $lang 'About'
 
                     Invoke-Button $hwnd $settingsNav
                     Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
@@ -653,13 +702,182 @@ echo json_encode($out);
         $signal.Dispose()
     }
 
+    # Part C: Real-window evidence for interactive/error states across light/dark x en/cs x 100%/150%:
+    # notice bar (Overview + Settings), Applied status, port-conflict card + hover, Change-port focus, invalid port, apply-error status, Restarting status.
+    $statesDest = Join-Path $WorkDirectory 'real-states'
+    Expand-Archive -LiteralPath $PackageZip -DestinationPath $statesDest
+    $statesFolder = Join-Path $statesDest ([IO.Path]::GetFileNameWithoutExtension($PackageZip))
+    $stateIni = Join-Path $statesFolder 'settings/simplewamp.ini'
+    $stateLegacy = Join-Path $statesFolder 'settings/usbwebserver.ini'
+    $stateLog = Join-Path $statesFolder 'logs/simplewamp.log'
+
+    foreach ($theme in 'light','dark') {
+        $isDark = $theme -eq 'dark'
+        $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
+        foreach ($lang in 'en','cs') {
+            $overviewNav = Get-UiLabel $lang 'Overview'
+            $settingsNav = Get-UiLabel $lang 'Settings'
+            $closeSwitch = Get-UiLabel $lang 'CloseToTray'
+            $changePortBtn = Get-UiLabel $lang 'ChangePort'
+            $dismissBtn = Get-UiLabel $lang 'Dismiss'
+            $startBtn = Get-UiLabel $lang 'Start'
+            foreach ($dpi in 100,150) {
+                $tag = "$theme-$dpi-$lang"
+                $exitId = [Guid]::NewGuid().ToString('N')
+                $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+                $proc = $null
+                $listener1 = $null
+                $listener2 = $null
+                try {
+                    if (Test-Path -LiteralPath $stateLegacy) { Remove-Item -LiteralPath $stateLegacy -Force }
+                    if (Test-Path -LiteralPath $stateLog) { Remove-Item -LiteralPath $stateLog -Force }
+                    $statePorts = @(Get-FreePorts 4)
+                    $ap1 = $statePorts[0]; $db1 = $statePorts[1]; $busyAp = $statePorts[2]; $db2 = $statePorts[3]
+                    # Invalid root_directory={path} triggers real startup NoticeBar + fallback to {path}/root (no backdoor).
+                    [IO.File]::WriteAllText($stateIni,
+                        "[general]`napache_port=$ap1`nmariadb_port=$db1`nroot_directory={path}`nlanguage=$lang`ntheme=$theme`nopen_browser=0`nstart_minimized=0`nclose_to_tray=1`nauto_start=1`n")
+                    $listener1 = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $ap1)
+                    $listener1.Start()
+
+                    $env:SIMPLEWAMP_TEST_DPI = [string] $dpi
+                    $proc = Start-Process -FilePath (Join-Path $statesFolder 'SimpleWAMP.exe') -WorkingDirectory $statesFolder `
+                        -ArgumentList @('--ci-exit-event', $exitId) -PassThru
+                    Wait-Until "state-capture launcher [$tag] notice + Apache port conflict + MariaDB ready" {
+                        $proc.Refresh()
+                        if ($proc.HasExited) { throw "State launcher exited prematurely [$tag] (exit $($proc.ExitCode))" }
+                        $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $stateLog) -and
+                            (Select-String -LiteralPath $stateLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$db1" -Quiet) -and
+                            (Select-String -LiteralPath $stateLog -SimpleMatch "Port $ap1" -Quiet) -and
+                            ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $changePortBtn, $true) -ne [IntPtr]::Zero) -and
+                            ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
+                    } 60
+                    $hwnd = $proc.MainWindowHandle
+                    if (!(Test-TitleTheme $hwnd $isDark)) { throw "DWM title bar theme [$tag] is not $theme" }
+
+                    # 1. Overview with NoticeBar + Apache conflict card + Settings amber badge.
+                    $fNotice = Join-Path $OutputDirectory "state-notice-$tag.png"
+                    Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fNotice))
+
+                    # 2. Switch to Settings via ChangePort while NoticeBar is still visible, trigger green Applied status.
+                    Invoke-Button $hwnd $changePortBtn
+                    Wait-Until "Settings visible with NoticeBar [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
+                    Invoke-Button $hwnd $closeSwitch
+                    Wait-Until "Applied logged with NoticeBar [$tag]" {
+                        (Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied' -Quiet) -and
+                        ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
+                    }
+                    Start-Sleep -Milliseconds 120
+                    $fNoticeSettings = Join-Path $OutputDirectory "state-notice-settings-$tag.png"
+                    Save-WindowPng $hwnd $fNoticeSettings -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fNoticeSettings))
+
+                    # 3. Dismiss NoticeBar and capture Settings with green Applied/Pouzito status line.
+                    Invoke-Button $hwnd $dismissBtn
+                    Wait-Until "NoticeBar dismissed [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $dismissBtn, $false) -eq [IntPtr]::Zero }
+                    Start-Sleep -Milliseconds 120
+                    $fApplied = Join-Path $OutputDirectory "state-status-applied-$tag.png"
+                    Save-WindowPng $hwnd $fApplied -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fApplied))
+
+                    # 4. Clean Overview with amber port-conflict card + amber dot + hovered ChangePort button.
+                    Invoke-Button $hwnd $overviewNav
+                    Wait-Until "Overview conflict card [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $changePortBtn, $true) -ne [IntPtr]::Zero }
+                    Invoke-HoverButton $hwnd $changePortBtn
+                    Start-Sleep -Milliseconds 100
+                    $fConflict = Join-Path $OutputDirectory "state-conflict-$tag.png"
+                    Save-WindowPng $hwnd $fConflict -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fConflict))
+
+                    # 5. Click ChangePort -> Settings opens with ApachePort focused & selected.
+                    Invoke-Button $hwnd $changePortBtn
+                    Wait-Until "Settings focused ApachePort [$tag]" { [RealLauncherWindow]::FindVisibleEditByParent($hwnd, 'ApachePort') -ne [IntPtr]::Zero }
+                    Start-Sleep -Milliseconds 120
+                    $fFocus = Join-Path $OutputDirectory "state-focus-$tag.png"
+                    Save-WindowPng $hwnd $fFocus -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fFocus))
+
+                    # 6. Type invalid port 70000 without Enter -> red border + red status error.
+                    Set-SettingFieldText $hwnd 'ApachePort' '70000'
+                    Start-Sleep -Milliseconds 150
+                    $fInvalid = Join-Path $OutputDirectory "state-invalid-port-$tag.png"
+                    Save-WindowPng $hwnd $fInvalid -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fInvalid))
+
+                    # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
+                    Set-SettingFieldText $hwnd 'ApachePort' ([string] $ap1)
+                    $listener1.Stop(); $listener1 = $null
+                    Invoke-Button $hwnd $overviewNav
+                    Invoke-Button $hwnd $startBtn
+                    Wait-Until "Apache started on $ap1 [$tag]" {
+                        Select-String -LiteralPath $stateLog -SimpleMatch "Apache: ready on 127.0.0.1:$ap1" -Quiet
+                    } 60
+                    Invoke-Button $hwnd $settingsNav
+                    Wait-Until "Settings ready for busy-port apply [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
+                    $appliedBeforeErr = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied').Count
+                    $listener2 = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $busyAp)
+                    $listener2.Start()
+                    Set-SettingField $hwnd 'ApachePort' ([string] $busyAp)
+                    Wait-Until "Settings apply failure on occupied port [$tag]" {
+                        (Select-String -LiteralPath $stateLog -SimpleMatch 'Settings apply failed:' -Quiet) -and
+                        ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
+                    } 60
+                    $appliedAfterErr = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied').Count
+                    if ($appliedAfterErr -ne $appliedBeforeErr) {
+                        throw "Apply to occupied port unexpectedly logged 'Settings applied' [$tag]"
+                    }
+                    Start-Sleep -Milliseconds 120
+                    $fError = Join-Path $OutputDirectory "state-status-error-$tag.png"
+                    Save-WindowPng $hwnd $fError -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fError))
+                    $listener2.Stop(); $listener2 = $null
+
+                    # 8. Change MariaDB port -> capture Restarting status line live while MariaDB restarts.
+                    Set-SettingField $hwnd 'MariaDbPort' ([string] $db2)
+                    Wait-Until "Settings restarting status [$tag]" {
+                        Select-String -LiteralPath $stateLog -SimpleMatch 'Settings restarting:' -Quiet
+                    } 15 25
+                    $fRestarting = Join-Path $OutputDirectory "state-status-restarting-$tag.png"
+                    Save-WindowPng $hwnd $fRestarting -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($fRestarting))
+                    Wait-Until "MariaDB restarted on $db2 [$tag]" {
+                        (Select-String -LiteralPath $stateLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$db2" -Quiet) -and
+                        ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
+                    } 60
+
+                    $stateOverflows = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
+                    if ($stateOverflows.Count -gt 0) {
+                        throw "Text overflow logged in state-capture window [$tag]: $($stateOverflows -join ' | ')"
+                    }
+                    if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
+                        throw "State launcher [$tag] did not exit gracefully"
+                    }
+                } catch {
+                    $stateCrash = Join-Path $statesFolder 'logs/crash.log'
+                    if (Test-Path -LiteralPath $stateCrash) { Write-Host '--- logs/crash.log ---'; Get-Content -LiteralPath $stateCrash | Write-Host }
+                    if (Test-Path -LiteralPath $stateLog) { Get-Content -LiteralPath $stateLog | Write-Host }
+                    $failures.Add("states[$tag]: $_")
+                    Write-Host "Real-window state capture failure [$tag]: $_"
+                } finally {
+                    if ($listener1) { try { $listener1.Stop() } catch {} }
+                    if ($listener2) { try { $listener2.Stop() } catch {} }
+                    if ($proc) {
+                        if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
+                        $proc.Dispose()
+                    }
+                    $signal.Dispose()
+                }
+            }
+        }
+    }
+
     if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
     $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
     $wantedPngs = @($expectedPngs | Sort-Object)
-    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 41) {
-        throw "Expected 41 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
+    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 105) {
+        throw "Expected 105 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
     }
-    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply)"
+    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply + 64 states)"
 } finally {
     $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }
