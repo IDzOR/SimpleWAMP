@@ -65,12 +65,6 @@ python3 build/build.py --launcher new             # dist/SimpleWAMP-…/ a dist/
 
 Výstup spouštěče je `launcher/App/bin/Release/net48/SimpleWAMP.exe` a `.exe.config`. Balík používá standardní názvy `apache2/bin/httpd.exe` a `mysql/bin/mariadbd.exe`. Skript ověřuje publikované SHA-256, úplnost PE závislostí a kompatibilitu VC++ runtime, kde je dostupné lokální PHP ověřuje šablony. `BUILD-INFO.txt` uvádí verze a hashe. Volitelný lokální `tests/test_linux.py dist/<složka-balíku>` potřebuje PHP, Apache, Linuxový bintar MariaDB z cache sestavení (`.cache/x/mariadb_linux-<digest>/` nebo legacy `.cache/x/mariadb_linux/`; pro nestandardní umístění předejte `--cache`) a ověřuje sestavený balík bez spuštění Windows binárek.
 
-Původní kompatibilní sestavení na Linuxu zůstává k dispozici; vyžaduje uživatelem dodaný archiv a není součástí nového balíku:
-
-```sh
-python3 build/build.py --usbw-zip 'USBWebserver v8.6.zip'
-```
-
 Linuxová CI sestavuje launcher a pouští testy. Workflow `windows-latest` je určeno pro nativní sestavení ZIPu, samotest, opakovaný start MariaDB, násilné ukončení spouštěče a souběh dvou kopií. Scénář AC-7 používá pouze při explicitním spuštění `--ci-exit-event <GUID>` jednorázově vytvořený pojmenovaný event, který volá stejnou cestu jako **Ukončit** v trayi; nezávisí na zavření hlavního okna.
 
 Spouštěč je pod licencí [GPL-3.0](LICENSE); samostatně přibalené komponenty mají [vlastní licence a zdroje](THIRD-PARTY.md).
