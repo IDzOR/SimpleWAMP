@@ -97,6 +97,7 @@ namespace SimpleWamp.App.Ui
 
         internal void SyncFromSettings(LauncherSettings settings, Localizer localizer)
         {
+            bool relocalize = languageCombo.Items.Count == 0 || !ReferenceEquals(text, localizer);
             syncing = true;
             try
             {
@@ -108,44 +109,47 @@ namespace SimpleWamp.App.Ui
                 apachePortBox.State = FieldState.Normal;
                 mariaDbPortBox.State = FieldState.Normal;
                 rootBox.State = FieldState.Normal;
-                apachePortBox.Input.AccessibleName = text.Get("ApachePort");
-                mariaDbPortBox.Input.AccessibleName = text.Get("MySqlPort");
-                rootBox.Input.AccessibleName = text.Get("DocumentRoot");
-                browseButton.Text = browseButton.AccessibleName = text.Get("Browse");
-
-                languages.Clear();
-                languages.Add("en");
-                languages.Add("cs");
-                languageCombo.Items.Clear();
-                languageCombo.Items.Add("English");
-                languageCombo.Items.Add("Čeština");
-                if (!languages.Contains(settings.Language))
+                if (relocalize)
                 {
-                    languages.Add(settings.Language);
-                    languageCombo.Items.Add(settings.Language);
+                    apachePortBox.Input.AccessibleName = text.Get("ApachePort");
+                    mariaDbPortBox.Input.AccessibleName = text.Get("MySqlPort");
+                    rootBox.Input.AccessibleName = text.Get("DocumentRoot");
+                    browseButton.Text = browseButton.AccessibleName = text.Get("Browse");
+
+                    languages.Clear();
+                    languages.Add("en");
+                    languages.Add("cs");
+                    languageCombo.Items.Clear();
+                    languageCombo.Items.Add("English");
+                    languageCombo.Items.Add("Čeština");
+                    if (!languages.Contains(settings.Language))
+                    {
+                        languages.Add(settings.Language);
+                        languageCombo.Items.Add(settings.Language);
+                    }
+                    languageCombo.AccessibleName = text.Get("Language");
+
+                    themeCombo.Items.Clear();
+                    themeCombo.Items.Add(text.Get("SystemTheme"));
+                    themeCombo.Items.Add(text.Get("LightTheme"));
+                    themeCombo.Items.Add(text.Get("DarkTheme"));
+                    themeCombo.AccessibleName = text.Get("Theme");
+
+                    browserSwitch.Text = browserSwitch.AccessibleName = text.Get("OpenBrowserShort");
+                    minimizedSwitch.Text = minimizedSwitch.AccessibleName = text.Get("StartMinimizedShort");
+                    closeToTraySwitch.Text = closeToTraySwitch.AccessibleName = text.Get("CloseToTrayShort");
+                    autoStartSwitch.Text = autoStartSwitch.AccessibleName = text.Get("AutoStartShort");
                 }
                 languageCombo.SelectedIndex = Math.Max(0, languages.IndexOf(settings.Language));
-                languageCombo.AccessibleName = text.Get("Language");
-
-                themeCombo.Items.Clear();
-                themeCombo.Items.Add(text.Get("SystemTheme"));
-                themeCombo.Items.Add(text.Get("LightTheme"));
-                themeCombo.Items.Add(text.Get("DarkTheme"));
                 themeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ThemeValues, settings.Theme));
-                themeCombo.AccessibleName = text.Get("Theme");
-
-                browserSwitch.Text = browserSwitch.AccessibleName = text.Get("OpenBrowserShort");
-                minimizedSwitch.Text = minimizedSwitch.AccessibleName = text.Get("StartMinimizedShort");
-                closeToTraySwitch.Text = closeToTraySwitch.AccessibleName = text.Get("CloseToTrayShort");
-                autoStartSwitch.Text = autoStartSwitch.AccessibleName = text.Get("AutoStartShort");
                 browserSwitch.Checked = settings.OpenBrowser;
                 minimizedSwitch.Checked = settings.StartMinimized;
                 closeToTraySwitch.Checked = settings.CloseToTray;
                 autoStartSwitch.Checked = settings.AutoStart;
             }
             finally { syncing = false; }
-            if (theme != null) LayoutChildren();
-            Invalidate();
+            if (relocalize && theme != null) LayoutChildren();
+            if (relocalize) Invalidate();
         }
 
         internal void FocusPort(int serverIndex)
@@ -177,6 +181,7 @@ namespace SimpleWamp.App.Ui
 
         internal void ApplyLayout(UiTheme palette, double uiScale, Localizer localizer)
         {
+            if (ReferenceEquals(theme, palette) && scale == uiScale && ReferenceEquals(text, localizer)) return;
             theme = palette;
             scale = uiScale;
             text = localizer;

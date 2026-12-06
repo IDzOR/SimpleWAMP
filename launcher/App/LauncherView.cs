@@ -123,11 +123,12 @@ namespace SimpleWamp.App
 
         internal void SyncSettings(LauncherSettings settings, Localizer localizer)
         {
-            text = localizer;
+            bool languageChanged = !ReferenceEquals(text, localizer);
             serverPorts[0] = settings.ApachePort;
             serverPorts[1] = settings.MariaDbPort;
             settingsPage.SyncFromSettings(settings, localizer);
-            ApplyText(localizer);
+            if (languageChanged) ApplyText(localizer);
+            else SyncServerCards();
         }
 
         internal void ApplyTheme(UiTheme palette)

@@ -25,6 +25,17 @@ public static class RealLauncherWindow
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect bounds);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ComboInfo { public int Size; public Rect Item, Button; public int State; public IntPtr Combo, Edit, List; }
+    [DllImport("user32.dll")] private static extern bool GetComboBoxInfo(IntPtr hwnd, ref ComboInfo info);
+    public static IntPtr OpenComboList(IntPtr combo, bool open)
+    {
+        IntPtr ignored;
+        if (combo == IntPtr.Zero || SendMessageTimeout(combo, 0x014F, open ? (IntPtr)1 : IntPtr.Zero,
+            IntPtr.Zero, 2, 1000, out ignored) == IntPtr.Zero) return IntPtr.Zero;
+        var info = new ComboInfo { Size = Marshal.SizeOf(typeof(ComboInfo)) };
+        return GetComboBoxInfo(combo, ref info) ? info.List : IntPtr.Zero;
+    }
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
@@ -467,6 +478,39 @@ function Set-SettingCombo([IntPtr] $Hwnd, [string] $CurrentText, [int] $Index) {
     Write-Host "Selected index $Index on combo '$CurrentText' (HWND $combo)"
 }
 
+function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark) {
+    $combo = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, 'English')
+    $popup = [RealLauncherWindow]::OpenComboList($combo, $true)
+    try {
+        if ($popup -eq [IntPtr]::Zero -or ![RealLauncherWindow]::IsWindowVisible($popup)) { throw 'Combo list did not open' }
+        Start-Sleep -Milliseconds 250
+        $rect = New-Object RealLauncherWindow+Rect
+        if (![RealLauncherWindow]::GetClientRect($popup, [ref] $rect)) { throw 'Missing combo list rectangle' }
+        $bitmap = [Drawing.Bitmap]::new($rect.Right, $rect.Bottom)
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            $graphics.Clear([Drawing.Color]::Magenta)
+            $hdc = $graphics.GetHdc()
+            try {
+                if (![RealLauncherWindow]::PrintWindow($popup, $hdc, 1)) { throw 'Combo list capture failed' }
+            } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+            $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
+            $background = if ($IsDark) { 0x252932 } else { 0xFFFFFF }
+            $hover = if ($IsDark) { 0x3A414D } else { 0xF4F6FA }
+            for ($y = $bitmap.Height - 6; $y -lt $bitmap.Height; $y++) {
+                $pixel = $bitmap.GetPixel($bitmap.Width - 8, $y).ToArgb() -band 0xFFFFFF
+                if ($pixel -ne $background -and $pixel -ne $hover) { throw "Unexpected bottom row combo pixel: $pixel" }
+                if ($IsDark) {
+                    for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                        $c = $bitmap.GetPixel($x, $y)
+                        if ($c.R -ge 248 -and $c.G -ge 248 -and $c.B -ge 248) { throw 'Near-white bottom row in dark combo list' }
+                    }
+                }
+            }
+        } finally { $bitmap.Dispose() }
+    } finally { [void] [RealLauncherWindow]::OpenComboList($combo, $false) }
+}
+
 function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
     [int] $actual = -1
     return ([RealLauncherWindow]::DwmGetWindowAttribute($Hwnd, 20, [ref] $actual, 4) -eq 0) -and
@@ -593,6 +637,11 @@ try {
                     $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
                     Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
                     $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
+                    if ($lang -eq 'en' -and $dpi -eq 100) {
+                        $comboFile = Join-Path $OutputDirectory "dropdown-$tag.png"
+                        Save-OpenComboPng $hwnd $comboFile $isDark
+                        $expectedPngs.Add([IO.Path]::GetFileName($comboFile))
+                    }
 
                     if ($dpi -eq 100 -or $dpi -eq 150 -or $dpi -eq 200) {
                         Invoke-Button $hwnd $aboutNav

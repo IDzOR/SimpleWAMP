@@ -76,19 +76,22 @@ namespace SimpleWamp.App.Ui
             }
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { if (!hovered) { hovered = true; Invalidate(ClientRectangle); } base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { if (hovered || pressed) { hovered = false; pressed = false; Invalidate(ClientRectangle); } base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs mevent) { if (mevent.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(mevent); }
         protected override void OnMouseUp(MouseEventArgs mevent) { pressed = false; Invalidate(); base.OnMouseUp(mevent); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
+        protected override void OnPaintBackground(PaintEventArgs e) { } // OnPaint fills the backdrop.
+
         protected override void OnPaint(PaintEventArgs pevent)
         {
             var g = pevent.Graphics;
             if (theme == null)
             {
+                base.OnPaintBackground(pevent);
                 base.OnPaint(pevent);
                 return;
             }
