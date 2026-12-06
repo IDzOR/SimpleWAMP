@@ -77,7 +77,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ui-screenshots
-          path: ci-output/ui-screenshots/*.png
+          path: |
+            ci-output/ui-screenshots/*.png
+            ci-output/ui-screenshots/menus/*.png
           if-no-files-found: warn
       - name: Test the packaged launcher and run DB diagnostic (AC-3, AC-4, AC-5, AC-7, AC-9, AC-11)
         if: always() && steps.package.outcome == 'success'

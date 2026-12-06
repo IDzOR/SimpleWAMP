@@ -137,6 +137,13 @@ namespace SimpleWamp.App
         {
             TrayMenu.Verify(trayMenu, text);
             Show(); // Off-screen: WinForms creates native child handles; no service or tray is started.
+            if (percent == 100 && settings.Language == "cs")
+            {
+                var menusDir = Path.Combine(directory, "menus");
+                Directory.CreateDirectory(menusDir);
+                theme.CaptureMenu(logs, Path.Combine(menusDir, "logs-" + settings.Theme + ".png"));
+                theme.CaptureMenu(trayMenu, Path.Combine(menusDir, "tray-" + settings.Theme + ".png"));
+            }
             var size = new Size(Px(LauncherView.LogicalWidth), Px(LauncherView.LogicalHeight));
             ClientSize = size;
             view.Bounds = new Rectangle(Point.Empty, size);

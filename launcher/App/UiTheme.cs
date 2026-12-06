@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -70,23 +72,77 @@ namespace SimpleWamp.App
             if (menu == null) return;
             menu.BackColor = Card;
             menu.ForeColor = Text;
-            menu.Renderer = new ToolStripProfessionalRenderer(new MenuColors(this)) { RoundedEdges = false };
-            foreach (ToolStripItem item in menu.Items) item.ForeColor = Text;
+            menu.Renderer = new MenuRenderer(this);
+        }
+
+        // Used only by --render-screenshots (Windows CI), on the same menus used by the real app.
+        internal void CaptureMenu(ContextMenuStrip menu, string path)
+        {
+            var offscreen = new Point(-16000, -16000);
+            menu.Show(offscreen);
+            try
+            {
+                menu.Location = offscreen;
+                using (var bitmap = new Bitmap(menu.Width, menu.Height))
+                {
+                    menu.DrawToBitmap(bitmap, new Rectangle(Point.Empty, menu.Size));
+                    bitmap.Save(path, ImageFormat.Png);
+                    int checkedRows = 0;
+                    foreach (ToolStripItem item in menu.Items)
+                    {
+                        if (!(item is ToolStripMenuItem) || item.Selected || !item.Available) continue;
+                        int y = item.Bounds.Top + 2;
+                        int gutter = bitmap.GetPixel(6, y).ToArgb();
+                        int itemBackground = bitmap.GetPixel(bitmap.Width - 8, y).ToArgb();
+                        if (gutter != itemBackground || itemBackground != Card.ToArgb())
+                            throw new InvalidDataException("Menu icon gutter and item background differ: " + path);
+                        checkedRows++;
+                    }
+                    if (checkedRows == 0) throw new InvalidDataException("No unselected menu row sampled: " + path);
+                }
+            }
+            finally { menu.Close(); }
+        }
+
+        private sealed class MenuRenderer : ToolStripProfessionalRenderer
+        {
+            private readonly UiTheme theme;
+            internal MenuRenderer(UiTheme theme) : base(new MenuColors(theme))
+            {
+                this.theme = theme;
+                RoundedEdges = false;
+            }
+
+            protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+            {
+                using (var fill = new SolidBrush(theme.Card)) e.Graphics.FillRectangle(fill, e.AffectedBounds);
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                e.TextColor = e.Item.Enabled ? theme.Text : theme.Muted;
+                base.OnRenderItemText(e);
+            }
         }
 
         private sealed class MenuColors : ProfessionalColorTable
         {
             private readonly UiTheme theme;
-            internal MenuColors(UiTheme theme) => this.theme = theme;
+            internal MenuColors(UiTheme theme) { this.theme = theme; UseSystemColors = false; }
             public override Color ToolStripDropDownBackground => theme.Card;
             public override Color MenuItemSelected => theme.Hover;
+            public override Color MenuItemSelectedGradientBegin => theme.Hover;
+            public override Color MenuItemSelectedGradientEnd => theme.Hover;
+            public override Color MenuItemPressedGradientBegin => theme.AccentSoft;
+            public override Color MenuItemPressedGradientMiddle => theme.AccentSoft;
+            public override Color MenuItemPressedGradientEnd => theme.AccentSoft;
             public override Color MenuItemBorder => theme.Border;
             public override Color MenuBorder => theme.Border;
             public override Color SeparatorLight => theme.BorderSubtle;
             public override Color SeparatorDark => theme.BorderSubtle;
-            public override Color ImageMarginGradientBegin => theme.Bar;
-            public override Color ImageMarginGradientMiddle => theme.Bar;
-            public override Color ImageMarginGradientEnd => theme.Bar;
+            public override Color ImageMarginGradientBegin => theme.Card;
+            public override Color ImageMarginGradientMiddle => theme.Card;
+            public override Color ImageMarginGradientEnd => theme.Card;
         }
 
         [DllImport("dwmapi.dll")]
