@@ -58,12 +58,33 @@ namespace SimpleWamp.Tests
         [InlineData("en", ServerStatus.Running, false, false, "Apache: Running")]
         [InlineData("cs", ServerStatus.Running, false, false, "Apache: Běží")]
         [InlineData("en", ServerStatus.Stopped, false, false, "Apache: Stopped")]
+        [InlineData("cs", ServerStatus.Stopped, false, false, "Apache: Neběží")]
+        [InlineData("en", ServerStatus.Stopped, false, true, "Apache: Error")]
+        [InlineData("cs", ServerStatus.Stopped, false, true, "Apache: Chyba")]
+        [InlineData("en", ServerStatus.Stopped, true, false, "Apache: Port in use")]
         [InlineData("cs", ServerStatus.Stopped, true, false, "Apache: Port obsazený")]
+        [InlineData("en", ServerStatus.Stopped, true, true, "Apache: Port in use")]
+        [InlineData("cs", ServerStatus.Stopped, true, true, "Apache: Port obsazený")]
         [InlineData("en", ServerStatus.Unresponsive, false, false, "Apache: Not responding")]
         public void AccessibleNameFormatsServiceAndLocalizedState(string lang, ServerStatus status, bool conflict, bool failed, string expected)
         {
             var text = Localizer.Load(AppContext.BaseDirectory, lang);
             Assert.Equal(expected, RailStatus.FormatAccessibleName("Apache", status, conflict, failed, text));
+        }
+
+        [Fact]
+        public void MainWindowReappliesWmSetIconAfterCreateHandleAndInOnShown()
+        {
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+            string mainWindow = File.ReadAllText(Path.Combine(repoRoot, "launcher", "App", "MainWindow.cs"));
+            int createHandle = mainWindow.IndexOf("protected override void CreateHandle()", StringComparison.Ordinal);
+            int baseCreate = mainWindow.IndexOf("base.CreateHandle();", createHandle, StringComparison.Ordinal);
+            int forceInCreate = mainWindow.IndexOf("ApplyWindowIcons(QueryWindowDpi(Handle), force: true);", baseCreate, StringComparison.Ordinal);
+            Assert.True(createHandle > 0 && baseCreate > createHandle && forceInCreate > baseCreate);
+            int onShown = mainWindow.IndexOf("protected override void OnShown(EventArgs e)", StringComparison.Ordinal);
+            int forceInShown = mainWindow.IndexOf("ApplyWindowIcons(dpi, force: true);", onShown, StringComparison.Ordinal);
+            Assert.True(onShown > 0 && forceInShown > onShown);
+            Assert.Contains("if (nextSmall != IntPtr.Zero) BrandIcons.DestroyIcon(nextSmall);", mainWindow, StringComparison.Ordinal);
         }
 
         [Fact]

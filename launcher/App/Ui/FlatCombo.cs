@@ -112,9 +112,10 @@ namespace SimpleWamp.App.Ui
 
         internal void ClosePopup()
         {
-            if (!IsPopupOpen) return;
+            bool wasOpen = IsPopupOpen;
             DetachDismissHooks();
-            popup.HideImmediate();
+            if (popup != null && !popup.IsDisposed && popup.Visible) popup.HideImmediate();
+            if (!wasOpen) return;
             Invalidate(ClientRectangle);
             AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         }
@@ -317,6 +318,7 @@ namespace SimpleWamp.App.Ui
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); ClosePopup(); Invalidate(ClientRectangle); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); if (!Enabled) ClosePopup(); Invalidate(ClientRectangle); }
         protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) ClosePopup(); }
+        protected override void OnHandleDestroyed(EventArgs e) { DetachDismissHooks(); base.OnHandleDestroyed(e); }
         protected override void OnPaintBackground(PaintEventArgs e) { } // OnPaint covers the entire client rect.
 
         protected override void OnPaint(PaintEventArgs e)
@@ -401,7 +403,11 @@ namespace SimpleWamp.App.Ui
                 if (m.Msg != WmLButtonDown && m.Msg != WmRButtonDown && m.Msg != WmMButtonDown &&
                     m.Msg != WmNcLButtonDown && m.Msg != WmNcRButtonDown)
                     return false;
-                if (!owner.IsPopupOpen) return false;
+                if (!owner.IsPopupOpen)
+                {
+                    owner.DetachDismissHooks();
+                    return false;
+                }
                 IntPtr target = m.HWnd;
                 if (target == owner.Handle || target == owner.popup.Handle) return false;
                 owner.ClosePopup();
@@ -418,6 +424,7 @@ namespace SimpleWamp.App.Ui
             private const int CsDropShadow = 0x00020000;
             private const int WmEraseBkgnd = 0x0014;
             private const int WmMouseActivate = 0x0021;
+            private const int WmDpiChanged = 0x02E0;
             private const int MaNoActivate = 3;
             private const int SwHide = 0;
             private const uint SwpNoActivate = 0x0010;
@@ -496,8 +503,37 @@ namespace SimpleWamp.App.Ui
                 }
             }
 
+            protected override void OnDpiChanged(DpiChangedEventArgs e)
+            {
+                // Popup bounds and region are computed from owner.scale; prevent WinForms auto-rescale.
+                e.Cancel = true;
+            }
+
+            protected override void OnVisibleChanged(EventArgs e)
+            {
+                base.OnVisibleChanged(e);
+                if (!Visible) owner.DetachDismissHooks();
+            }
+
+            protected override void OnFormClosed(FormClosedEventArgs e)
+            {
+                owner.DetachDismissHooks();
+                base.OnFormClosed(e);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) owner.DetachDismissHooks();
+                base.Dispose(disposing);
+            }
+
             protected override void WndProc(ref Message m)
             {
+                if (m.Msg == WmDpiChanged)
+                {
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
                 if (m.Msg == WmEraseBkgnd)
                 {
                     m.Result = (IntPtr)1;

@@ -221,6 +221,15 @@ namespace SimpleWamp.App
             void AddLog(string key, string path) => logs.Items.Add(text.Get(key), null, (_, __) => SafeUi(() => OpenLog(path)));
         }
 
+        protected override void CreateHandle()
+        {
+            base.CreateHandle();
+            // Form.CreateHandle calls UpdateWindowIcon() after OnHandleCreated, which overwrites WM_SETICON
+            // with Form.Icon; re-apply our DPI-matched alpha HICONs after base.CreateHandle so they win.
+            if (!Preview && IsHandleCreated)
+                ApplyWindowIcons(QueryWindowDpi(Handle), force: true);
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
@@ -238,10 +247,12 @@ namespace SimpleWamp.App
             base.OnShown(e);
             if (!Preview)
             {
-                ApplyWindowScale(QueryWindowDpi(Handle), suggestedRect: null);
+                int dpi = QueryWindowDpi(Handle);
+                ApplyWindowScale(dpi, suggestedRect: null);
+                ApplyWindowIcons(dpi, force: true);
                 log?.Write(string.Format(CultureInfo.InvariantCulture,
                     "First render scale: {0:0.00} (windowDpi={1}, testOverride={2}, client={3}x{4})",
-                    currentScale, QueryWindowDpi(Handle), testDpiOverride?.ToString(CultureInfo.InvariantCulture) ?? "none",
+                    currentScale, dpi, testDpiOverride?.ToString(CultureInfo.InvariantCulture) ?? "none",
                     ClientSize.Width, ClientSize.Height));
             }
             // Deterministic synchronous layout and paint on first Shown so no row can remain blank.
@@ -358,18 +369,35 @@ namespace SimpleWamp.App
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeRect { public int Left, Top, Right, Bottom; }
 
-        private void ApplyWindowIcons(int dpi)
+        private void ApplyWindowIcons(int dpi, bool force = false)
         {
             if (Preview || !IsHandleCreated) return;
             int safeDpi = dpi > 0 ? dpi : 96;
-            if (appliedIconDpi == safeDpi && windowSmallIcon != IntPtr.Zero && windowBigIcon != IntPtr.Zero) return;
             const int SmCxIcon = 11;
             const int SmCxSmIcon = 49;
             const int WmSetIcon = 0x0080;
+            if (appliedIconDpi == safeDpi && windowSmallIcon != IntPtr.Zero && windowBigIcon != IntPtr.Zero)
+            {
+                if (force)
+                {
+                    SendMessage(Handle, WmSetIcon, IntPtr.Zero, windowSmallIcon);
+                    SendMessage(Handle, WmSetIcon, (IntPtr)1, windowBigIcon);
+                }
+                return;
+            }
             int smallSize = QuerySystemMetricForDpi(SmCxSmIcon, safeDpi, 16);
             int bigSize = QuerySystemMetricForDpi(SmCxIcon, safeDpi, 32);
             IntPtr nextSmall = BrandIcons.CreateAppIconHandle(smallSize);
-            IntPtr nextBig = BrandIcons.CreateAppIconHandle(bigSize);
+            IntPtr nextBig;
+            try
+            {
+                nextBig = BrandIcons.CreateAppIconHandle(bigSize);
+            }
+            catch
+            {
+                if (nextSmall != IntPtr.Zero) BrandIcons.DestroyIcon(nextSmall);
+                throw;
+            }
             SendMessage(Handle, WmSetIcon, IntPtr.Zero, nextSmall);
             SendMessage(Handle, WmSetIcon, (IntPtr)1, nextBig);
             if (windowSmallIcon != IntPtr.Zero) BrandIcons.DestroyIcon(windowSmallIcon);

@@ -137,5 +137,28 @@ namespace SimpleWamp.Tests
             Assert.Contains("AccessibleStates.Expanded", flatCombo, StringComparison.Ordinal);
             Assert.Contains("AccessibleStates.Collapsed", flatCombo, StringComparison.Ordinal);
         }
+
+        [Fact]
+        public void ComboPopupNeutralizesDpiAutoRescaleAndDetachesHooksInEveryHideClosePath()
+        {
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+            string flatCombo = File.ReadAllText(Path.Combine(repoRoot, "launcher", "App", "Ui", "FlatCombo.cs"));
+            // N2: neutralize WinForms automatic DPI rescaling on the popup window.
+            Assert.Contains("AutoScaleMode = AutoScaleMode.None;", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("WmDpiChanged = 0x02E0", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("if (m.Msg == WmDpiChanged)", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("protected override void OnDpiChanged(DpiChangedEventArgs e)", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("e.Cancel = true;", flatCombo, StringComparison.Ordinal);
+            // N3: unconditional hook/message-filter detachment in ClosePopup and every hide/close/dispose path.
+            int closeIdx = flatCombo.IndexOf("internal void ClosePopup()", StringComparison.Ordinal);
+            int detachIdx = flatCombo.IndexOf("DetachDismissHooks();", closeIdx, StringComparison.Ordinal);
+            int earlyReturnIdx = flatCombo.IndexOf("if (!wasOpen) return;", closeIdx, StringComparison.Ordinal);
+            Assert.True(closeIdx > 0 && detachIdx > closeIdx && earlyReturnIdx > detachIdx);
+            Assert.Contains("protected override void OnHandleDestroyed(EventArgs e) { DetachDismissHooks();", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("if (!Visible) owner.DetachDismissHooks();", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("protected override void OnFormClosed(FormClosedEventArgs e)", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("if (disposing) owner.DetachDismissHooks();", flatCombo, StringComparison.Ordinal);
+            Assert.Contains("owner.DetachDismissHooks();\n                    return false;", flatCombo.Replace("\r\n", "\n"), StringComparison.Ordinal);
+        }
     }
 }

@@ -51,7 +51,7 @@ namespace SimpleWamp.Core
             }
             else if (state == RailIconState.Error)
             {
-                label = hasConflict ? text.Get("PortInUse") : text.Get("Stopped");
+                label = hasConflict ? text.Get("PortInUse") : text.Get("Error");
             }
             else if (state == RailIconState.Warning)
             {
