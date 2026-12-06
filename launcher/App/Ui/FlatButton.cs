@@ -14,6 +14,7 @@ namespace SimpleWamp.App.Ui
         private double scale = 1.0;
         private bool hovered, pressed;
         private Font font;
+        private Color? backdrop;
 
         internal FlatButtonKind Kind { get; set; } = FlatButtonKind.Default;
         internal UiIcon? Icon { get; set; }
@@ -33,9 +34,10 @@ namespace SimpleWamp.App.Ui
             TabStop = true;
         }
 
-        internal void ApplyStyle(UiTheme palette, double uiScale)
+        internal void ApplyStyle(UiTheme palette, double uiScale, Color? backdrop = null)
         {
             theme = palette;
+            this.backdrop = backdrop;
             scale = uiScale;
             float px = Kind == FlatButtonKind.Tile ? 11f : 12f;
             FontStyle style = Kind == FlatButtonKind.Tile || Kind == FlatButtonKind.Default ? FontStyle.Regular : FontStyle.Bold;
@@ -92,7 +94,7 @@ namespace SimpleWamp.App.Ui
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            var parentBg = Parent?.BackColor ?? theme.Page;
+            var parentBg = backdrop ?? Parent?.BackColor ?? theme.Page;
             using (var bg = new SolidBrush(parentBg))
                 g.FillRectangle(bg, ClientRectangle);
 

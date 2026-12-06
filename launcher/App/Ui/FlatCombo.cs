@@ -11,6 +11,7 @@ namespace SimpleWamp.App.Ui
         private UiTheme theme;
         private double scale = 1.0;
         private Font font;
+        private Color? backdrop;
 
         internal FlatCombo()
         {
@@ -21,9 +22,10 @@ namespace SimpleWamp.App.Ui
             Cursor = Cursors.Hand;
         }
 
-        internal void ApplyStyle(UiTheme palette, double uiScale)
+        internal void ApplyStyle(UiTheme palette, double uiScale, Color? backdrop = null)
         {
             theme = palette;
+            this.backdrop = backdrop;
             scale = uiScale;
             UiFonts.Replace(ref font, this, 12f, scale, FontStyle.Regular);
             BackColor = theme.Field;
@@ -84,7 +86,7 @@ namespace SimpleWamp.App.Ui
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            var parentBg = Parent?.BackColor ?? theme.Card;
+            var parentBg = backdrop ?? Parent?.BackColor ?? theme.Card;
             float radius = DrawHelpers.Px(6, scale);
             using (var bg = new SolidBrush(parentBg))
                 g.FillRectangle(bg, ClientRectangle);

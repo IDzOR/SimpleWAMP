@@ -301,6 +301,7 @@ class OfflinePackageTests(unittest.TestCase):
             readme_text = files['README.md'].decode('utf-8')
             self.assertIn('Ruční výměna komponent', readme_text)
             self.assertIn('Manual component swap', readme_text)
+            self.assertNotRegex(readme_text, r'(?i)<img\b|!\[')
             self.assertEqual({name for name in files if name.startswith('lang/')}, {'lang/cs.ini', 'lang/en.ini'})
             self.assertNotIn('settings/simplewamp.ini', files)
             self.assertEqual(files['SimpleWAMP.exe'], b'launcher fixture')

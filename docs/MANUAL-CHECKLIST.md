@@ -19,19 +19,17 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
    ```powershell
    $zip = Join-Path $HOME 'Downloads\SimpleWAMP.zip'
    $work = Join-Path $env:PUBLIC 'Documents\SimpleWAMP R3 test'
-   $main = Join-Path $work 'SimpleWAMP'
-   $accented = Join-Path $work 'Složka Čeština\SimpleWAMP'
    if (!(Test-Path -LiteralPath $zip -PathType Leaf)) { throw "ZIP nenalezen: $zip" }
    if (Test-Path -LiteralPath $work) { throw "Zvolte novou testovací složku: $work" }
    Expand-Archive -LiteralPath $zip -DestinationPath $work
-   Expand-Archive -LiteralPath $zip -DestinationPath (Split-Path $accented)
-   $pkgName = (Get-ChildItem -LiteralPath $work -Directory | Select-Object -First 1).Name
-   $main = Join-Path $work $pkgName
-   $accented = Join-Path (Join-Path $work 'Složka Čeština') $pkgName
+   $main = (Get-ChildItem -LiteralPath $work -Directory | Select-Object -First 1).FullName
+   $accentedBase = Join-Path $work 'Složka Čeština'
+   Expand-Archive -LiteralPath $zip -DestinationPath $accentedBase
+   $accented = Join-Path $accentedBase (Split-Path -Leaf $main)
    Invoke-Item -LiteralPath $main
    ```
 
-   Po případném novém otevření PowerShellu znovu nastavte jen proměnné `$zip`, `$work`, `$main`, `$accented` (balík znovu nerozbalujte).
+   Toto okno PowerShellu nechte otevřené. Pokud jej zavřete (např. při odhlášení), v novém okně znovu nastavte `$zip` a `$work` podle prvních dvou řádků a do `$main` a `$accented` zadejte celé cesty k již rozbaleným složkám s `SimpleWAMP.exe`. Balík znovu nerozbalujte.
 3. Verzi Windows zjistíte přes **Win+R**, napište `winver` a stiskněte Enter.
 4. Snímky obrazovky pořizujte pomocí **Win+Shift+S** (obdélníkový výřez — označte celé okno včetně titulku, u traye oblast u hodin). Klikněte na oznámení Výstřižků a snímek uložte přes **Ctrl+S** jako PNG. Nesnímejte hesla ani osobní údaje.
 5. Před spuštěním zavřete případné jiné kopie SimpleWAMP pravým tlačítkem na ikoně v oznamovací oblasti (u hodin, případně pod šipkou `^` skrytých ikon) a volbou **Ukončit**. Křížek okna aplikaci ve výchozím nastavení jen skryje do oznamovací oblasti.
@@ -48,7 +46,7 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
 
 ## 2. Obsazený port — inline karta konfliktu a červená ikona traye (AC-6)
 
-1. V hlavní kopii na stránce **Přehled** zastavte **Apache** (a pro ověření červené ikony v kroku 2.2 zastavte i **MariaDB**). V **Nastavení** ověřte port Apache (výchozí `8080`; pokud je jiný, upravte číslo v příkazu níže). V PowerShellu spusťte:
+1. V hlavní kopii znovu spusťte `SimpleWAMP.exe`, na stránce **Přehled** zastavte **Apache** i **MariaDB**. V **Nastavení** si poznamenejte původní port Apache (výchozí `8080`; pokud je jiný, upravte číslo v příkazu níže). V PowerShellu spusťte:
 
    ```powershell
    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8080)
@@ -60,10 +58,17 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
    - **Žádný blokující dialog nevyskočí.**
    - Karta **Apache** dostane **jantarový rámeček**, štítek **Port obsazený** a pod názvem ukáže krátkou hlášku tvaru `Port 8080 používá powershell.exe (PID <stejný PID>)` (nebo `pwsh.exe`).
    - Na levé liště se u ikony **Nastavení** (ozubené kolo) rozsvítí **jantarová tečka**.
-   - Protože neběží žádný server a start Apache selhal, ikona v oznamovací oblasti se přepne do **červeného chybového stavu** (3 plné červené pruhy na tmavé dlaždici; po najetí myší tooltip „Chyba – nic neběží“ / „Chyba: …“).
+   - Protože neběží žádný server a start Apache selhal, ikona v oznamovací oblasti se přepne do **červeného chybového stavu** (3 plné červené pruhy na tmavé dlaždici; po najetí myší tooltip „Chyba: …“ s celým PID).
 3. Klikněte na tlačítko **Změnit port** přímo v kartě Apache. Okno se musí přepnout na stránku **Nastavení** a **kurzor musí být přímo v poli Port Apache** s označeným číslem portu.
-4. Vyzkoušejte i auto-apply na obsazený port: v PowerShellu uvolněte port `$listener.Stop()`, nastartujte Apache, pak port znovu obsadťe jiným číslem (např. `8085`) a zadejte `8085` + **Enter** v Nastavení. Stavový řádek musí ukázat **červenou chybu konfliktu** (nikdy zelené „Použito“!) a na Přehledu se ukáže jantarová karta.
-5. Uvolněte port (`$listener.Stop()`), vraťte port Apache na původní hodnotu (`8080` + Enter) a spusťte oba servery. Jantarová karta i tečka na ikoně Nastavení musí zmizet a **Otevřít localhost** musí fungovat.
+4. Vyzkoušejte i automatické použití změny na obsazený port. V PowerShellu spusťte `$listener.Stop()`, v Přehledu spusťte Apache a počkejte na zelené **Běží**. Pak v PowerShellu obsaďte port `8085`:
+
+   ```powershell
+   $listener8085 = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8085)
+   $listener8085.Start()
+   ```
+
+   Pokud Apache už běží na `8085` nebo příkaz vypíše, že je port obsazený, vyberte jiný volný port (např. `8086`) a používejte stejné číslo v příkazu i v Nastavení. Zadejte `8085` do pole **Port Apache** a stiskněte **Enter**. Stavový řádek musí ukázat **červenou chybu konfliktu** (nikdy zelené „Použito“!) a na Přehledu se ukáže jantarová karta.
+5. V PowerShellu uvolněte zkušební port příkazem `$listener8085.Stop()`. Do pole **Port Apache** zadejte původní číslo (obvykle `8080`) a stiskněte Enter. Na Přehledu spusťte servery, které ještě neběží. Jantarová karta i tečka na ikoně Nastavení musí zmizet a **Otevřít localhost** musí fungovat.
 
 ---
 
@@ -75,8 +80,8 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
    1. **Čerstvý start (světlý motiv):** spusťte `SimpleWAMP.exe`, počkejte na oba servery a vyfoťte **Přehled**, **Nastavení** a **O programu** (např. `prehled-light-150.png`, `nastaveni-light-150.png`, `o-programu-light-150.png`).
    2. **Přepnutí na Tmavý bez restartu:** v Nastavení zvolte **Motiv → Tmavý** (okamžitá změna včetně barvy titulku okna) a zkontrolujte všechny tři stránky.
    3. **Čerstvý start (tmavý motiv):** ukončete a znovu spusťte `SimpleWAMP.exe`; vyfoťte **Přehled** a **Nastavení** (např. `nastaveni-dark-150.png`). Poté přepněte zpět na **Světlý** a ukončete.
-4. Na každém snímku zkontrolujte: žádný prázdný řádek, žádný uříznutý text (zvlášť „Jazyk“ / „Language“, „Motiv“ / „Theme“, všechny 4 přepínače, „Procházet…“, stavový řádek **Použito**), čitelnost v tmavém motivu a ostrost malé ikony v oznamovací oblasti při 150 % a 200 % (přiložte např. `tray-150.png`, `tray-200.png`).
-5. **Jazyk a systémový motiv:** V **Nastavení → Vzhled** přepněte **Jazyk** na **English** (okamžitě se přeloží celé okno včetně lišty i menu traye; ověřte, že „Language“ a „Theme“ jsou celé), pak zpět na **Čeština**. Nastavte **Motiv → Podle systému** a bez ukončení SimpleWAMP přepněte režim aplikací ve Windows (**Nastavení Windows → Přizpůsobení → Barvy**). Okno i titulek musí změnit barvu. Pak vraťte svůj původní režim Windows.
+4. Na každém snímku zkontrolujte: žádné čtvercové podložky jiné barvy v rozích polí, seznamů a tlačítka **Procházet…** v Nastavení, žádný prázdný řádek, žádný uříznutý text (zvlášť „Jazyk“ / „Language“, „Motiv“ / „Theme“, všechny 4 přepínače, „Procházet…“, stavový řádek **Použito**), čitelnost v tmavém motivu a ostrost malé ikony v oznamovací oblasti při 150 % a 200 % (přiložte např. `tray-150.png`, `tray-200.png`).
+5. **Jazyk a systémový motiv:** Po kroku 3.3 znovu spusťte SimpleWAMP. V **Nastavení → Vzhled** přepněte **Jazyk** na **English** (okamžitě se přeloží celé okno včetně lišty i menu traye; ověřte, že „Language“ a „Theme“ jsou celé), pak zpět na **Čeština**. Nastavte **Motiv → Podle systému** a bez ukončení SimpleWAMP přepněte režim aplikací ve Windows (**Nastavení Windows → Přizpůsobení → Barvy**). Okno i titulek musí změnit barvu. Pak vraťte svůj původní režim Windows.
 6. **Přesun mezi monitory (máte-li dva monitory s různým měřítkem, jinak N/A):** Přetáhněte běžící okno SimpleWAMP z monitoru se 100 % na monitor se 150 % nebo 200 % a zpět. Okno se musí samo přepočítat, nic nesmí být uříznuté (ověřte dolní řádek **Nastavení** i dlaždice na **Přehledu**) a v `logs\simplewamp.log` se objeví záznam `DPI changed: ... client=WxH`.
 
 ---
@@ -88,8 +93,8 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
    - **Částečně (jantarová):** zastavte jen MariaDB; tooltip „SimpleWAMP – Běží jen část serverů“.
    - **Zastaveno (šedá):** zastavte oba servery; tooltip „SimpleWAMP – Vše zastaveno“.
    - **Přechod (modrá):** krátce během spouštění nebo zastavování; tooltip „SimpleWAMP – Spouští / zastavuje se…“.
-   - **Chyba (červená):** ověřeno v kroku 2.2 (oba zastaveny + neúspěšný start na obsazený port); tooltip „SimpleWAMP – Chyba: …“ nebo „SimpleWAMP – Chyba – nic neběží“.
-2. **Skrytí do traye a jedno spuštění:** Se zapnutým **Zavírat do traye** a běžícími servery klikněte na křížek okna. Okno zmizí, localhost dál funguje. Vyzkoušejte postupně **Zobrazit** z menu traye, dvojklik na ikonu a druhé spuštění `SimpleWAMP.exe`. Vždy se otevře původní okno a PID procesů se nezmění:
+   - **Chyba (červená):** ověřeno v kroku 2.2 (oba zastaveny + neúspěšný start na obsazený port); tooltip „Chyba: …“ s celým PID nebo „SimpleWAMP – Chyba – nic neběží“.
+2. **Skrytí do traye a jedno spuštění:** Pokud servery po kroku 4.1 neběží, zvolte **Spustit vše**. Se zapnutým **Zavírat do traye** a běžícími servery klikněte na křížek okna. Okno zmizí, localhost dál funguje. Vyzkoušejte postupně **Zobrazit** z menu traye, dvojklik na ikonu a druhé spuštění `SimpleWAMP.exe`. Vždy se otevře původní okno a PID procesů se nezmění:
 
    ```powershell
    Get-CimInstance Win32_Process -Filter "Name='SimpleWAMP.exe' OR Name='httpd.exe' OR Name='mariadbd.exe'" |
@@ -108,7 +113,7 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
 
 ## 5. Auto-apply nastavení, validace kořene webu a logy
 
-1. **Validace portů:** V **Nastavení** napište do Port Apache stejné číslo jako MariaDB (např. `3307`) a pak neplatné číslo (`65536`). Pole dostane červený rámeček, dole se zobrazí srozumitelná červená hláška a soubor `settings\simplewamp.ini` se nezmění. Vraťte původní port.
+1. **Validace portů:** Znovu spusťte SimpleWAMP. V **Nastavení** napište do Port Apache stejné číslo jako MariaDB (např. `3307`) a pak neplatné číslo (`65536`). Pole dostane červený rámeček, dole se zobrazí srozumitelná červená hláška a soubor `settings\simplewamp.ini` se nezmění. Vraťte původní port.
 2. **Validace kořene webu:** Smažte obsah pole **Kořen webu** a stiskněte Enter (nebo klikněte jinam) — musí se zobrazit červená chyba („Kořen webu nesmí být prázdný“) a nic se neaplikuje. Stejně musí být odmítnuta samotná složka balíku `{path}` i složky komponent (`{path}/mysql`, `{path}/settings`).
 3. **Změna kořene webu a portů (včetně D-R3-12):** Vytvořte zkušební složku webu:
 
@@ -127,7 +132,7 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
 
 1. Otevřete stránku **O programu** a porovnejte zobrazené verze Apache, PHP, MariaDB a phpMyAdmin (verze se čtou přímo ze souborů balíku, bez koncového `.0` u čtyřdílných verzí typu `11.4.14`).
 2. Ověřte, že v kořeni balíku leží soubory `README.md`, `THIRD-PARTY.md` a `LICENSE` a že `README.md` obsahuje kapitolu **Ruční výměna komponent**.
-3. *(Volitelný test ruční výměny)*: Ukončete SimpleWAMP, zálohujte složku `phpmyadmin`, rozbalte do `phpmyadmin` jinou verzi phpMyAdmin (podle návodu v `README.md`, se zachováním `config.inc.php`) a znovu spusťte SimpleWAMP. Stránka **O programu** musí ukázat novou verzi phpMyAdmin ze skutečného souboru (i kdyby ve složce zůstal starší soubor `RELEASE-DATE-*`, vyhraje vyšší verze). Poté obnovte zálohu.
+3. *(Volitelný test ruční výměny)*: Na oficiální stránce [phpMyAdmin Downloads](https://www.phpmyadmin.net/downloads/) stáhněte ZIP s jinou verzí z řady **5.2.x**. Ukončete SimpleWAMP, přejmenujte původní složku `phpmyadmin` na `phpmyadmin-zaloha` a vytvořte novou složku `phpmyadmin`. Obsah stažené verze rozbalte přímo do `phpmyadmin\`, tak aby `index.php` ležel v `phpmyadmin\index.php`, ne v další podsložce. Do nové složky zkopírujte ze zálohy svůj `config.inc.php` a znovu spusťte SimpleWAMP. Stránka **O programu** musí ukázat verzi právě rozbaleného phpMyAdmin. Nakonec SimpleWAMP ukončete, odstraňte zkušební `phpmyadmin` a přejmenujte zálohu zpět na `phpmyadmin`.
 
 ---
 

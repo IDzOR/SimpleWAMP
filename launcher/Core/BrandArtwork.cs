@@ -182,15 +182,19 @@ namespace SimpleWamp.Core
             var gradients = new Dictionary<string, BrandLinearGradient>(StringComparer.Ordinal);
             var shapes = new List<BrandShape>();
 
+            // Collect definitions first so even forward references resolve.
+            foreach (var el in root.Elements())
+            {
+                if (el.Name.LocalName == "defs")
+                {
+                    foreach (var definition in el.Elements()) ParseGradient(definition, gradients);
+                }
+                else ParseGradient(el, gradients);
+            }
             foreach (var el in root.Elements())
             {
                 string tag = el.Name.LocalName;
-                if (tag == "title" || tag == "desc") continue;
-                if (tag == "defs")
-                {
-                    ParseDefs(el, gradients);
-                    continue;
-                }
+                if (tag == "title" || tag == "desc" || tag == "defs" || tag == "linearGradient" || tag == "radialGradient") continue;
 
                 ParseFill((string)el.Attribute("fill"), gradients, out int? fill, out string fillGradientId);
                 int? stroke = ParseColor((string)el.Attribute("stroke"));
@@ -230,8 +234,17 @@ namespace SimpleWamp.Core
         {
             if (stream != null)
             {
-                using (var reader = new StreamReader(stream))
-                    return Parse(reader.ReadToEnd());
+                try
+                {
+                    using (stream)
+                    using (var reader = new StreamReader(stream, new System.Text.UTF8Encoding(false, true),
+                        detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true))
+                        return Parse(reader.ReadToEnd());
+                }
+                catch (Exception)
+                {
+                    // Artwork is optional: read, decode, parse or dispose failures must not break startup.
+                }
             }
             return Parse(PlaceholderSvg);
         }
@@ -250,43 +263,53 @@ namespace SimpleWamp.Core
             return w;
         }
 
-        private static void ParseDefs(XElement defs, Dictionary<string, BrandLinearGradient> gradients)
+        private static void ParseGradient(XElement element, Dictionary<string, BrandLinearGradient> gradients)
         {
-            foreach (var child in defs.Elements())
+            if (element.Name.LocalName != "linearGradient") return;
+            string id = ((string)element.Attribute("id"))?.Trim();
+            if (string.IsNullOrEmpty(id)) return;
+
+            // Unsupported units (including userSpaceOnUse), inheritance, opacity and malformed
+            // stops/coordinates use the first usable stop in document order as a solid colour.
+            // With no usable stop, references to this gradient have no fill.
+            string units = ((string)element.Attribute("gradientUnits") ?? "objectBoundingBox").Trim();
+            bool supported = units == "objectBoundingBox"
+                && element.Attribute("gradientTransform") == null
+                && ((string)element.Attribute("spreadMethod") ?? "pad") == "pad"
+                && element.Attribute("href") == null
+                && element.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink")) == null;
+            supported &= TryParseFraction((string)element.Attribute("x1"), 0f, out float x1) && x1 >= 0f && x1 <= 1f;
+            supported &= TryParseFraction((string)element.Attribute("y1"), 0f, out float y1) && y1 >= 0f && y1 <= 1f;
+            supported &= TryParseFraction((string)element.Attribute("x2"), 1f, out float x2) && x2 >= 0f && x2 <= 1f;
+            supported &= TryParseFraction((string)element.Attribute("y2"), 0f, out float y2) && y2 >= 0f && y2 <= 1f;
+
+            var stops = new List<BrandGradientStop>();
+            foreach (var stop in element.Elements())
             {
-                string tag = child.Name.LocalName;
-                if (tag == "title" || tag == "desc") continue;
-                if (tag != "linearGradient")
-                    throw new FormatException("Unsupported <defs> element: " + tag);
-
-                string id = ((string)child.Attribute("id") ?? string.Empty).Trim();
-                if (string.IsNullOrEmpty(id))
-                    throw new FormatException("<linearGradient> requires a non-empty id.");
-                string units = ((string)child.Attribute("gradientUnits") ?? "objectBoundingBox").Trim();
-                if (!string.Equals(units, "objectBoundingBox", StringComparison.Ordinal))
-                    throw new FormatException("Unsupported gradientUnits: " + units);
-
-                float x1 = ParseUnitFraction((string)child.Attribute("x1"), 0f);
-                float y1 = ParseUnitFraction((string)child.Attribute("y1"), 0f);
-                float x2 = ParseUnitFraction((string)child.Attribute("x2"), 1f);
-                float y2 = ParseUnitFraction((string)child.Attribute("y2"), 0f);
-
-                var stops = new List<BrandGradientStop>();
-                foreach (var stopEl in child.Elements())
+                if (stop.Name.LocalName != "stop") continue;
+                if (!TryParseColor((string)stop.Attribute("stop-color"), out int? rgb) || !rgb.HasValue)
                 {
-                    if (stopEl.Name.LocalName != "stop")
-                        throw new FormatException("Unsupported <linearGradient> child: " + stopEl.Name.LocalName);
-                    float offset = ParseUnitFraction((string)stopEl.Attribute("offset"), 0f);
-                    int? rgb = ParseColor((string)stopEl.Attribute("stop-color"));
-                    if (!rgb.HasValue)
-                        throw new FormatException("<stop> requires a valid stop-color.");
-                    stops.Add(new BrandGradientStop(offset, rgb.Value));
+                    supported = false;
+                    continue;
                 }
-                if (stops.Count == 0)
-                    throw new FormatException("<linearGradient> '" + id + "' has no <stop> elements.");
-                stops.Sort((a, b) => a.Offset.CompareTo(b.Offset));
-                gradients[id] = new BrandLinearGradient(id, x1, y1, x2, y2, stops);
+                supported &= TryParseFraction((string)stop.Attribute("offset"), 0f, out float offset);
+                supported &= TryParseFraction((string)stop.Attribute("stop-opacity"), 1f, out float opacity)
+                    && opacity == 1f && stop.Attribute("style") == null;
+                stops.Add(new BrandGradientStop(offset, rgb.Value));
             }
+            if (stops.Count == 0) return;
+
+            var solid = new BrandGradientStop(0f, stops[0].Rgb);
+            if (supported)
+            {
+                stops.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+                // Repeated offsets are hard edges, which the app's GDI+ blend does not model.
+                for (int i = 1; i < stops.Count; i++)
+                    if (stops[i - 1].Offset == stops[i].Offset) { supported = false; break; }
+            }
+            gradients[id] = supported
+                ? new BrandLinearGradient(id, x1, y1, x2, y2, stops)
+                : new BrandLinearGradient(id, 0f, 0f, 1f, 0f, new[] { solid });
         }
 
         private static void ParseFill(string raw, Dictionary<string, BrandLinearGradient> gradients, out int? fillRgb, out string fillGradientId)
@@ -295,30 +318,28 @@ namespace SimpleWamp.Core
             fillGradientId = null;
             if (string.IsNullOrWhiteSpace(raw)) return;
             var trimmed = raw.Trim();
-            if (trimmed.StartsWith("url(", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(")", StringComparison.Ordinal))
+            if (trimmed.StartsWith("url(", StringComparison.OrdinalIgnoreCase))
             {
+                if (!trimmed.EndsWith(")", StringComparison.Ordinal)) return;
                 var inner = trimmed.Substring(4, trimmed.Length - 5).Trim().Trim('\'', '"').Trim();
-                if (!inner.StartsWith("#", StringComparison.Ordinal) || inner.Length < 2)
-                    throw new FormatException("Unsupported fill url reference: " + raw);
-                var id = inner.Substring(1);
-                if (!gradients.ContainsKey(id))
-                    throw new FormatException("Unknown gradient id in fill: " + id);
-                fillGradientId = id;
-                return;
+                if (inner.Length > 1 && inner[0] == '#' && gradients.ContainsKey(inner.Substring(1)))
+                    fillGradientId = inner.Substring(1);
+                return; // Local references only; unknown/unsupported URLs leave the shape unfilled.
             }
             fillRgb = ParseColor(trimmed);
         }
 
-        private static float ParseUnitFraction(string raw, float fallback)
+        private static bool TryParseFraction(string raw, float fallback, out float value)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            value = fallback;
+            if (raw == null) return true;
             var s = raw.Trim();
-            if (s.EndsWith("%", StringComparison.Ordinal))
-            {
-                float pct = float.Parse(s.Substring(0, s.Length - 1).Trim(), CultureInfo.InvariantCulture);
-                return pct / 100f;
-            }
-            return float.Parse(s, CultureInfo.InvariantCulture);
+            bool percent = s.EndsWith("%", StringComparison.Ordinal);
+            if (percent) s = s.Substring(0, s.Length - 1);
+            if (!float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)
+                || float.IsNaN(parsed) || float.IsInfinity(parsed)) return false;
+            value = percent ? parsed / 100f : parsed;
+            return true;
         }
 
         public static IReadOnlyList<PathCommand> ParsePathData(string d)
@@ -439,15 +460,23 @@ namespace SimpleWamp.Core
 
         private static int? ParseColor(string raw)
         {
+            if (TryParseColor(raw, out int? rgb)) return rgb;
+            throw new FormatException("Unsupported brand color: " + raw);
+        }
+
+        private static bool TryParseColor(string raw, out int? rgb)
+        {
+            rgb = null;
             if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase))
-                return null;
+                return true;
             var hex = raw.Trim();
             if (hex.StartsWith("#", StringComparison.Ordinal)) hex = hex.Substring(1);
             if (hex.Length == 3)
                 hex = new string(new[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
-            if (hex.Length != 6 || !int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
-                throw new FormatException("Unsupported brand color: " + raw);
-            return rgb;
+            if (hex.Length != 6 || !int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int parsed))
+                return false;
+            rgb = parsed;
+            return true;
         }
 
         private static float ParseFloat(string raw, float fallback) =>

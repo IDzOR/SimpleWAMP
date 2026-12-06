@@ -23,8 +23,15 @@ namespace SimpleWamp.App
 
         private static BrandArtwork LoadBigLogo()
         {
-            using (var stream = typeof(BrandIcons).Assembly.GetManifestResourceStream("SimpleWamp.Artwork.logo-big.svg"))
-                return BrandArtwork.LoadOrPlaceholder(stream);
+            try
+            {
+                return BrandArtwork.LoadOrPlaceholder(typeof(BrandIcons).Assembly.GetManifestResourceStream("SimpleWamp.Artwork.logo-big.svg"));
+            }
+            catch (Exception)
+            {
+                // Resource lookup itself can fail before the stream loader gets control.
+                return BrandArtwork.LoadOrPlaceholder(null);
+            }
         }
 
         internal static BrandArtwork LoadTrayTemplate(string resourceName)
@@ -78,6 +85,7 @@ namespace SimpleWamp.App
                 var grad = artwork.GetGradient(shape.FillGradientId);
                 if (grad != null && grad.Stops.Count > 0)
                 {
+                    if (grad.Stops.Count == 1) return new SolidBrush(FromRgb(grad.Stops[0].Rgb));
                     float x1 = shapeBounds.X + grad.X1 * shapeBounds.Width;
                     float y1 = shapeBounds.Y + grad.Y1 * shapeBounds.Height;
                     float x2 = shapeBounds.X + grad.X2 * shapeBounds.Width;

@@ -156,9 +156,46 @@ namespace SimpleWamp.Tests
             }
             var missing = new WebRootValidationResult(WebRootValidationError.NotFound, "D:/nope");
             Assert.False(string.IsNullOrWhiteSpace(WebRootValidator.FormatError(missing, text)));
-            var startupMsg = text.Format("InvalidRootStartupFallback", WebRootValidator.FormatError(WebRootValidator.Validate(WinPkg, ""), text));
-            Assert.NotEqual("InvalidRootStartupFallback", startupMsg);
-            Assert.Contains("{path}/root", startupMsg);
+            var startupMsg = text.Get("InvalidRootStartupFallback");
+            Assert.Equal(lang == "cs" ? "Neplatný kořen webu. Používá se {path}/root."
+                : "Invalid web root. Using {path}/root.", startupMsg);
+        }
+
+        [Theory]
+        [InlineData("{path}/mysql.", "mysql")]
+        [InlineData("{path}/mysql /data", "mysql")]
+        [InlineData("{path}/mysql. ./data", "mysql")]
+        [InlineData("{path}/mysql::$INDEX_ALLOCATION", "mysql")]
+        [InlineData("{path}/MYSQL~1", "mysql")]
+        [InlineData("{path}/PHPMYA~1/data", "phpmyadmin")]
+        [InlineData("{path}/SETTI~12", "settings")]
+        [InlineData(@"\\?\C:\Pack\SimpleWAMP\mysql", "mysql")]
+        [InlineData(@"\\.\C:\Pack\SimpleWAMP\SETTINGS.\data", "settings")]
+        public void WindowsAliasesOfReservedFoldersAreRejected(string input, string reserved)
+        {
+            var result = WebRootValidator.Validate("C:/Pack/SimpleWAMP", input);
+            Assert.Equal(WebRootValidationError.ReservedPackageFolder, result.Error);
+            Assert.Equal(reserved, result.ReservedFolder);
+        }
+
+        [Theory]
+        [InlineData("C:/Pack/SimpleWAMP", @"\\?\C:\Pack\SimpleWAMP.", WebRootValidationError.EqualsPackage)]
+        [InlineData("C:/Pack/SimpleWAMP", @"\\.\C:\Pack", WebRootValidationError.AncestorOfPackage)]
+        [InlineData("//server/share/SimpleWAMP", @"\\?\UNC\server\share\SimpleWAMP\mysql", WebRootValidationError.ReservedPackageFolder)]
+        [InlineData(@"\\?\C:\Pack\SimpleWAMP", "C:/Pack/SimpleWAMP/mysql", WebRootValidationError.ReservedPackageFolder)]
+        public void WindowsPrefixedPathsAreComparedAgainstTheSamePackage(string package, string input, WebRootValidationError error)
+        {
+            Assert.Equal(error, WebRootValidator.Validate(package, input).Error);
+        }
+
+        [Theory]
+        [InlineData("{path}/root/MYSQL~1")]
+        [InlineData("{path}/MYSQL~X")]
+        [InlineData("{path}/PHPMYA~123")]
+        [InlineData(@"\\?\C:\Other\MYSQL~1")]
+        public void UnrelatedPathsAreNotRejectedAsReservedAliases(string input)
+        {
+            Assert.True(WebRootValidator.Validate("C:/Pack/SimpleWAMP", input).IsValid);
         }
 
         [Theory]

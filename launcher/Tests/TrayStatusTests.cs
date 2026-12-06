@@ -20,11 +20,13 @@ namespace SimpleWamp.Tests
             {
                 checkedCases++;
                 TrayState expected;
-                if (TrayStatus.IsTransition(apache) || TrayStatus.IsTransition(db))
+                bool ChangesState(ServerStatus status) => status is ServerStatus.Starting or ServerStatus.Stopping or ServerStatus.Restarting;
+                if (ChangesState(apache) || ChangesState(db))
                     expected = TrayState.Transition;
                 else if (apache == ServerStatus.Running && db == ServerStatus.Running)
                     expected = TrayState.Running;
-                else if (apache == ServerStatus.Running || db == ServerStatus.Running)
+                else if (apache is ServerStatus.Running or ServerStatus.Unresponsive
+                    || db is ServerStatus.Running or ServerStatus.Unresponsive)
                     expected = TrayState.Partial;
                 else if (apacheFailed || dbFailed)
                     expected = TrayState.Error;
@@ -49,7 +51,7 @@ namespace SimpleWamp.Tests
         [InlineData(ServerStatus.Starting, ServerStatus.Stopped, true, true, TrayState.Transition)]
         [InlineData(ServerStatus.Stopped, ServerStatus.Stopping, false, false, TrayState.Transition)]
         [InlineData(ServerStatus.Restarting, ServerStatus.Running, false, false, TrayState.Transition)]
-        [InlineData(ServerStatus.Running, ServerStatus.Unresponsive, false, false, TrayState.Transition)]
+        [InlineData(ServerStatus.Running, ServerStatus.Unresponsive, false, false, TrayState.Partial)]
         public void RepresentativeStateMappings(ServerStatus apache, ServerStatus db, bool apacheFailed, bool dbFailed, TrayState expected)
         {
             Assert.Equal(expected, TrayStatus.Map(apache, db, apacheFailed, dbFailed));
@@ -89,15 +91,26 @@ namespace SimpleWamp.Tests
             Assert.True(tip.Length <= TrayStatus.MaxTooltipLength);
         }
 
+        [Theory]
+        [InlineData("cs", "Port 65535 používá powershell.exe (PID 2147483647)", "Chyba: Port 65535 používá powershell.exe (PID 2147483647)")]
+        [InlineData("en", "Port 65535 is used by powershell.exe (PID 2147483647)", "Error: Port 65535 is used by powershell.exe (PID 2147483647)")]
+        [InlineData("en", "Port 65535 is used by a-very-long-executable-name-that-does-not-fit.exe (PID 2147483647)", "Error: (PID 2147483647)")]
+        public void ErrorTooltipKeepsLongPidIntact(string lang, string reason, string expected)
+        {
+            var tip = TrayStatus.FormatTooltip(TrayState.Error, Localizer.Load(AppContext.BaseDirectory, lang), reason);
+            Assert.Equal(expected, tip);
+            Assert.True(tip.Length <= TrayStatus.MaxTooltipLength);
+        }
+
         [Fact]
         public void ErrorTooltipIncludesReasonAndClampsTo63Chars()
         {
             var cs = Localizer.Load(AppContext.BaseDirectory, "cs");
             var en = Localizer.Load(AppContext.BaseDirectory, "en");
 
-            Assert.Equal("SimpleWAMP – Chyba: Port 8080 používá httpd.exe (PID 12)",
+            Assert.Equal("Chyba: Port 8080 používá httpd.exe (PID 12)",
                 TrayStatus.FormatTooltip(TrayState.Error, cs, "Port 8080 používá httpd.exe (PID 12)"));
-            Assert.Equal("SimpleWAMP – Error: Port 8080 is used by httpd.exe",
+            Assert.Equal("Error: Port 8080 is used by httpd.exe",
                 TrayStatus.FormatTooltip(TrayState.Error, en, "Port 8080 is used by httpd.exe"));
 
             var longReason = new string('x', 100);

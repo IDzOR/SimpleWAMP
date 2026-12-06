@@ -184,16 +184,17 @@ namespace SimpleWamp.App.Ui
         private void LayoutChildren()
         {
             if (theme == null || labelFont == null || text == null) return;
+            // The cards are painted on this page, not separate parent controls. Pass their actual backdrop.
             // Apply styles first so child fonts match the current scale before measuring text widths.
-            apachePortBox.ApplyStyle(theme, scale);
-            mariaDbPortBox.ApplyStyle(theme, scale);
-            themeCombo.ApplyStyle(theme, scale);
-            languageCombo.ApplyStyle(theme, scale);
+            apachePortBox.ApplyStyle(theme, scale, theme.Card);
+            mariaDbPortBox.ApplyStyle(theme, scale, theme.Card);
+            themeCombo.ApplyStyle(theme, scale, theme.Card);
+            languageCombo.ApplyStyle(theme, scale, theme.Card);
             var switches = new[] { browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch };
             for (int i = 0; i < switches.Length; i++)
                 switches[i].ApplyStyle(theme, scale);
-            rootBox.ApplyStyle(theme, scale);
-            browseButton.ApplyStyle(theme, scale);
+            rootBox.ApplyStyle(theme, scale, theme.Card);
+            browseButton.ApplyStyle(theme, scale, theme.Card);
 
             int padX = DrawHelpers.Px(12, scale);
             int padY = DrawHelpers.Px(10, scale);

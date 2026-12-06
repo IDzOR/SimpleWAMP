@@ -13,6 +13,7 @@ namespace SimpleWamp.App.Ui
         private UiTheme theme;
         private double scale = 1.0;
         private Font font;
+        private Color? backdrop;
         private FieldState state = FieldState.Normal;
 
         internal TextBox Input { get; }
@@ -60,9 +61,10 @@ namespace SimpleWamp.App.Ui
             Input.SelectAll();
         }
 
-        internal void ApplyStyle(UiTheme palette, double uiScale)
+        internal void ApplyStyle(UiTheme palette, double uiScale, Color? backdrop = null)
         {
             theme = palette;
+            this.backdrop = backdrop;
             scale = uiScale;
             UiFonts.Replace(ref font, Input, 12f, scale, FontStyle.Regular);
             Input.BackColor = theme.Field;
@@ -91,7 +93,7 @@ namespace SimpleWamp.App.Ui
             if (theme == null) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            var parentBg = Parent?.BackColor ?? theme.Card;
+            var parentBg = backdrop ?? Parent?.BackColor ?? theme.Card;
             using (var bg = new SolidBrush(parentBg))
                 g.FillRectangle(bg, ClientRectangle);
 

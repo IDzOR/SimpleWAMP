@@ -63,8 +63,8 @@ namespace SimpleWamp.App
                     if (ansiIni != null) Warn("AnsiSettings", ansiIni);
                     if (!WebRootValidator.SanitizeForStartup(folder, settings, out _, out var rootFailure))
                     {
-                        var rootWarning = text.Format("InvalidRootStartupFallback", WebRootValidator.FormatError(rootFailure, text));
-                        log.Write("Warning: " + rootWarning);
+                        var rootWarning = text.Get("InvalidRootStartupFallback");
+                        log.Write("Warning: " + rootWarning + " (" + WebRootValidator.FormatError(rootFailure, text) + ")");
                         warnings.Add(rootWarning);
                     }
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));

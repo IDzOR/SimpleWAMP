@@ -90,8 +90,9 @@ namespace SimpleWamp.Core
                 string rel = cand.Substring(pkgPrefix.Length);
                 int slash = rel.IndexOf('/');
                 string firstSegment = slash < 0 ? rel : rel.Substring(0, slash);
-                if (ReservedPackageFolders.Contains(firstSegment))
-                    return new WebRootValidationResult(WebRootValidationError.ReservedPackageFolder, cand, firstSegment.ToLowerInvariant());
+                string reserved = FindReservedFolder(firstSegment);
+                if (reserved != null)
+                    return new WebRootValidationResult(WebRootValidationError.ReservedPackageFolder, cand, reserved);
             }
 
             if (checkExists && !Directory.Exists(cand))
@@ -124,10 +125,39 @@ namespace SimpleWamp.Core
             }
         }
 
+        private static string FindReservedFolder(string segment)
+        {
+            // A stream suffix can refer to the directory itself (e.g. ::$INDEX_ALLOCATION).
+            int stream = segment.IndexOf(':');
+            if (stream >= 0) segment = segment.Substring(0, stream);
+            segment = segment.TrimEnd(' ', '.');
+            if (ReservedPackageFolders.Contains(segment)) return segment.ToLowerInvariant();
+
+            // Match the conventional DOS 8.3 prefix~N aliases, not similar long names.
+            int tilde = segment.IndexOf('~');
+            if (tilde <= 0 || tilde == segment.Length - 1 || segment.Length > 8 || segment[tilde + 1] == '0') return null;
+            for (int i = tilde + 1; i < segment.Length; i++)
+                if (segment[i] < '0' || segment[i] > '9') return null;
+            int prefixLength = 8 - (segment.Length - tilde);
+            string shortPrefix = segment.Substring(0, tilde);
+            foreach (string reserved in ReservedPackageFolders)
+                if (tilde == Math.Min(reserved.Length, prefixLength) && reserved.StartsWith(shortPrefix, StringComparison.OrdinalIgnoreCase))
+                    return reserved;
+            return null;
+        }
+
         internal static string NormalizeCanonicalPath(string path)
         {
             string normalized = (path ?? string.Empty).Trim().Replace('\\', '/');
             if (normalized.Length == 0) return string.Empty;
+            if (normalized.StartsWith("//?/", StringComparison.Ordinal) || normalized.StartsWith("//./", StringComparison.Ordinal))
+            {
+                string withoutDevicePrefix = normalized.Substring(4);
+                if (withoutDevicePrefix.StartsWith("UNC/", StringComparison.OrdinalIgnoreCase))
+                    normalized = "//" + withoutDevicePrefix.Substring(4);
+                else if (DrivePrefix.IsMatch(withoutDevicePrefix))
+                    normalized = withoutDevicePrefix;
+            }
 
             string prefix;
             string rest;
@@ -152,11 +182,13 @@ namespace SimpleWamp.Core
                 rest = normalized;
             }
 
+            bool windowsPath = prefix == "//" || (prefix.Length == 3 && prefix[1] == ':');
             var segments = new List<string>();
             foreach (var rawSeg in rest.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (rawSeg == ".") continue;
-                if (rawSeg == "..")
+                string segment = windowsPath ? rawSeg.TrimEnd(' ') : rawSeg;
+                if (segment == ".") continue;
+                if (segment == "..")
                 {
                     if (segments.Count > 0 && segments[segments.Count - 1] != "..")
                         segments.RemoveAt(segments.Count - 1);
@@ -164,7 +196,8 @@ namespace SimpleWamp.Core
                         segments.Add("..");
                     continue;
                 }
-                segments.Add(rawSeg);
+                if (windowsPath) segment = segment.TrimEnd(' ', '.');
+                if (segment.Length > 0) segments.Add(segment);
             }
 
             if (segments.Count == 0) return prefix;

@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 
 namespace SimpleWamp.Core
 {
@@ -19,14 +20,15 @@ namespace SimpleWamp.Core
 
         public static bool IsTransition(ServerStatus status) =>
             status == ServerStatus.Starting || status == ServerStatus.Stopping ||
-            status == ServerStatus.Restarting || status == ServerStatus.Unresponsive;
+            status == ServerStatus.Restarting;
 
         // Pure truth-table mapping from server statuses + failure flags (port conflict, failed start, unexpected exit).
         public static TrayState Map(ServerStatus apache, ServerStatus db, bool apacheFailed, bool dbFailed)
         {
             if (IsTransition(apache) || IsTransition(db)) return TrayState.Transition;
             if (apache == ServerStatus.Running && db == ServerStatus.Running) return TrayState.Running;
-            if (apache == ServerStatus.Running || db == ServerStatus.Running) return TrayState.Partial;
+            if (apache == ServerStatus.Running || db == ServerStatus.Running ||
+                apache == ServerStatus.Unresponsive || db == ServerStatus.Unresponsive) return TrayState.Partial;
             if (apacheFailed || dbFailed) return TrayState.Error;
             return TrayState.Idle;
         }
@@ -66,6 +68,16 @@ namespace SimpleWamp.Core
             {
                 var singleLine = errorDetail.Replace('\r', ' ').Replace('\n', ' ').Trim();
                 raw = text.Format("TrayErrorDetail", singleLine);
+                if (raw.Length > MaxTooltipLength)
+                {
+                    var owner = Regex.Match(singleLine, @"\(PID [0-9]{1,10}\)\z", RegexOptions.CultureInvariant);
+                    if (owner.Success)
+                    {
+                        // A long process name may not fit even with the short template. Prefer the whole PID.
+                        raw = text.Format("TrayErrorDetail", owner.Value);
+                        if (raw.Length > MaxTooltipLength) return owner.Value;
+                    }
+                }
             }
             else
             {

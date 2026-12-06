@@ -130,11 +130,60 @@ namespace SimpleWamp.Tests
             AssertRgbNear(0x0000FF, raster.GetRgb(50, 32), 20, "circle right");
         }
 
-        [Fact]
-        public void RejectsUnknownGradientReference()
+        [Theory]
+        [InlineData("")]
+        [InlineData("<linearGradient id='g'/>")]
+        [InlineData("<linearGradient id='g' xlink:href='#base'/>")]
+        [InlineData("<radialGradient id='g'><stop offset='0' stop-color='#f00'/></radialGradient>")]
+        [InlineData("<linearGradient id='g'><stop stop-color='bogus'/></linearGradient>")]
+        public void SkipsUnusableGradientFillAndStillRendersOtherShapes(string definition)
         {
-            const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 64 64""><path d=""M0 0 H64 V64 H0 Z"" fill=""url(#missing)""/></svg>";
-            Assert.Throws<FormatException>(() => BrandArtwork.Parse(svg));
+            var svg = "<svg xmlns:xlink='http://www.w3.org/1999/xlink'><defs>" + definition
+                + "</defs><rect width='64' height='64' fill='url(#g)'/>"
+                + "<rect width='16' height='16' fill='#0f0'/></svg>";
+            var raster = BrandRasterizer.Rasterize(BrandArtwork.Parse(svg), 16);
+            Assert.Equal(0x00FF00, raster.GetRgb(2, 2));
+            Assert.Equal(0, raster.GetAlpha(8, 8));
+        }
+
+        [Theory]
+        [InlineData("gradientUnits='userSpaceOnUse' x2='64'", "offset='0'")]
+        [InlineData("xlink:href='#base'", "offset='0'")]
+        [InlineData("x2='bogus'", "offset='0'")]
+        [InlineData("y1='1e999'", "offset='0'")]
+        [InlineData("x2='3e38'", "offset='0'")]
+        [InlineData("", "offset='bogus'")]
+        [InlineData("", "offset='NaN'")]
+        [InlineData("", "offset='1e999'")]
+        [InlineData("", "offset='0' stop-opacity='bogus'")]
+        [InlineData("", "offset='0' stop-opacity='0.5'")]
+        [InlineData("", "offset='1'")]
+        public void MalformedOrUnsupportedGradientUsesFirstStopColour(string gradient, string stop)
+        {
+            var svg = $"<svg xmlns:xlink='http://www.w3.org/1999/xlink'><defs><linearGradient id='g' {gradient}>"
+                + $"<stop {stop} stop-color='#f00'/><stop offset='1' stop-color='#00f'/></linearGradient></defs>"
+                + "<rect width='64' height='64' fill='url(#g)'/></svg>";
+            var raster = BrandRasterizer.Rasterize(BrandArtwork.Parse(svg), 16);
+            Assert.Equal(255, raster.GetAlpha(14, 8));
+            Assert.Equal(0xFF0000, raster.GetRgb(14, 8));
+        }
+
+        [Theory]
+        [InlineData("<svg><broken")]
+        [InlineData("<svg><rect width='not-a-number'/></svg>")]
+        public void LoadOrPlaceholderFallsBackForCorruptSvg(string svg)
+        {
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(svg));
+            Assert.Equal(BrandArtwork.Parse(BrandArtwork.PlaceholderSvg).Shapes.Count,
+                BrandArtwork.LoadOrPlaceholder(stream).Shapes.Count);
+        }
+
+        [Fact]
+        public void LoadOrPlaceholderFallsBackForUnreadableStream()
+        {
+            using var stream = new MemoryStream();
+            stream.Close();
+            Assert.Equal(5, BrandArtwork.LoadOrPlaceholder(stream).Shapes.Count);
         }
 
         [Fact]
