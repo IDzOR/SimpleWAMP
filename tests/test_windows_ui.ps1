@@ -207,6 +207,22 @@ public static class RealLauncherWindow
         return true;
     }
 
+    public static int[] GetRgbPixels(Bitmap bmp)
+    {
+        int w = bmp.Width;
+        int h = bmp.Height;
+        int[] pixels = new int[w * h];
+        int idx = 0;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                pixels[idx++] = bmp.GetPixel(x, y).ToArgb() & 0xFFFFFF;
+            }
+        }
+        return pixels;
+    }
+
     public static bool HoverControl(IntPtr control)
     {
         IntPtr ignored;
@@ -520,6 +536,54 @@ function Set-SettingCombo([IntPtr] $Hwnd, [string] $CurrentText, [int] $Index) {
     Write-Host "Selected index $Index on combo '$CurrentText' (HWND $combo)"
 }
 
+function Test-ComboPopupOutsideRoundedCorner([int] $X, [int] $Y, [int] $Width, [int] $Height, [int] $TestDpi) {
+    # Matches ComboPopupForm.UpdateRoundedRegion (DrawHelpers.Px(6, scale) + RoundedRect clamp) plus 1 px AA margin.
+    $scale = $TestDpi / 100.0
+    $cornerRadius = [double][Math]::Min([int][Math]::Round(6.0 * $scale), [Math]::Min($Width, $Height) / 2.0)
+    if ($cornerRadius -le 0.0) { return $false }
+    $innerRadius = [Math]::Max(0.0, $cornerRadius - 1.0)
+    $px = $X + 0.5
+    $py = $Y + 0.5
+    $dx = if ($px -lt $cornerRadius) { $cornerRadius - $px } elseif ($px -gt ($Width - $cornerRadius)) { $px - ($Width - $cornerRadius) } else { 0.0 }
+    $dy = if ($py -lt $cornerRadius) { $cornerRadius - $py } elseif ($py -gt ($Height - $cornerRadius)) { $py - ($Height - $cornerRadius) } else { 0.0 }
+    return ($dx -gt 0.0 -and $dy -gt 0.0 -and (($dx * $dx + $dy * $dy) -gt ($innerRadius * $innerRadius)))
+}
+
+function Assert-ComboPopupPixels([int] $Width, [int] $Height, [int[]] $RgbPixels, [bool] $IsDark, [int] $TestDpi, [string] $FileName) {
+    if ($Width -le 0 -or $Height -le 0 -or $RgbPixels.Length -ne ($Width * $Height)) {
+        throw "Invalid combo popup pixel buffer (${Width}x${Height}, len=$($RgbPixels.Length)): $FileName"
+    }
+    $cornerCut = [int][Math]::Ceiling(7 * ($TestDpi / 100.0))
+    $distinct = [Collections.Generic.HashSet[int]]::new()
+    $painted = 0
+    $idx = 0
+    for ($y = 0; $y -lt $Height; $y++) {
+        for ($x = 0; $x -lt $Width; $x++) {
+            $rgb = $RgbPixels[$idx]
+            $idx++
+            if ($rgb -eq 0xFF00FF) {
+                $inCorner = ($x -lt $cornerCut -or $x -ge ($Width - $cornerCut)) -and ($y -lt $cornerCut -or $y -ge ($Height - $cornerCut))
+                if (!$inCorner) { throw "Unpainted magenta pixel in combo popup at ($x,$y): $FileName" }
+                continue
+            }
+            if ($IsDark) {
+                $r = ($rgb -shr 16) -band 0xFF
+                $g = ($rgb -shr 8) -band 0xFF
+                $b = $rgb -band 0xFF
+                if ($r -ge 248 -and $g -ge 248 -and $b -ge 248) {
+                    if (Test-ComboPopupOutsideRoundedCorner $x $y $Width $Height $TestDpi) { continue }
+                    throw "Near-white pixel ($r,$g,$b) at ($x,$y) in dark combo popup: $FileName"
+                }
+            }
+            $painted++
+            [void] $distinct.Add($rgb)
+        }
+    }
+    if ($painted -lt [int]($Width * $Height * 0.85) -or $distinct.Count -lt 2) {
+        throw "Combo popup capture incomplete (painted=$painted, colors=$($distinct.Count)): $FileName"
+    }
+}
+
 function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark, [string] $ComboText = 'System', [int] $TestDpi = 100) {
     $combo = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, $ComboText)
     $popup = [RealLauncherWindow]::OpenComboList($combo, $true)
@@ -541,28 +605,8 @@ function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark, [
                 if (![RealLauncherWindow]::PrintWindow($popup, $hdc, 1)) { throw 'Combo popup capture failed' }
             } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
             $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
-            $cornerCut = [int][Math]::Ceiling(7 * ($TestDpi / 100.0))
-            $distinct = [Collections.Generic.HashSet[int]]::new()
-            $painted = 0
-            for ($y = 0; $y -lt $bitmap.Height; $y++) {
-                for ($x = 0; $x -lt $bitmap.Width; $x++) {
-                    $c = $bitmap.GetPixel($x, $y)
-                    $rgb = $c.ToArgb() -band 0xFFFFFF
-                    $inCorner = ($x -lt $cornerCut -or $x -ge ($bitmap.Width - $cornerCut)) -and ($y -lt $cornerCut -or $y -ge ($bitmap.Height - $cornerCut))
-                    if ($rgb -eq 0xFF00FF) {
-                        if (!$inCorner) { throw "Unpainted magenta pixel in combo popup at ($x,$y): $FileName" }
-                        continue
-                    }
-                    $painted++
-                    [void] $distinct.Add($rgb)
-                    if ($IsDark -and $c.R -ge 248 -and $c.G -ge 248 -and $c.B -ge 248) {
-                        throw "Near-white pixel ($($c.R),$($c.G),$($c.B)) at ($x,$y) in dark combo popup: $FileName"
-                    }
-                }
-            }
-            if ($painted -lt [int]($bitmap.Width * $bitmap.Height * 0.85) -or $distinct.Count -lt 2) {
-                throw "Combo popup capture incomplete (painted=$painted, colors=$($distinct.Count)): $FileName"
-            }
+            $rgbPixels = [RealLauncherWindow]::GetRgbPixels($bitmap)
+            Assert-ComboPopupPixels $bitmap.Width $bitmap.Height $rgbPixels $IsDark $TestDpi $FileName
         } finally { $bitmap.Dispose() }
     } finally { [void] [RealLauncherWindow]::OpenComboList($combo, $false) }
 }

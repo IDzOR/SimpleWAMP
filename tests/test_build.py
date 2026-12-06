@@ -171,6 +171,72 @@ class WindowsScriptTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('settings-dark-200-cs.png', result.stderr)
 
+    def test_dark_combo_popup_check_ignores_only_outside_rounded_corners(self):
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        ps_driver = (
+            r"$ErrorActionPreference = 'Stop'; "
+            r"$tokens = $errors = $null; "
+            r"$ast = [System.Management.Automation.Language.Parser]::ParseFile('./tests/test_windows_ui.ps1', [ref]$tokens, [ref]$errors); "
+            r"if ($errors) { throw ($errors | Out-String) }; "
+            r"foreach ($name in @('Test-ComboPopupOutsideRoundedCorner', 'Assert-ComboPopupPixels')) { "
+            r"  $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true); "
+            r"  if ($null -eq $fn) { throw ('Missing function ' + $name) }; "
+            r"  . ([scriptblock]::Create($fn.Extent.Text)); "
+            r"}; "
+            r"function New-DarkPopup([int]$w, [int]$h, [int]$dpi) { "
+            r"  $buf = [int[]]::new($w * $h); "
+            r"  $r = [int][Math]::Round(6.0 * ($dpi / 100.0)); "
+            r"  for ($y = 0; $y -lt $h; $y++) { "
+            r"    for ($x = 0; $x -lt $w; $x++) { "
+            r"      $isEdge = ($x -eq 0 -or $x -eq ($w - 1) -or $y -eq 0 -or $y -eq ($h - 1)); "
+            r"      $buf[$y * $w + $x] = if ($isEdge) { 0x8490A1 } else { 0x252932 }; "
+            r"    } "
+            r"  }; "
+            r"  foreach ($pt in @(@(0,0), @(1,0), @(0,1), @(($r - 1),0), @(0,($r - 1)))) { "
+            r"    $cx, $cy = $pt; "
+            r"    $buf[$cy * $w + $cx] = 0xFFFFFF; "
+            r"    $buf[$cy * $w + ($w - 1 - $cx)] = 0xFFFFFF; "
+            r"    $buf[($h - 1 - $cy) * $w + $cx] = 0xFFFFFF; "
+            r"    $buf[($h - 1 - $cy) * $w + ($w - 1 - $cx)] = 0xFFFFFF; "
+            r"  }; "
+            r"  return ,$buf; "
+            r"}; "
+            r"function Assert-Throws([scriptblock]$Body, [string]$Pattern) { "
+            r"  $threw = $false; "
+            r"  try { & $Body } catch { $threw = $true; if ($_.Exception.Message -notmatch $Pattern) { throw ('Unexpected error: ' + $_.Exception.Message) } }; "
+            r"  if (!$threw) { throw ('Expected failure matching: ' + $Pattern) }; "
+            r"}; "
+            r"foreach ($case in @(@(101,76,100), @(152,115,150), @(201,152,200))) { "
+            r"  $w, $h, $dpi = $case; "
+            r"  $midX = [int][Math]::Floor($w / 2); $midY = [int][Math]::Floor($h / 2); "
+            r"  $buf = New-DarkPopup $w $h $dpi; "
+            r"  Assert-ComboPopupPixels $w $h $buf $true $dpi ('dark-' + $dpi + '.png'); "
+            r"  $interior = [int[]]$buf.Clone(); $interior[$midY * $w + $midX] = 0xFFFFFF; "
+            r"  Assert-Throws { Assert-ComboPopupPixels $w $h $interior $true $dpi 'interior.png' } 'Near-white pixel \(255,255,255\)'; "
+            r"  $topMid = [int[]]$buf.Clone(); $topMid[$midX] = 0xFFFFFF; "
+            r"  Assert-Throws { Assert-ComboPopupPixels $w $h $topMid $true $dpi 'top-edge.png' } ('at \(' + $midX + ',0\)'); "
+            r"  $botMid = [int[]]$buf.Clone(); $botMid[($h - 1) * $w + $midX] = 0xFFFFFF; "
+            r"  Assert-Throws { Assert-ComboPopupPixels $w $h $botMid $true $dpi 'bot-edge.png' } ('at \(' + $midX + ',' + ($h - 1) + '\)'); "
+            r"  $belowLast = [int[]]$buf.Clone(); $belowLast[($h - 4) * $w + $midX] = 0xFFFFFF; "
+            r"  Assert-Throws { Assert-ComboPopupPixels $w $h $belowLast $true $dpi 'below-last.png' } 'Near-white pixel'; "
+            r"}; "
+            r"$b100 = New-DarkPopup 101 76 100; "
+            r"$b100[2 * 101 + 2] = 0xFFFFFF; "
+            r"Assert-Throws { Assert-ComboPopupPixels 101 76 $b100 $true 100 'inner-corner.png' } 'at \(2,2\)'; "
+            r"$bEdgeStart = New-DarkPopup 101 76 100; "
+            r"$bEdgeStart[6] = 0xFFFFFF; "
+            r"Assert-Throws { Assert-ComboPopupPixels 101 76 $bEdgeStart $true 100 'edge-start.png' } 'at \(6,0\)'; "
+            r"Write-Host 'PASS: dark combo popup rounded-corner pixel check'"
+        )
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS: dark combo popup rounded-corner pixel check', result.stdout)
+
 
 class WindowsRootHardeningTests(unittest.TestCase):
     def run_hardening(self, invalid_label=None, invalid_result=None):
