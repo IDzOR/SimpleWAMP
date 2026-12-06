@@ -58,7 +58,7 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
    - **Žádný blokující dialog nevyskočí.**
    - Karta **Apache** dostane **jantarový rámeček**, štítek **Port obsazený** a pod názvem ukáže krátkou hlášku tvaru `Port 8080 používá powershell.exe (PID <stejný PID>)` (nebo `pwsh.exe`).
    - Na levé liště se u ikony **Nastavení** (ozubené kolo) rozsvítí **jantarová tečka**.
-   - Protože neběží žádný server a start Apache selhal, ikona v oznamovací oblasti se přepne do **červeného chybového stavu** (3 plné červené pruhy na tmavé dlaždici; po najetí myší tooltip „Chyba: …“ s celým PID).
+   - Protože neběží žádný server a start Apache selhal, ikona v oznamovací oblasti se přepne do **červeného chybového stavu** (3 plné červené pruhy na průhledném pozadí; po najetí myší tooltip „Chyba: …“ s celým PID).
 3. Klikněte na tlačítko **Změnit port** přímo v kartě Apache. Okno se musí přepnout na stránku **Nastavení** a **kurzor musí být přímo v poli Port Apache** s označeným číslem portu.
 4. Vyzkoušejte i automatické použití změny na obsazený port. V PowerShellu spusťte `$listener.Stop()`, v Přehledu spusťte Apache a počkejte na zelené **Běží**. Pak v PowerShellu obsaďte port `8085`:
 
@@ -88,10 +88,10 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 
 ## 4. Oznamovací oblast (5 stavů ikony), zavírání a ukončení
 
-1. **Příkazy a všech 5 stavů ikony traye:** Klikněte pravým tlačítkem na ikonu a ověřte položky **Otevřít localhost, phpMyAdmin, Složka root, Spustit vše, Zastavit vše, Zobrazit, Ukončit**. Všech 5 stavů používá stejný tvar (tmavá dlaždice se 3 plnými pruhy) a liší se barvou pruhů a tooltipem po najetí myší:
+1. **Příkazy a všech 5 stavů ikony traye:** Klikněte pravým tlačítkem na ikonu a ověřte položky **Otevřít localhost, phpMyAdmin, Složka root, Spustit vše, Zastavit vše, Zobrazit, Ukončit**. Všech 5 stavů používá stejný tvar (3 plné pruhy na průhledném pozadí) a liší se barvou pruhů a tooltipem po najetí myší:
    - **Vše běží (zelená):** oba servery běží; tooltip „SimpleWAMP – Vše běží“.
    - **Částečně (jantarová):** zastavte jen MariaDB; tooltip „SimpleWAMP – Běží jen část serverů“.
-   - **Zastaveno (šedá):** zastavte oba servery; tooltip „SimpleWAMP – Vše zastaveno“.
+   - **Zastaveno (tyrkysový, modrý a fialový pruh – jako ikona aplikace):** zastavte oba servery; tooltip „SimpleWAMP – Vše zastaveno“.
    - **Přechod (modrá):** krátce během spouštění nebo zastavování; tooltip „SimpleWAMP – Spouští / zastavuje se…“.
    - **Chyba (červená):** ověřeno v kroku 2.2 (oba zastaveny + neúspěšný start na obsazený port); tooltip „Chyba: …“ s celým PID nebo „SimpleWAMP – Chyba – nic neběží“.
 2. **Skrytí do traye a jedno spuštění:** Pokud servery po kroku 4.1 neběží, zvolte **Spustit vše**. Se zapnutým **Zavírat do traye** a běžícími servery klikněte na křížek okna. Okno zmizí, localhost dál funguje. Vyzkoušejte postupně **Zobrazit** z menu traye, dvojklik na ikonu a druhé spuštění `SimpleWAMP.exe`. Vždy se otevře původní okno a PID procesů se nezmění:

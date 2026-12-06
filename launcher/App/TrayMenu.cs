@@ -43,18 +43,18 @@ namespace SimpleWamp.App
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
             using (var app = BrandIcons.CreateMultiSizeAppIcon())
                 foreach (int sz in new[] { 16, 20, 24, 32 })
-                    using (var frame = new Icon(app, sz, sz)) VerifyAlpha(frame, sz);
+                    using (var frame = new Icon(app, sz, sz)) VerifyAlpha(frame, sz, requireAppPalette: true);
             foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
             {
                 var tip = TrayStatus.FormatTooltip(state, text, state == TrayState.Error ? "Port 8080" : null);
                 if (string.IsNullOrWhiteSpace(tip) || tip.Length > TrayStatus.MaxTooltipLength)
                     throw new InvalidDataException("Invalid tray tooltip for state " + state + ": " + tip);
                 foreach (int sz in new[] { 16, 20, 24, 32 })
-                    using (var frame = BrandIcons.CreateTrayIcon(state, sz)) VerifyAlpha(frame, sz);
+                    using (var frame = BrandIcons.CreateTrayIcon(state, sz)) VerifyAlpha(frame, sz, requireAppPalette: state == TrayState.Idle);
             }
         }
 
-        private static void VerifyAlpha(Icon frame, int size)
+        private static void VerifyAlpha(Icon frame, int size, bool requireAppPalette)
         {
             using (var bitmap = new Bitmap(size, size))
             {
@@ -68,6 +68,10 @@ namespace SimpleWamp.App
                     if (bitmap.GetPixel(0, 0) != background || bitmap.GetPixel(size - 1, size - 1) != background ||
                         bitmap.GetPixel(size / 2, size / 5) == background)
                         throw new InvalidDataException("WinForms icon transparency lost during drawing.");
+                    if (requireAppPalette && (bitmap.GetPixel(size / 2, size / 5).ToArgb() != unchecked((int)0xFF0099B4) ||
+                        bitmap.GetPixel(size / 2, size * 9 / 20).ToArgb() != unchecked((int)0xFF4F8CE4) ||
+                        bitmap.GetPixel(size / 2, size * 7 / 10).ToArgb() != unchecked((int)0xFF8B5CF6)))
+                        throw new InvalidDataException("Idle tray/app icon does not show the three app colors.");
                 }
             }
         }

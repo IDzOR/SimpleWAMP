@@ -223,8 +223,8 @@ namespace SimpleWamp.App
         {
             int clamped = Math.Max(16, size);
             int grid = TrayStatus.SelectGridSize(clamped);
-            var art = LoadTrayTemplate(TrayStatus.StateTemplateResourceName(grid))
-                .WithRecoloredFill(TrayStatus.RunningBarRgb, TrayStatus.BarColorRgb(state));
+            var art = LoadTrayTemplate(TrayStatus.TemplateResourceName(state, grid));
+            if (TrayStatus.BarColorRgb(state) is int rgb) art = art.WithRecoloredFill(TrayStatus.RunningBarRgb, rgb);
             return RenderIcon(art, clamped, crispPixelGrid: clamped == grid);
         }
 

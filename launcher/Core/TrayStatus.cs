@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace SimpleWamp.Core
 {
-    // Five-state tray model approved in R3b-2: uniform 3-full-bar icon, state encoded by bar color + tooltip.
+    // Five tray states share one three-bar silhouette. Idle uses the app palette; the other states use one color.
     public enum TrayState { Running, Partial, Error, Idle, Transition }
 
     public static class TrayStatus
@@ -13,7 +13,6 @@ namespace SimpleWamp.Core
         public const int RunningBarRgb = 0x12A140;
         public const int PartialBarRgb = 0xC77A00;
         public const int ErrorBarRgb = 0xEF4444;
-        public const int IdleBarRgb = 0x868C96;
         public const int TransitionBarRgb = 0x1095D0;
         public const int MaxTooltipLength = 63;
 
@@ -32,16 +31,15 @@ namespace SimpleWamp.Core
             return TrayState.Idle;
         }
 
-        public static int BarColorRgb(TrayState state)
+        public static int? BarColorRgb(TrayState state)
         {
             switch (state)
             {
                 case TrayState.Running: return RunningBarRgb;
                 case TrayState.Partial: return PartialBarRgb;
                 case TrayState.Error: return ErrorBarRgb;
-                case TrayState.Idle: return IdleBarRgb;
                 case TrayState.Transition: return TransitionBarRgb;
-                default: return IdleBarRgb;
+                default: return null;
             }
         }
 
@@ -53,6 +51,9 @@ namespace SimpleWamp.Core
             if (requestedPx <= 24) return 24;
             return 32;
         }
+
+        public static string TemplateResourceName(TrayState state, int gridSize) =>
+            state == TrayState.Idle ? NoStateResourceName(gridSize) : StateTemplateResourceName(gridSize);
 
         public static string StateTemplateResourceName(int gridSize) =>
             "SimpleWamp.Artwork.tray.tray3_" + StateTemplateSlug + "_" + SelectGridSize(gridSize) + ".svg";

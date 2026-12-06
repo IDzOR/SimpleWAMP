@@ -25,7 +25,7 @@ Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd
 
 ### Oznamovací oblast (tray)
 
-Ikona má ve všech stavech jednotný tvar (tmavá dlaždice se třemi plnými pruhy) a stav rozlišuje barvou pruhů i tooltipem po najetí myší: **zelená** (oba servery běží), **jantarová** (běží jen jeden server nebo některý běžící server neodpovídá), **červená** (nic neběží a alespoň jeden server skončil chybou nebo konfliktem portu), **šedá** (vše normálně zastaveno) a **modrá** (spouštění nebo zastavování). V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. Volba **Spouštět minimalizovaně do traye** schová okno i při startu.
+Ikona má ve všech stavech jednotný tvar (tři plné pruhy na průhledném pozadí) a stav rozlišuje barvou pruhů i tooltipem po najetí myší: **zelená** (oba servery běží), **jantarová** (běží jen jeden server nebo některý běžící server neodpovídá), **červená** (nic neběží a alespoň jeden server skončil chybou nebo konfliktem portu), **tyrkysový, modrý a fialový pruh** jako na ikoně aplikace (vše normálně zastaveno) a **modrá** (spouštění nebo zastavování). V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. Volba **Spouštět minimalizovaně do traye** schová okno i při startu.
 
 ### Motivy, DPI a známá omezení
 

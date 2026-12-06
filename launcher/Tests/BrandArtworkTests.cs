@@ -236,11 +236,21 @@ namespace SimpleWamp.Tests
                 var template = BrandArtwork.Parse(File.ReadAllText(Path.Combine(trayDir, $"tray3_run_{size}.svg")));
                 foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
                 {
-                    int bar = TrayStatus.BarColorRgb(state);
-                    Verify(template.WithRecoloredFill(TrayStatus.RunningBarRgb, bar), size, new[] { bar, bar, bar });
+                    string templateName = TrayStatus.TemplateResourceName(state, size);
+                    if (state == TrayState.Idle)
+                    {
+                        Assert.Equal(TrayStatus.NoStateResourceName(size), templateName);
+                        Assert.Null(TrayStatus.BarColorRgb(state));
+                        var noState = BrandArtwork.Parse(File.ReadAllText(Path.Combine(trayDir, $"tray3_none_{size}.svg")));
+                        Verify(noState, size, new[] { 0x0099B4, 0x4F8CE4, 0x8B5CF6 });
+                    }
+                    else
+                    {
+                        Assert.Equal(TrayStatus.StateTemplateResourceName(size), templateName);
+                        int bar = TrayStatus.BarColorRgb(state).Value;
+                        Verify(template.WithRecoloredFill(TrayStatus.RunningBarRgb, bar), size, new[] { bar, bar, bar });
+                    }
                 }
-                var noState = BrandArtwork.Parse(File.ReadAllText(Path.Combine(trayDir, $"tray3_none_{size}.svg")));
-                Verify(noState, size, new[] { 0x0099B4, 0x4F8CE4, 0x8B5CF6 });
             }
         }
 
