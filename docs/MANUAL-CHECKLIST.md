@@ -40,7 +40,9 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 
 1. **Český start:** V hlavní složce (`$main`) spusťte `SimpleWAMP.exe` dvojklikem. Na Windows s českým jazykem zobrazení (**Nastavení Windows → Čas a jazyk → Jazyk a oblast**) musí okno naběhnout česky na stránce **Přehled** bez prázdných řádků nebo uříznutých popisků. Na nečeských Windows označte krok 1.1 jako N/A.
 2. **Cesta s mezerami:** Počkejte, až karty **Apache** a **MariaDB** ukážou zelený štítek **Běží** a spodní stavová lišta ukáže **Vše běží**. Klikněte na dlaždici **Otevřít localhost** (stránka zobrazí `PHP Version` s verzí) a na **phpMyAdmin** (přihlášení `root` / výchozí heslo `simplew`). Potom balík ukončete přes ikonu v oznamovací oblasti → **Ukončit**.
-3. **Cesta s diakritikou a PHP alias:** Otevřete druhou kopii příkazem `Invoke-Item -LiteralPath $accented` a spusťte `SimpleWAMP.exe`. Spouštěč pro PHP automaticky použije ASCII alias (krátkou 8.3 cestu nebo NTFS junction v `AppData\Local`), takže **Apache, PHP (včetně mysqli), MariaDB i phpMyAdmin mají fungovat**. Zkontrolujte v `logs\simplewamp.log` řádek `PHP: using ASCII ...`. Pokud by na disku nebyl dostupný ani 8.3 název ani junction, nahoře v okně se zobrazí nemodální **pruh upozornění** (okno zůstává ovladatelné, neblokuje ukončení). Po kontrole druhou kopii ukončete a pokračujte v hlavní kopii (`$main`).
+3. **Cesta s diakritikou a PHP alias:** Otevřete druhou kopii příkazem `Invoke-Item -LiteralPath $accented` a spusťte `SimpleWAMP.exe`. Spouštěč pro PHP automaticky použije ASCII alias (krátkou 8.3 cestu nebo NTFS junction v `AppData\Local`), takže **Apache, PHP (včetně mysqli), MariaDB i phpMyAdmin mají fungovat**. Zkontrolujte v `logs\simplewamp.log` řádek `PHP: using ASCII ...`. Pokud by na disku nebyl dostupný ani 8.3 název ani junction, dole nad stavovou lištou se zobrazí nemodální **pruh upozornění** (okno zůstává ovladatelné, neblokuje ukončení). Po kontrole druhou kopii ukončete a pokračujte v hlavní kopii (`$main`).
+
+4. **R3c – výchozí heslo databáze:** V čerstvě rozbalené hlavní kopii otevřete z **Přehledu** phpMyAdmin. Pokud už jste přihlášení z kroku 1.2, odhlaste se. Zadejte uživatele `root` a záměrně špatné heslo (např. `spatne`): přihlášení musí být odmítnuto. Pak zadejte `root` a `simplew`: přihlášení musí projít. Nakonec tuto kopii opět ukončete. Nepoužívejte starou testovací složku s dříve vytvořenou databází.
 
 ---
 
@@ -84,11 +86,16 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 5. **Jazyk a systémový motiv:** Po kroku 3.3 znovu spusťte SimpleWAMP. V **Nastavení → Vzhled** přepněte **Jazyk** na **English** (okamžitě se přeloží celé okno včetně lišty i menu traye; ověřte, že „Language“ a „Theme“ jsou celé), pak zpět na **Čeština**. Nastavte **Motiv → Podle systému** a bez ukončení SimpleWAMP přepněte režim aplikací ve Windows (**Nastavení Windows → Přizpůsobení → Barvy**). Okno i titulek musí změnit barvu. Pak vraťte svůj původní režim Windows.
 6. **Přesun mezi monitory (máte-li dva monitory s různým měřítkem, jinak N/A):** Přetáhněte běžící okno SimpleWAMP z monitoru se 100 % na monitor se 150 % nebo 200 % a zpět. Okno se musí samo přepočítat, nic nesmí být uříznuté (ověřte dolní řádek **Nastavení** i dlaždice na **Přehledu**) a v `logs\simplewamp.log` se objeví záznam `DPI changed: ... client=WxH`.
 
+7. **R3c – žádné blikání a žádný bílý proužek:** Při **100 % a 150 %** proveďte následující v **obou motivech**. Na **Přehledu** několikrát najeďte myší na **Logy**, odjeďte a otevřete nabídku. V **Nastavení** totéž udělejte s oběma seznamy **Jazyk** a **Motiv**; každý otevřete a zavřete (např. klávesou Esc). Při najetí ani otevření nesmí nic probliknout. V tmavém motivu při **100 %, 150 % i 200 %** se pod poslední položkou nesmí objevit nedokreslený bílý řádek ani světlý okraj; dívejte se hlavně na seznam **Motiv** se třemi položkami.
+8. **R3c – přepínače bez blikání:** Ve světlém i tmavém motivu při **100 % a 150 %** v **Nastavení → Chování** přepněte postupně každý ze čtyř přepínačů. Při každém kliknutí sledujte seznamy **Jazyk**, **Motiv** a tlačítko **Procházet…**: nesmějí ani krátce bliknout nebo zešednout. Vraťte přepínače do původního stavu. Po zkouškách opět vraťte původní měřítko Windows.
+9. **R3c – ikony serverů a lišty:** Na **Přehledu** má karta **Apache** ikonu pírka a **MariaDB** ikonu databáze (váleček). Projděte **Přehled**, **Nastavení** i **O programu**: nahoře je jen běžný titulek Windows s názvem a ikonou, pod ním není další pruh. Dole je na všech třech stránkách stejná stavová lišta: vlevo přehled serverů (např. „Vše běží“), vpravo místo pro krátké zprávy. Zprávu si vyvolejte změnou přepínače v Nastavení (pak ji vraťte). Případné samostatné upozornění patří nad stavovou lištu, ne nahoru.
+10. **R3c – pevná velikost okna:** Zkuste okno roztáhnout tažením za okraj i za roh a zvětšit dvojklikem na titulek. Velikost se nesmí změnit a tlačítko maximalizace nesmí jít použít. Minimalizace musí fungovat; pak okno zase otevřete.
+
 ---
 
 ## 4. Oznamovací oblast (5 stavů ikony), zavírání a ukončení
 
-1. **Příkazy a všech 5 stavů ikony traye:** Klikněte pravým tlačítkem na ikonu a ověřte položky **Otevřít localhost, phpMyAdmin, Složka root, Spustit vše, Zastavit vše, Zobrazit, Ukončit**. Všech 5 stavů používá stejný tvar (3 plné pruhy na průhledném pozadí) a liší se barvou pruhů a tooltipem po najetí myší:
+1. **R3c – příkazy a všech 5 stavů ikony traye:** Klikněte pravým tlačítkem na ikonu a ověřte položky **Otevřít localhost, phpMyAdmin, Složka root, Spustit vše, Zastavit vše, Zobrazit, Ukončit**. Všech 5 stavů používá stejný tvar (3 plné pruhy na průhledném pozadí) a liší se barvou pruhů a tooltipem po najetí myší:
    - **Vše běží (zelená):** oba servery běží; tooltip „SimpleWAMP – Vše běží“.
    - **Částečně (jantarová):** zastavte jen MariaDB; tooltip „SimpleWAMP – Běží jen část serverů“.
    - **Zastaveno (tyrkysový, modrý a fialový pruh – jako ikona aplikace):** zastavte oba servery; tooltip „SimpleWAMP – Vše zastaveno“.
@@ -109,12 +116,15 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
    Get-Content -LiteralPath "$main\mysql\data\mysql_error.log" -Tail 30
    ```
 
+5. **R3c – průhledné pozadí ikon:** V **Nastavení Windows → Přizpůsobení → Barvy** vyzkoušejte světlý i tmavý režim Windows (při vlastním nastavení změňte režim Windows i aplikací, aby se změnil také hlavní panel a Průzkumník). V SimpleWAMP použijte **Motiv → Podle systému**. V obou režimech se podívejte na `SimpleWAMP.exe` v **Průzkumníku** (malé i velké ikony), na ikonu **vlevo v titulku okna**, na hlavní panel a na ikonu **v oznamovací oblasti u hodin** (případně pod šipkou `^`). Kolem pruhů nebo loga musí prosvítat příslušné pozadí, bez černého či jiného barevného čtverce. Po kontrole vraťte původní režim a motiv.
+6. **R3c – levý okraj nabídek:** Ve světlém i tmavém motivu otevřete na **Přehledu** nabídku **Logy** a pak pravým tlačítkem nabídku ikony u hodin. Odsuňte ukazatel z položek a porovnejte svislý proužek vlevo (místo pro ikony) s pozadím položek: musí mít stejnou barvu. Najeďte na několik položek: zvýraznění i text musí zůstat čitelné.
+
 ---
 
 ## 5. Auto-apply nastavení, validace kořene webu a logy
 
 1. **Validace portů:** Znovu spusťte SimpleWAMP. V **Nastavení** napište do Port Apache stejné číslo jako MariaDB (např. `3307`) a pak neplatné číslo (`65536`). Pole dostane červený rámeček, dole se zobrazí srozumitelná červená hláška a soubor `settings\simplewamp.ini` se nezmění. Přejděte klávesou Tab na jiné pole: původní uložený port se sám obnoví, červený rámeček zmizí a hláška „Neplatná hodnota – vráceno …“ po cca 4 sekundách zhasne.
-2. **Validace kořene webu:** Smažte obsah pole **Kořen webu** a stiskněte Enter — po dobu fokusu zůstane červená chyba („Kořen webu nesmí být prázdný“) a nic se neaplikuje. Klikněte na **Přehled**: upozornění o vrácení se zobrazí i tam; po návratu zkontrolujte původní kořen. Stejně musí být odmítnuta samotná složka balíku `{path}` i složky komponent (`{path}/mysql`, `{path}/settings`).
+2. **Validace kořene webu:** Smažte obsah pole **Kořen webu** a stiskněte Enter — po dobu fokusu zůstane červená chyba („Kořen webu nesmí být prázdný“) a nic se neaplikuje. Přejděte klávesou Tab na jiný prvek: původní uložená cesta se obnoví, červený rámeček zmizí a na pár sekund se ukáže zpráva o vrácení hodnoty. Stejně musí být odmítnuta samotná složka balíku `{path}` i složky komponent (`{path}/mysql`, `{path}/settings`).
 3. **Změna kořene webu a portů (včetně D-R3-12):** Vytvořte zkušební složku webu:
 
    ```powershell
@@ -125,6 +135,13 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
    Vyberte přes **Procházet…** nejprve `mimo-balik` (v `settings\simplewamp.ini` se objeví celá cesta), pak `test-web` (`root_directory={path}/test-web`). Apache se ladně znovunačte, zobrazí nový obsah a MariaDB se nerestartuje.
    S běžícím Apache i MariaDB změňte **Port MariaDB** na jiný volný (např. `3308`) + Enter: MariaDB se restartuje na novém portu a **Apache provede ladný reload**, takže PHP i phpMyAdmin hned fungují proti novému portu DB. Poté vyzkoušejte změnu **Port Apache** (např. `8081` + Enter): restartuje se jen Apache, **Otevřít localhost** otevře nový port. Nakonec vraťte výchozí porty (`8080`, `3307`) a kořen `{path}/root`.
 4. **Logy:** Na stránce **Přehled** klikněte na dlaždici **Logy** a vyzkoušejte jednotlivé položky (chybový/přístupový log Apache, PHP error, MariaDB error, konzolové logy, Log SimpleWAMP). Otevře se výchozí editor nebo informativní hláška, pokud log ještě nevznikl.
+
+5. **R3c – kdy mizí zprávy vpravo dole:**
+   1. V **Nastavení** změňte jeden přepínač. **Použito** má asi po 4 sekundách zmizet, aniž byste něco stiskli. Vraťte přepínač a hned otevřete **Přehled**: stará zpráva musí zmizet okamžitě a po návratu do Nastavení se neukáže.
+   2. Napište do pole **Port Apache** jiné platné volné číslo jako v kroku 5.3, ale zatím nemačkejte Enter ani neklikejte jinam. **Platná změna** má asi po 4 sekundách zmizet. Pak s běžícím Apache stiskněte Enter: **Restartuji…** se po dokončení nahradí zprávou **Použito**, která také asi po 4 sekundách zmizí. Při zkoušce znovu změňte port (nebo vraťte původní) a hned přejděte na jinou stránku: zpráva z nastavení se tam nemá držet. Pokud během restartu zkusíte přepnout přepínač, může se vrátit do původní polohy; další změny dělejte až po dokončení restartu. Nakonec vraťte původní port.
+   3. Zopakujte zkoušku s neplatným portem i neplatnou cestou z kroků 5.1 a 5.2. V každém poli po napsání chyby počkejte déle než 4 sekundy a neklikejte jinam: červená chyba má zůstat, dokud v poli necháte neplatný text. Teprve po opravě nebo opuštění pole chyba zmizí; při vrácení hodnoty ji nahradí krátká zpráva.
+6. **R3c – kam se otevře Procházet…:** V **Nastavení → Kořen webu** s výchozí hodnotou `{path}/root` klikněte na **Procházet…**. Ve stromu má být hned vidět a vybrána složka `root` uvnitř rozbaleného balíku, ne **Tento počítač**. Okno zavřete tlačítkem **Storno**. Potom podle kroku 5.3 uložte jinou existující složku a otevřete **Procházet…** znovu. Tentokrát má být hned vidět a vybrána uložená složka, bez posouvání seznamu. Nakonec vraťte původní cestu.
+7. **R3c – rozepsaná cesta a Alt+Tab:** Nechte otevřený i Průzkumník. V **Nastavení** si poznamenejte uložený **Kořen webu**, přepište ho nedokončenou cestou do neexistující složky (např. `C:\nedokoncena-cesta-r3c`) a ověřte, že pole hlásí chybu. Bez Enteru stiskněte **Alt+Tab**, pak hned stejnou zkratkou zpět. Rozepsaný text se zahodí a vrátí se poslední uložená cesta. To je očekávané chování i při pouhém přepnutí do jiného okna.
 
 ---
 
@@ -165,7 +182,8 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 |---|---|---|
 | 1.1 První start na českých Windows (Přehled, bez ořezu) | | |
 | 1.2 Cesta s mezerami: localhost, PHP a phpMyAdmin | | |
-| 1.3 Cesta s diakritikou: PHP alias nebo nemodální pruh upozornění | | |
+| 1.3 Cesta s diakritikou: PHP alias nebo pruh upozornění dole nad stavovou lištou | | |
+| 1.4 R3c – phpMyAdmin: `root` / `simplew` funguje, špatné heslo odmítnuto | | |
 | 2.2 Obsazený port: jantarová karta, PID, tečka na Nastavení, červená ikona traye | | |
 | 2.3 Tlačítko Změnit port přepne na Nastavení a zaostří pole portu | | |
 | 2.4 Auto-apply na obsazený port: červená chyba (ne Použito) | | |
@@ -177,13 +195,25 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 | 3.4 Ostrost ikony traye při 150 % a 200 % | | |
 | 3.5 Přepnutí jazyka cs ↔ en (celé popisky) a systémový motiv | | |
 | 3.6 Přesun okna mezi monitory s různým měřítkem (`DPI changed` v logu) | | |
-| 4.1 Příkazy tray menu a všech 5 stavů ikony včetně tooltipů | | |
+| 3.7 R3c – Jazyk, Motiv a Logy neblikají při najetí ani otevření | | |
+| 3.7 R3c – v tmavých seznamech není bílý proužek ani světlý okraj (100/150/200 %) | | |
+| 3.8 R3c – všechny přepínače bez blikání či zešednutí seznamů a Procházet… | | |
+| 3.9 R3c – Apache má pírko, MariaDB ikonu databáze | | |
+| 3.9 R3c – jen titulek Windows nahoře; na všech třech stránkách dole přehled vlevo a zprávy vpravo | | |
+| 3.10 R3c – okno nelze roztáhnout ani maximalizovat; minimalizace funguje | | |
+| 4.1 R3c – nabídka u hodin a všech 5 stavů: zastaveno tyrkysová/modrá/fialová, běh zelená, část jantarová, přechod modrá, chyba červená; texty po najetí | | |
 | 4.2 Křížek do traye, Zobrazit, dvojklik a druhé spuštění (stejné PID) | | |
 | 4.3 Minimalizovaný start, čisté Ukončit bez „ghost“ ikony, vypnutí křížkem | | |
 | 4.4 Odhlášení / vypnutí Windows s běžícími servery | | |
-| 5.1 Zamítnutí neplatných a duplicitních portů | | |
-| 5.2 Zamítnutí prázdného kořene webu, `{path}` a složek komponent | | |
+| 4.5 R3c – průhledné pozadí ikon v Průzkumníku, titulku, na hlavním panelu a u hodin ve světlém i tmavém režimu | | |
+| 4.6 R3c – levý proužek nabídky Logy i nabídky u hodin má barvu položek v obou motivech | | |
+| 5.1 R3c – neplatný či duplicitní port: po opuštění pole návrat uložené hodnoty a krátká zpráva | | |
+| 5.2 R3c – neplatná cesta: po opuštění pole návrat uložené hodnoty a krátká zpráva | | |
 | 5.3 Auto-apply kořene a portů (vč. reloadu Apache při změně portu MariaDB) | | |
 | 5.4 Otevření logů přes dlaždici Logy | | |
+| 5.5 R3c – Použito a Platná změna zmizí asi po 4 s; Restartuji… se po dokončení nahradí krátkým Použito | | |
+| 5.5 R3c – změna stránky hned smaže starou zprávu; chyba v neplatném poli nevyprší | | |
+| 5.6 R3c – Procházet… začíná v `root` nebo v uložené složce, ne v Tento počítač | | |
+| 5.7 R3c – Alt+Tab vrátí poslední uloženou cestu místo rozepsané | | |
 | 6.1–6.3 O programu: verze ze souborů, přibalený README.md, ruční výměna | | |
 | 7 Nezapisovatelná kopie: srozumitelná hláška | | |
