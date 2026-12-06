@@ -84,8 +84,10 @@ namespace SimpleWamp.Tests
             var enMsg = PackageValidator.FormatMessage(missingAll, en);
             Assert.Contains("apache2/bin/httpd.exe", csMsg);
             Assert.Contains("php/ext", csMsg);
+            Assert.Contains("README.md", csMsg);
             Assert.Contains("mysql/bin/mariadbd.exe", enMsg);
             Assert.Contains("phpmyadmin/index.php", enMsg);
+            Assert.Contains("README.md", enMsg);
 
             pkg.Write("apache2/bin/httpd.exe", "bin");
             pkg.Write("php/php.exe", "bin");

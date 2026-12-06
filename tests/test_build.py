@@ -295,9 +295,12 @@ class OfflinePackageTests(unittest.TestCase):
                 files = {item.filename.removeprefix('Offline package/'): archive.read(item)
                          for item in archive.infolist() if not item.is_dir()}
                 self.assertIn('Offline package/logs/', archive.namelist())
-            for name in ('apache2/bin/httpd.exe', 'mysql/bin/mariadbd.exe', 'LICENSE', 'THIRD-PARTY.md',
+            for name in ('apache2/bin/httpd.exe', 'mysql/bin/mariadbd.exe', 'LICENSE', 'THIRD-PARTY.md', 'README.md',
                          'root/index.php', 'settings/httpd.conf', 'settings/my.ini', 'settings/php.ini'):
                 self.assertIn(name, files)
+            readme_text = files['README.md'].decode('utf-8')
+            self.assertIn('Ruční výměna komponent', readme_text)
+            self.assertIn('Manual component swap', readme_text)
             self.assertEqual({name for name in files if name.startswith('lang/')}, {'lang/cs.ini', 'lang/en.ini'})
             self.assertNotIn('settings/simplewamp.ini', files)
             self.assertEqual(files['SimpleWAMP.exe'], b'launcher fixture')
