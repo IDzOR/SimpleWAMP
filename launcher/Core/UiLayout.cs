@@ -55,6 +55,72 @@ namespace SimpleWamp.Core
             return maxWidth > 0 ? Math.Min(needed, maxWidth) : needed;
         }
 
+        public const int BaseClientLogicalWidth = 520;
+        public const int BaseClientLogicalHeight = 330;
+        public const int TopStripLogicalHeight = 28;
+        public const int NoticeBarLogicalHeight = 28;
+
+        // Returns the required client logical height so showing NoticeBar expands the window
+        // instead of shrinking the page viewport and clipping the Settings status line.
+        public static int ComputeRequiredClientLogicalHeight(bool noticeVisible)
+        {
+            return BaseClientLogicalHeight + (noticeVisible ? NoticeBarLogicalHeight : 0);
+        }
+
+        public static int ComputePageViewportHeight(int clientHeightPx, double scale, bool noticeVisible)
+        {
+            int stripH = UiScale.Pixels(TopStripLogicalHeight, scale);
+            int noticeH = noticeVisible ? UiScale.Pixels(NoticeBarLogicalHeight, scale) : 0;
+            return Math.Max(0, clientHeightPx - stripH - noticeH);
+        }
+
+        // Exact vertical content bottoms (in scaled px) matching SettingsPage, OverviewPage and AboutPage.
+        public static int ComputeSettingsContentBottom(double scale)
+        {
+            int padY = UiScale.Pixels(10, scale);
+            int gap = UiScale.Pixels(8, scale);
+            int cardPadY = UiScale.Pixels(7, scale);
+            int labH = UiScale.Pixels(16, scale);
+            int ctlH = UiScale.Pixels(26, scale);
+            int rowGap = UiScale.Pixels(5, scale);
+            int smallCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + rowGap + ctlH + cardPadY;
+            int rootCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + cardPadY;
+            int statusGap = UiScale.Pixels(4, scale);
+            int statusH = UiScale.Pixels(20, scale);
+            return padY + smallCardH + gap + smallCardH + gap + rootCardH + statusGap + statusH;
+        }
+
+        public static int ComputeOverviewContentBottom(double scale, int conflictCardCount)
+        {
+            int conflicts = Math.Max(0, Math.Min(2, conflictCardCount));
+            int padY = UiScale.Pixels(10, scale);
+            int gap = UiScale.Pixels(8, scale);
+            int card1 = UiScale.Pixels(conflicts >= 1 ? 74 : 54, scale);
+            int card2 = UiScale.Pixels(conflicts >= 2 ? 74 : 54, scale);
+            return padY + card1 + gap + card2 + UiScale.Pixels(12, scale) + UiScale.Pixels(18, scale) + UiScale.Pixels(56, scale);
+        }
+
+        public static int ComputeAboutContentBottom(double scale, int componentCount)
+        {
+            int padY = UiScale.Pixels(10, scale);
+            int gap = UiScale.Pixels(8, scale);
+            int idH = UiScale.Pixels(68, scale);
+            int compH = UiScale.Pixels(8, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
+            int btnH = UiScale.Pixels(26, scale);
+            return padY + idH + gap + compH + gap + btnH;
+        }
+
+        public static bool IsVerticallyClipped(int contentBottom, int viewportHeight)
+        {
+            return contentBottom > Math.Max(0, viewportHeight);
+        }
+
+        public static string FormatVerticalClipMessage(string element, int contentBottom, int viewportHeight)
+        {
+            return "Text overflow: " + (element ?? "unknown") + " vertical clip (bottom " +
+                contentBottom + "px > viewport " + viewportHeight + "px)";
+        }
+
         public static bool IsTextOverflowing(int measuredWidth, int availableWidth)
         {
             return measuredWidth > Math.Max(0, availableWidth);

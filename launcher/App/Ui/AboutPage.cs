@@ -102,6 +102,8 @@ namespace SimpleWamp.App.Ui
             int licW = Math.Max(40, githubButton.Left - footerRect.X - DrawHelpers.Px(8, scale));
             UiOverflowCheck.Check(overflows, "About.License", text.Get("License"), footerFont, licW);
             githubButton.CollectTextOverflows(overflows, "About.Button.GitHub");
+            if (UiLayout.IsVerticallyClipped(footerRect.Bottom, Height))
+                overflows.Add(UiLayout.FormatVerticalClipMessage("About.Footer", footerRect.Bottom, Height));
         }
 
         protected override void OnResize(EventArgs eventargs)

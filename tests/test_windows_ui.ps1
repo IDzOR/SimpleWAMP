@@ -359,7 +359,7 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [switch] $CheckOverviewCards) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -371,9 +371,9 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
     }
     $scale = $TestDpi / 100.0
-    $expectedH = [int][Math]::Round(330 * $scale)
+    $expectedH = [int][Math]::Round((330 + $ExtraLogicalHeight) * $scale)
     if ([Math]::Abs($client.Bottom - $expectedH) -gt 24) {
-        throw "Client height $($client.Bottom) did not match expected scaled height $expectedH for test DPI $TestDpi"
+        throw "Client height $($client.Bottom) did not match expected scaled height $expectedH for test DPI $TestDpi (extra=$ExtraLogicalHeight)"
     }
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
@@ -754,9 +754,9 @@ echo json_encode($out);
                     $hwnd = $proc.MainWindowHandle
                     if (!(Test-TitleTheme $hwnd $isDark)) { throw "DWM title bar theme [$tag] is not $theme" }
 
-                    # 1. Overview with NoticeBar + Apache conflict card + Settings amber badge.
+                    # 1. Overview with NoticeBar + Apache conflict card + Settings amber badge (window expanded by 28 logical px).
                     $fNotice = Join-Path $OutputDirectory "state-notice-$tag.png"
-                    Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark
+                    Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
                     $expectedPngs.Add([IO.Path]::GetFileName($fNotice))
 
                     # 2. Switch to Settings via ChangePort while NoticeBar is still visible, trigger green Applied status.
@@ -769,7 +769,7 @@ echo json_encode($out);
                     }
                     Start-Sleep -Milliseconds 120
                     $fNoticeSettings = Join-Path $OutputDirectory "state-notice-settings-$tag.png"
-                    Save-WindowPng $hwnd $fNoticeSettings -TestDpi $dpi -IsDark $isDark
+                    Save-WindowPng $hwnd $fNoticeSettings -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
                     $expectedPngs.Add([IO.Path]::GetFileName($fNoticeSettings))
 
                     # 3. Dismiss NoticeBar and capture Settings with green Applied/Pouzito status line.
@@ -871,13 +871,69 @@ echo json_encode($out);
         }
     }
 
+    # Additional 200% DPI NoticeBar + Settings status-line captures (RV-05 acceptance at 200%).
+    foreach ($spec in @(@{ Theme = 'light'; Lang = 'cs' }, @{ Theme = 'dark'; Lang = 'en' })) {
+        $theme = $spec.Theme; $lang = $spec.Lang; $dpi = 200; $isDark = $theme -eq 'dark'
+        $tag = "$theme-$dpi-$lang"
+        $registry.SetValue($preferenceName, [int] (!$isDark), [Microsoft.Win32.RegistryValueKind]::DWord)
+        $settingsNav = Get-UiLabel $lang 'Settings'
+        $closeSwitch = Get-UiLabel $lang 'CloseToTray'
+        $dismissBtn = Get-UiLabel $lang 'Dismiss'
+        $exitId = [Guid]::NewGuid().ToString('N')
+        $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+        $proc = $null
+        try {
+            if (Test-Path -LiteralPath $stateLegacy) { Remove-Item -LiteralPath $stateLegacy -Force }
+            if (Test-Path -LiteralPath $stateLog) { Remove-Item -LiteralPath $stateLog -Force }
+            $p200 = @(Get-FreePorts 2)
+            [IO.File]::WriteAllText($stateIni,
+                "[general]`napache_port=$($p200[0])`nmariadb_port=$($p200[1])`nroot_directory={path}`nlanguage=$lang`ntheme=$theme`nopen_browser=0`nstart_minimized=0`nclose_to_tray=1`nauto_start=0`n")
+            $env:SIMPLEWAMP_TEST_DPI = '200'
+            $proc = Start-Process -FilePath (Join-Path $statesFolder 'SimpleWAMP.exe') -WorkingDirectory $statesFolder `
+                -ArgumentList @('--ci-exit-event', $exitId) -PassThru
+            Wait-Until "200% NoticeBar window [$tag]" {
+                $proc.Refresh()
+                if ($proc.HasExited) { throw "200% NoticeBar launcher exited prematurely [$tag] (exit $($proc.ExitCode))" }
+                $proc.MainWindowHandle -ne [IntPtr]::Zero -and
+                    ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
+            } 30
+            $hwnd = $proc.MainWindowHandle
+            Invoke-Button $hwnd $settingsNav
+            Wait-Until "200% Settings with NoticeBar [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
+            Invoke-Button $hwnd $closeSwitch
+            Wait-Until "200% Applied logged with NoticeBar [$tag]" {
+                (Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied' -Quiet) -and
+                ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
+            }
+            Start-Sleep -Milliseconds 120
+            $fNotice200 = Join-Path $OutputDirectory "state-notice-settings-$tag.png"
+            Save-WindowPng $hwnd $fNotice200 -TestDpi 200 -IsDark $isDark -ExtraLogicalHeight 28
+            $expectedPngs.Add([IO.Path]::GetFileName($fNotice200))
+            $ov200 = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
+            if ($ov200.Count -gt 0) { throw "Text overflow at 200% with NoticeBar [$tag]: $($ov200 -join ' | ')" }
+            if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw "200% NoticeBar launcher [$tag] did not exit gracefully" }
+        } catch {
+            $stateCrash = Join-Path $statesFolder 'logs/crash.log'
+            if (Test-Path -LiteralPath $stateCrash) { Write-Host '--- logs/crash.log ---'; Get-Content -LiteralPath $stateCrash | Write-Host }
+            if (Test-Path -LiteralPath $stateLog) { Get-Content -LiteralPath $stateLog | Write-Host }
+            $failures.Add("notice200[$tag]: $_")
+            Write-Host "Real-window 200% NoticeBar failure [$tag]: $_"
+        } finally {
+            if ($proc) {
+                if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
+                $proc.Dispose()
+            }
+            $signal.Dispose()
+        }
+    }
+
     if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
     $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
     $wantedPngs = @($expectedPngs | Sort-Object)
-    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 105) {
-        throw "Expected 105 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
+    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 107) {
+        throw "Expected 107 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
     }
-    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply + 64 states)"
+    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply + 66 states)"
 } finally {
     $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }

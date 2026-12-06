@@ -13,9 +13,10 @@ namespace SimpleWamp.App
     // All positioning is explicit pixel math from ONE scale factor; zero AutoScaleMode or nested TableLayoutPanel guessing.
     internal sealed class LauncherView : Panel
     {
-        internal const int LogicalWidth = 520;
-        internal const int LogicalHeight = 330;
-        internal const int TopStripLogicalHeight = 28;
+        internal const int LogicalWidth = UiLayout.BaseClientLogicalWidth;
+        internal const int LogicalHeight = UiLayout.BaseClientLogicalHeight;
+        internal const int TopStripLogicalHeight = UiLayout.TopStripLogicalHeight;
+        internal const int NoticeBarLogicalHeight = UiLayout.NoticeBarLogicalHeight;
         internal const int RailLogicalWidth = 52;
 
         private readonly TopStrip topStrip;
@@ -35,9 +36,12 @@ namespace SimpleWamp.App
         private Localizer text;
 
         internal Page CurrentPage { get; private set; } = Page.General;
+        internal bool IsNoticeVisible => noticeBar.Visible;
+        internal int RequiredLogicalHeight => UiLayout.ComputeRequiredClientLogicalHeight(IsNoticeVisible);
         internal Control LogsAnchor => overviewPage.LogsButton;
         internal event Action<LauncherSettings> SettingsApplyRequested;
         internal event Action NoticeDismissed;
+        internal event Action<bool> NoticeVisibilityChanged;
         internal event Action<Page> PageChanged;
 
         internal LauncherView(string folder, LauncherSettings settings, Localizer text, UiTheme theme,
@@ -206,13 +210,17 @@ namespace SimpleWamp.App
 
         internal void ShowNotice(string message)
         {
+            bool wasVisible = noticeBar.Visible;
             noticeBar.ShowMessage(message, text);
+            if (wasVisible != noticeBar.Visible) NoticeVisibilityChanged?.Invoke(noticeBar.Visible);
             if (theme != null) LayoutAll();
         }
 
         internal void HideNotice()
         {
+            bool wasVisible = noticeBar.Visible;
             noticeBar.ShowMessage(null, text);
+            if (wasVisible != noticeBar.Visible) NoticeVisibilityChanged?.Invoke(noticeBar.Visible);
             if (theme != null) LayoutAll();
         }
 

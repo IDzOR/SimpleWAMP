@@ -42,7 +42,7 @@ namespace SimpleWamp.App.Ui
 
         internal string Message => messageLabel.Text;
 
-        internal int DesiredHeight(double uiScale) => Visible ? DrawHelpers.Px(28, uiScale) : 0;
+        internal int DesiredHeight(double uiScale) => Visible ? DrawHelpers.Px(UiLayout.NoticeBarLogicalHeight, uiScale) : 0;
 
         internal void ShowMessage(string message, Localizer localizer)
         {

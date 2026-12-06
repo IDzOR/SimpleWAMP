@@ -77,5 +77,55 @@ namespace SimpleWamp.Tests
             Assert.Equal("Text overflow: Settings.Label.Language 'Language' (measured 58px > rect 52px)",
                 UiLayout.FormatOverflowMessage("Settings.Label.Language", "Language", 58, 52));
         }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.25)]
+        [InlineData(1.5)]
+        [InlineData(1.75)]
+        [InlineData(2.0)]
+        public void NoticeBarWithoutWindowGrowthWouldClipSettingsStatusLine(double scale)
+        {
+            // Proves the RV-05 bug: keeping base 330 logical px while showing the 28px NoticeBar clips Settings.Status.
+            int fixedClientH = UiScale.Pixels(UiLayout.BaseClientLogicalHeight, scale);
+            int shrunkViewport = UiLayout.ComputePageViewportHeight(fixedClientH, scale, noticeVisible: true);
+            int settingsBottom = UiLayout.ComputeSettingsContentBottom(scale);
+            Assert.True(UiLayout.IsVerticallyClipped(settingsBottom, shrunkViewport));
+        }
+
+        [Theory]
+        [InlineData(1.0, false)]
+        [InlineData(1.0, true)]
+        [InlineData(1.25, false)]
+        [InlineData(1.25, true)]
+        [InlineData(1.5, false)]
+        [InlineData(1.5, true)]
+        [InlineData(1.75, false)]
+        [InlineData(1.75, true)]
+        [InlineData(2.0, false)]
+        [InlineData(2.0, true)]
+        public void AllThreePagesFitWithoutVerticalClippingWithAndWithoutNoticeBar(double scale, bool noticeVisible)
+        {
+            int requiredLogicalH = UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible);
+            Assert.Equal(noticeVisible ? 358 : 330, requiredLogicalH);
+
+            int clientH = UiScale.Pixels(requiredLogicalH, scale);
+            int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);
+
+            Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeSettingsContentBottom(scale), viewport));
+            Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeOverviewContentBottom(scale, 0), viewport));
+            Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeOverviewContentBottom(scale, 1), viewport));
+            Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeOverviewContentBottom(scale, 2), viewport));
+            Assert.False(UiLayout.IsVerticallyClipped(UiLayout.ComputeAboutContentBottom(scale, 5), viewport));
+        }
+
+        [Fact]
+        public void VerticalClipMessageFormatting()
+        {
+            Assert.True(UiLayout.IsVerticallyClipped(289, 274));
+            Assert.False(UiLayout.IsVerticallyClipped(289, 302));
+            Assert.Equal("Text overflow: Settings.Status vertical clip (bottom 289px > viewport 274px)",
+                UiLayout.FormatVerticalClipMessage("Settings.Status", 289, 274));
+        }
     }
 }

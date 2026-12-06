@@ -120,6 +120,8 @@ namespace SimpleWamp.App.Ui
             UiOverflowCheck.Check(overflows, "Overview.QuickActions", text.Get("QuickActions"), sectionFont, Math.Max(40, Width - padX * 2), noPadding: false);
             foreach (var tile in tiles)
                 tile.CollectTextOverflows(overflows, "Overview.Tile." + tile.Name);
+            if (tiles.Length > 0 && UiLayout.IsVerticallyClipped(tiles[0].Bottom, Height))
+                overflows.Add(UiLayout.FormatVerticalClipMessage("Overview.Tiles", tiles[0].Bottom, Height));
         }
 
         protected override void OnResize(EventArgs eventargs)

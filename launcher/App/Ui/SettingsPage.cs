@@ -296,6 +296,8 @@ namespace SimpleWamp.App.Ui
                     : 0;
                 UiOverflowCheck.Check(overflows, "Settings.Status", statusText, activeFont, Math.Max(0, statusRect.Width - iconReserve), noPadding: true);
             }
+            if (UiLayout.IsVerticallyClipped(statusRect.Bottom, Height))
+                overflows.Add(UiLayout.FormatVerticalClipMessage("Settings.Status", statusRect.Bottom, Height));
         }
 
         private void OnImmediateOptionChanged()

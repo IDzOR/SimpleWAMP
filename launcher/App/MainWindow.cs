@@ -172,6 +172,7 @@ namespace SimpleWamp.App
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
             view.SettingsApplyRequested += RequestApplySettings;
             view.NoticeDismissed += () => view.HideNotice();
+            view.NoticeVisibilityChanged += OnNoticeVisibilityChanged;
             view.PageChanged += _ => CheckAndLogTextOverflows();
             Controls.Add(view);
             view.ShowPage(page);
@@ -267,7 +268,8 @@ namespace SimpleWamp.App
 
             int effectiveFrameDpi = windowDpi > 0 ? windowDpi : 96;
             MeasureFrameForDpi(effectiveFrameDpi, out int frameW, out int frameH);
-            UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, LauncherView.LogicalHeight,
+            int logicalH = view != null ? view.RequiredLogicalHeight : LauncherView.LogicalHeight;
+            UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, logicalH,
                 effectiveFrameDpi, testDpiOverride, previewScale, frameW, frameH,
                 out int targetClientW, out int targetClientH, out int targetMinW, out int targetMinH);
 
@@ -297,6 +299,33 @@ namespace SimpleWamp.App
             {
                 view.Bounds = new Rectangle(Point.Empty, ClientSize);
                 view.ApplyLayout(theme, currentScale);
+                CheckAndLogTextOverflows();
+            }
+        }
+
+        private void OnNoticeVisibilityChanged(bool visible)
+        {
+            if (Preview || !IsHandleCreated) return;
+            int dpi = QueryWindowDpi(Handle);
+            MeasureFrameForDpi(dpi, out int frameW, out int frameH);
+            int logicalH = view != null ? view.RequiredLogicalHeight : LauncherView.LogicalHeight;
+            UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, logicalH,
+                dpi, testDpiOverride, previewScale, frameW, frameH,
+                out int targetClientW, out int targetClientH, out int targetMinW, out int targetMinH);
+            var targetMin = new Size(targetMinW, targetMinH);
+            if (MinimumSize != Size.Empty && MinimumSize != targetMin) MinimumSize = Size.Empty;
+            int noticeDelta = Px(LauncherView.NoticeBarLogicalHeight);
+            int desiredH = visible
+                ? Math.Max(targetClientH, ClientSize.Height + noticeDelta)
+                : Math.Max(targetClientH, ClientSize.Height - noticeDelta);
+            int desiredW = Math.Max(targetClientW, ClientSize.Width);
+            if (ClientSize.Width != desiredW || ClientSize.Height != desiredH)
+                ClientSize = new Size(desiredW, desiredH);
+            if (MinimumSize != targetMin) MinimumSize = targetMin;
+            if (view != null)
+            {
+                view.Bounds = new Rectangle(Point.Empty, ClientSize);
+                view.LayoutAll();
                 CheckAndLogTextOverflows();
             }
         }
