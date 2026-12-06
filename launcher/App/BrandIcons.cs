@@ -230,52 +230,13 @@ namespace SimpleWamp.App
 
         internal static Icon CreateMultiSizeAppIcon()
         {
-            // 16/20/24/32 use the crisp 3-bar no-state tile; 48/64 use the big gradient logo (no glow).
-            int[] sizes = { 16, 20, 24, 32, 48, 64 };
-            byte[][] pngs = new byte[sizes.Length][];
-            for (int i = 0; i < sizes.Length; i++)
-            {
-                int sz = sizes[i];
-                bool small = sz <= 32;
-                var art = small ? LoadTrayTemplate(TrayStatus.NoStateResourceName(sz)) : BigLogoArtwork;
-                using (var bmp = RenderBitmap(art, sz, crispPixelGrid: small))
-                using (var ms = new MemoryStream())
-                {
-                    bmp.Save(ms, ImageFormat.Png);
-                    pngs[i] = ms.ToArray();
-                }
-            }
-
-            using (var ico = new MemoryStream())
-            using (var writer = new BinaryWriter(ico))
-            {
-                writer.Write((ushort)0);
-                writer.Write((ushort)1);
-                writer.Write((ushort)sizes.Length);
-                int offset = 6 + sizes.Length * 16;
-                for (int i = 0; i < sizes.Length; i++)
-                {
-                    byte dim = (byte)(sizes[i] >= 256 ? 0 : sizes[i]);
-                    writer.Write(dim);
-                    writer.Write(dim);
-                    writer.Write((byte)0);
-                    writer.Write((byte)0);
-                    writer.Write((ushort)1);
-                    writer.Write((ushort)32);
-                    writer.Write(pngs[i].Length);
-                    writer.Write(offset);
-                    offset += pngs[i].Length;
-                }
-                for (int i = 0; i < sizes.Length; i++) writer.Write(pngs[i]);
-                writer.Flush();
-                ico.Position = 0;
-                return new Icon(ico);
-            }
+            using (var stream = typeof(BrandIcons).Assembly.GetManifestResourceStream("SimpleWamp.Artwork.app.ico"))
+                return new Icon(stream);
         }
 
         internal static Bitmap RenderBitmap(BrandArtwork artwork, int size, bool crispPixelGrid)
         {
-            var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            var bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.Clear(Color.Transparent);

@@ -18,6 +18,7 @@
     <Reference Include="System.Net.Http" />
     <!-- Compile the tested portable sources into the exe for single-file deployment. -->
     <Compile Include="../Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Artwork/app.ico" LogicalName="SimpleWamp.Artwork.app.ico" />
     <EmbeddedResource Include="Artwork/logo-big.svg" LogicalName="SimpleWamp.Artwork.logo-big.svg" />
     <EmbeddedResource Include="Artwork/tray/tray3_*.svg" LogicalName="SimpleWamp.Artwork.tray.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../lang/en.ini" LogicalName="SimpleWamp.English.ini" />

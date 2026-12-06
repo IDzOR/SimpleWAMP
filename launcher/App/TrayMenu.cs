@@ -41,14 +41,34 @@ namespace SimpleWamp.App
                 TrayStatus.Map(ServerStatus.Restarting, ServerStatus.Running, false, false) != TrayState.Transition ||
                 TrayStatus.Map(ServerStatus.Running, ServerStatus.Unresponsive, false, false) != TrayState.Partial)
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
-            using (BrandIcons.CreateMultiSizeAppIcon()) { }
+            using (var app = BrandIcons.CreateMultiSizeAppIcon())
+                foreach (int sz in new[] { 16, 20, 24, 32 })
+                    using (var frame = new Icon(app, sz, sz)) VerifyAlpha(frame, sz);
             foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
             {
                 var tip = TrayStatus.FormatTooltip(state, text, state == TrayState.Error ? "Port 8080" : null);
                 if (string.IsNullOrWhiteSpace(tip) || tip.Length > TrayStatus.MaxTooltipLength)
                     throw new InvalidDataException("Invalid tray tooltip for state " + state + ": " + tip);
                 foreach (int sz in new[] { 16, 20, 24, 32 })
-                    using (BrandIcons.CreateTrayIcon(state, sz)) { }
+                    using (var frame = BrandIcons.CreateTrayIcon(state, sz)) VerifyAlpha(frame, sz);
+            }
+        }
+
+        private static void VerifyAlpha(Icon frame, int size)
+        {
+            using (var bitmap = new Bitmap(size, size))
+            {
+                foreach (var background in new[] { Color.FromArgb(0xF3, 0xF3, 0xF3), Color.FromArgb(0x20, 0x20, 0x20) })
+                {
+                    using (var graphics = Graphics.FromImage(bitmap))
+                    {
+                        graphics.Clear(background);
+                        graphics.DrawIcon(frame, new Rectangle(0, 0, size, size));
+                    }
+                    if (bitmap.GetPixel(0, 0) != background || bitmap.GetPixel(size - 1, size - 1) != background ||
+                        bitmap.GetPixel(size / 2, size / 5) == background)
+                        throw new InvalidDataException("WinForms icon transparency lost during drawing.");
+                }
             }
         }
 

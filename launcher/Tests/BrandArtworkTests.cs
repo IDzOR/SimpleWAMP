@@ -227,43 +227,60 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
-        public void ParsesAll8EmbeddedUniform3BarTraySvgsAndRecolorsAll5States()
+        public void TrayRastersHaveTransparentBackgroundAndContrastOnBothTaskbars()
         {
             var trayDir = Path.Combine(ArtworkDir, "tray");
-            Assert.True(Directory.Exists(trayDir), "Missing " + trayDir);
-
-            var files = Directory.GetFiles(trayDir, "tray3_*.svg");
-            Assert.Equal(8, files.Length);
-
+            Assert.Equal(8, Directory.GetFiles(trayDir, "tray3_*.svg").Length);
             foreach (int size in new[] { 16, 20, 24, 32 })
             {
-                var runPath = Path.Combine(trayDir, $"tray3_run_{size}.svg");
-                var nonePath = Path.Combine(trayDir, $"tray3_none_{size}.svg");
-                Assert.True(File.Exists(runPath), "Missing " + runPath);
-                Assert.True(File.Exists(nonePath), "Missing " + nonePath);
-
-                var template = BrandArtwork.Parse(File.ReadAllText(runPath));
-                Assert.Equal(4, template.Shapes.Count); // 1 dark tile + 3 full bars
-                Assert.Equal(BrandShapeKind.Path, template.Shapes[0].Kind);
-                Assert.Equal(TrayStatus.TileRgb, template.Shapes[0].FillRgb);
-                for (int i = 1; i < 4; i++) Assert.Equal(TrayStatus.RunningBarRgb, template.Shapes[i].FillRgb);
-
+                var template = BrandArtwork.Parse(File.ReadAllText(Path.Combine(trayDir, $"tray3_run_{size}.svg")));
                 foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
                 {
-                    int expectedBar = TrayStatus.BarColorRgb(state);
-                    var colored = template.WithRecoloredFill(TrayStatus.RunningBarRgb, expectedBar);
-                    Assert.Equal(4, colored.Shapes.Count);
-                    Assert.Equal(TrayStatus.TileRgb, colored.Shapes[0].FillRgb);
-                    for (int i = 1; i < 4; i++) Assert.Equal(expectedBar, colored.Shapes[i].FillRgb);
+                    int bar = TrayStatus.BarColorRgb(state);
+                    Verify(template.WithRecoloredFill(TrayStatus.RunningBarRgb, bar), size, new[] { bar, bar, bar });
                 }
-
-                var noState = BrandArtwork.Parse(File.ReadAllText(nonePath));
-                Assert.Equal(4, noState.Shapes.Count);
-                Assert.Equal(TrayStatus.TileRgb, noState.Shapes[0].FillRgb);
-                Assert.Equal(0x22D3EE, noState.Shapes[1].FillRgb);
-                Assert.Equal(0x5E9BF3, noState.Shapes[2].FillRgb);
-                Assert.Equal(0x8B5CF6, noState.Shapes[3].FillRgb);
+                var noState = BrandArtwork.Parse(File.ReadAllText(Path.Combine(trayDir, $"tray3_none_{size}.svg")));
+                Verify(noState, size, new[] { 0x0099B4, 0x4F8CE4, 0x8B5CF6 });
             }
+        }
+
+        private static void Verify(BrandArtwork artwork, int size, int[] colors)
+        {
+            Assert.Equal(3, artwork.Shapes.Count);
+            var raster = BrandRasterizer.Rasterize(artwork, size, samples: 1);
+            foreach (int x in new[] { 0, size - 1 })
+                for (int y = 0; y < size; y++) Assert.Equal(0, raster.GetAlpha(x, y));
+            var rows = new[] { size / 5, size * 9 / 20, size * 7 / 10 };
+            for (int bar = 0; bar < rows.Length; bar++)
+            {
+                foreach (int taskbar in new[] { 0xF3F3F3, 0x202020 })
+                {
+                    Assert.Equal(taskbar, Composite(raster, 0, rows[bar], taskbar));
+                    int pixel = Composite(raster, size / 2, rows[bar], taskbar);
+                    Assert.Equal(255, raster.GetAlpha(size / 2, rows[bar]));
+                    Assert.Equal(colors[bar], pixel);
+                    double rgb = Luminance(pixel), bg = Luminance(taskbar);
+                    Assert.True((Math.Max(rgb, bg) + 0.05) / (Math.Min(rgb, bg) + 0.05) >= 3,
+                        $"Bar #{pixel:X6} lacks 3:1 contrast on #{taskbar:X6}");
+                }
+            }
+        }
+
+        private static int Composite(RasterImage frame, int x, int y, int bg)
+        {
+            int rgb = frame.GetRgb(x, y), alpha = frame.GetAlpha(x, y);
+            int Channel(int shift) => ((((rgb >> shift) & 255) * alpha + ((bg >> shift) & 255) * (255 - alpha)) / 255) << shift;
+            return Channel(16) | Channel(8) | Channel(0);
+        }
+
+        private static double Luminance(int rgb)
+        {
+            double Linear(int shift)
+            {
+                double s = ((rgb >> shift) & 255) / 255.0;
+                return s <= .04045 ? s / 12.92 : Math.Pow((s + .055) / 1.055, 2.4);
+            }
+            return .2126 * Linear(16) + .7152 * Linear(8) + .0722 * Linear(0);
         }
     }
 }

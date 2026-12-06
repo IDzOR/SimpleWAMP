@@ -10,12 +10,11 @@ namespace SimpleWamp.Core
     {
         public const string StateTemplateSlug = "run";
         public const string NoStateSlug = "none";
-        public const int TileRgb = 0x18213B;
-        public const int RunningBarRgb = 0x3CCB6A;
-        public const int PartialBarRgb = 0xF5A800;
+        public const int RunningBarRgb = 0x12A140;
+        public const int PartialBarRgb = 0xC77A00;
         public const int ErrorBarRgb = 0xEF4444;
-        public const int IdleBarRgb = 0x9AA0AA;
-        public const int TransitionBarRgb = 0x38BDF8;
+        public const int IdleBarRgb = 0x868C96;
+        public const int TransitionBarRgb = 0x1095D0;
         public const int MaxTooltipLength = 63;
 
         public static bool IsTransition(ServerStatus status) =>

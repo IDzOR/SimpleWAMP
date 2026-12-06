@@ -306,21 +306,19 @@ def png(size, pixels):
 
 def dib(size, pixels):
     # Windows ICONIMAGE: bottom-up BGRA followed by 1-bit AND mask, each row DWORD-aligned.
-    bgra, masks = bytearray(), bytearray()
+    bgra = bytearray()
     for y in range(size - 1, -1, -1):
-        mask = bytearray(((size + 31) // 32) * 4)
         for x in range(size):
             i = (y * size + x) * 4
             r, g, b, a = pixels[i:i + 4]
             bgra.extend((b, g, r, a))
-            if not a:
-                mask[x // 8] |= 0x80 >> (x % 8)
-        masks.extend(mask)
+    # 32bpp frames use alpha for transparency. Do not mask out any pixel a second time.
+    masks = bytes(((size + 31) // 32) * 4 * size)
     return struct.pack('<IiiHHIIIIII', 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0) + bgra + masks
 
 
 def render_ico_bytes(source, include_256=False, small_tray_dir=None):
-    # 16/20/24/32 use the crisp 3-bar no-state tile; 48/64/256 use logo-big.svg (no glow).
+    # 16/20/24/32 use the crisp transparent 3-bar no-state glyph; 48/64/256 use logo-big.svg (no glow).
     sizes = [16, 20, 24, 32, 48, 64] + ([256] if include_256 else [])
     entries, images = bytearray(), bytearray()
     png_preview = None

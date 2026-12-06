@@ -336,6 +336,40 @@ class BrandArtworkGeneratorTests(unittest.TestCase):
         count = struct.unpack_from('<HHH', expected_ico, 0)[2]
         dims = [256 if expected_ico[6 + i * 16] == 0 else expected_ico[6 + i * 16] for i in range(count)]
         self.assertEqual(dims, [16, 20, 24, 32, 48, 64, 256])
+        import zlib
+        for i, size in enumerate(dims):
+            width, height, _, _, planes, bits, length, offset = struct.unpack_from('<BBBBHHII', expected_ico, 6 + 16 * i)
+            self.assertEqual((width, height, planes, bits), (size % 256, size % 256, 1, 32))
+            frame = expected_ico[offset:offset + length]
+            if size == 256:
+                self.assertEqual(frame[:8], b'\x89PNG\r\n\x1a\n')
+                index, idat = 8, bytearray()
+                while index < len(frame):
+                    length, chunk = struct.unpack_from('>I4s', frame, index)
+                    payload = frame[index + 8:index + 8 + length]
+                    if chunk == b'IHDR':
+                        self.assertEqual(struct.unpack('>IIBBBBB', payload), (size, size, 8, 6, 0, 0, 0))
+                    if chunk == b'IDAT':
+                        idat.extend(payload)
+                    index += 12 + length
+                stride = 1 + size * 4
+                png_rows = zlib.decompress(idat)
+                self.assertEqual(len(png_rows), size * stride)
+                self.assertEqual(png_rows[::stride], bytes(size))  # unfiltered RGBA rows
+                alpha = [png_rows[y * stride + 1 + x * 4 + 3] for y in range(size) for x in range(size)]
+            else:
+                self.assertEqual(struct.unpack_from('<IiiHHI', frame), (40, size, 2 * size, 1, 32, 0))
+                mask_stride = ((size + 31) // 32) * 4
+                self.assertEqual(len(frame), 40 + size * (size * 4 + mask_stride))
+                self.assertEqual(frame[40 + size * size * 4:], bytes(size * mask_stride))
+                alpha = [frame[40 + ((size - 1 - y) * size + x) * 4 + 3] for y in range(size) for x in range(size)]
+            self.assertEqual([alpha[0], alpha[size - 1], alpha[-size], alpha[-1]], [0] * 4)
+            if size <= 32:
+                for y in (size // 5, size * 9 // 20, size * 7 // 10):
+                    self.assertEqual(alpha[size * y + size // 2], 255)
+                    self.assertEqual(alpha[size * y], 0)
+            else:
+                self.assertEqual(alpha[(size * 60 // 256) * size + size // 2], 255)
         # Verify gradient sampling on logo-big.svg at 64px (left=cyan, mid=blue, right=purple).
         big64 = gen.raster(artwork_dir / 'logo-big.svg', 64)
         self.assertEqual(len(big64), 64 * 64 * 4)
