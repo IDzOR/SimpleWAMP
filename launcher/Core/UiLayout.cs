@@ -56,8 +56,8 @@ namespace SimpleWamp.Core
         }
 
         public const int BaseClientLogicalWidth = 520;
-        public const int BaseClientLogicalHeight = 302;
-        public const int StatusBarLogicalHeight = 24;
+        public const int BaseClientLogicalHeight = 288;
+        public const int TransientMessageLogicalHeight = 20;
         public const int NoticeBarLogicalHeight = 28;
 
         // Returns the required client logical height so showing NoticeBar expands the window
@@ -69,9 +69,9 @@ namespace SimpleWamp.Core
 
         public static int ComputePageViewportHeight(int clientHeightPx, double scale, bool noticeVisible)
         {
-            int stripH = UiScale.Pixels(StatusBarLogicalHeight, scale);
+            int messageH = UiScale.Pixels(TransientMessageLogicalHeight, scale);
             int noticeH = noticeVisible ? UiScale.Pixels(NoticeBarLogicalHeight, scale) : 0;
-            return Math.Max(0, clientHeightPx - stripH - noticeH);
+            return Math.Max(0, clientHeightPx - messageH - noticeH);
         }
 
         // Exact vertical content bottoms (in scaled px) matching SettingsPage, OverviewPage and AboutPage.

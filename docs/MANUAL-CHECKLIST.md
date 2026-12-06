@@ -4,9 +4,9 @@ Testujte v čisté kopii balíku, ne ve složce se svými weby nebo databází. 
 
 ## Kde co v okně najdete
 
-Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běží“ / „X z 2 běží“) a vlevo úzkou svislou lištu se třemi ikonami stránek:
+Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše běží“ / „X z 2 běží“). Vlevo je úzká svislá lišta se třemi ikonami stránek nahoře a dvěma malými neinteraktivními stavovými ikonami serverů dole (**pírko = Apache**, **váleček databáze = MariaDB**, zbarvené podle stavu služby: zelená běží, šedá zastaveno, modrá přechod, jantarová čekající konflikt / neodpovídá, červená chyba/konflikt při startu). Krátké zprávy (**Použito**, **Platná změna**, **Restartuji …**, chyby, **vráceno …**) se zobrazují vpravo dole na všech stránkách přímo na pozadí obsahu (bez pruhu a rámečku):
 - **Přehled** (horní ikona mřížky) — karty **Apache** a **MariaDB** (stav, port, Spustit / Zastavit, u Apache i restart) a čtyři rychlé dlaždice (**Otevřít localhost**, **phpMyAdmin**, **Složka root**, **Logy**).
-- **Nastavení** (prostřední ikona ozubeného kola) — porty Apache a MariaDB, **Vzhled** (Motiv, Jazyk), **Chování** (čtyři přepínače) a **Kořen webu** (pole cesty + **Procházet…**). Nastavení **nemá potvrzovací tlačítko**: přepínače a rozbalovací seznamy se použijí okamžitě; porty a kořen webu se při psaní kontrolují („Platná změna“ zeleně, chyba červeně) a použijí se po stisku **Enter** nebo po opuštění pole. Průběh ukazuje pravý spodní stavový řádek (**Restartuji …** → **Použito**).
+- **Nastavení** (prostřední ikona ozubeného kola) — porty Apache a MariaDB, **Vzhled** (Motiv, Jazyk), **Chování** (čtyři přepínače) a **Kořen webu** (pole cesty + **Procházet…**). Nastavení **nemá potvrzovací tlačítko**: přepínače a rozbalovací seznamy se použijí okamžitě; porty a kořen webu se při psaní kontrolují („Platná změna“ zeleně, chyba červeně) a použijí se po stisku **Enter** nebo po opuštění pole. Průběh ukazuje krátká zpráva vpravo dole (**Restartuji …** → **Použito**).
 - **O programu** (spodní ikona „i“) — logo, verze spouštěče, skutečné verze komponent ze souborů balíku, licence a tlačítko **GitHub**.
 
 ---
@@ -39,8 +39,8 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 ## 1. První spuštění, cesty s mezerami a PHP alias u diakritiky (AC-9)
 
 1. **Český start:** V hlavní složce (`$main`) spusťte `SimpleWAMP.exe` dvojklikem. Na Windows s českým jazykem zobrazení (**Nastavení Windows → Čas a jazyk → Jazyk a oblast**) musí okno naběhnout česky na stránce **Přehled** bez prázdných řádků nebo uříznutých popisků. Na nečeských Windows označte krok 1.1 jako N/A.
-2. **Cesta s mezerami:** Počkejte, až karty **Apache** a **MariaDB** ukážou zelený štítek **Běží** a spodní stavová lišta ukáže **Vše běží**. Klikněte na dlaždici **Otevřít localhost** (stránka zobrazí `PHP Version` s verzí) a na **phpMyAdmin** (přihlášení `root` / výchozí heslo `simplew`). Potom balík ukončete přes ikonu v oznamovací oblasti → **Ukončit**.
-3. **Cesta s diakritikou a PHP alias:** Otevřete druhou kopii příkazem `Invoke-Item -LiteralPath $accented` a spusťte `SimpleWAMP.exe`. Spouštěč pro PHP automaticky použije ASCII alias (krátkou 8.3 cestu nebo NTFS junction v `AppData\Local`), takže **Apache, PHP (včetně mysqli), MariaDB i phpMyAdmin mají fungovat**. Zkontrolujte v `logs\simplewamp.log` řádek `PHP: using ASCII ...`. Pokud by na disku nebyl dostupný ani 8.3 název ani junction, dole nad stavovou lištou se zobrazí nemodální **pruh upozornění** (okno zůstává ovladatelné, neblokuje ukončení). Po kontrole druhou kopii ukončete a pokračujte v hlavní kopii (`$main`).
+2. **Cesta s mezerami:** Počkejte, až karty **Apache** a **MariaDB** ukážou zelený štítek **Běží** a obě spodní ikony v levé liště (pírko i databáze) zezelenají. Klikněte na dlaždici **Otevřít localhost** (stránka zobrazí `PHP Version` s verzí) a na **phpMyAdmin** (přihlášení `root` / výchozí heslo `simplew`). Potom balík ukončete přes ikonu v oznamovací oblasti → **Ukončit**.
+3. **Cesta s diakritikou a PHP alias:** Otevřete druhou kopii příkazem `Invoke-Item -LiteralPath $accented` a spusťte `SimpleWAMP.exe`. Spouštěč pro PHP automaticky použije ASCII alias (krátkou 8.3 cestu nebo NTFS junction v `AppData\Local`), takže **Apache, PHP (včetně mysqli), MariaDB i phpMyAdmin mají fungovat**. Zkontrolujte v `logs\simplewamp.log` řádek `PHP: using ASCII ...`. Pokud by na disku nebyl dostupný ani 8.3 název ani junction, na spodu obsahové oblasti se zobrazí nemodální **pruh upozornění** (okno zůstává ovladatelné, neblokuje ukončení). Po kontrole druhou kopii ukončete a pokračujte v hlavní kopii (`$main`).
 
 4. **R3c – výchozí heslo databáze:** V čerstvě rozbalené hlavní kopii otevřete z **Přehledu** phpMyAdmin. Pokud už jste přihlášení z kroku 1.2, odhlaste se. Zadejte uživatele `root` a záměrně špatné heslo (např. `spatne`): přihlášení musí být odmítnuto. Pak zadejte `root` a `simplew`: přihlášení musí projít. Nakonec tuto kopii opět ukončete. Nepoužívejte starou testovací složku s dříve vytvořenou databází.
 
@@ -88,7 +88,7 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 
 7. **R3c – žádné blikání a žádný bílý proužek:** Při **100 % a 150 %** proveďte následující v **obou motivech**. Na **Přehledu** několikrát najeďte myší na **Logy**, odjeďte a otevřete nabídku. V **Nastavení** totéž udělejte s oběma seznamy **Jazyk** a **Motiv**; každý otevřete a zavřete (např. klávesou Esc). Při najetí ani otevření nesmí nic probliknout. V tmavém motivu při **100 %, 150 % i 200 %** se pod poslední položkou nesmí objevit nedokreslený bílý řádek ani světlý okraj; dívejte se hlavně na seznam **Motiv** se třemi položkami.
 8. **R3c – přepínače bez blikání:** Ve světlém i tmavém motivu při **100 % a 150 %** v **Nastavení → Chování** přepněte postupně každý ze čtyř přepínačů. Při každém kliknutí sledujte seznamy **Jazyk**, **Motiv** a tlačítko **Procházet…**: nesmějí ani krátce bliknout nebo zešednout. Vraťte přepínače do původního stavu. Po zkouškách opět vraťte původní měřítko Windows.
-9. **R3c – ikony serverů a lišty:** Na **Přehledu** má karta **Apache** ikonu pírka a **MariaDB** ikonu databáze (váleček). Projděte **Přehled**, **Nastavení** i **O programu**: nahoře je jen běžný titulek Windows s názvem a ikonou, pod ním není další pruh. Dole je na všech třech stránkách stejná stavová lišta: vlevo přehled serverů (např. „Vše běží“), vpravo místo pro krátké zprávy. Zprávu si vyvolejte změnou přepínače v Nastavení (pak ji vraťte). Případné samostatné upozornění patří nad stavovou lištu, ne nahoru.
+9. **R3d – ikony serverů v levé liště a zprávy bez spodního pruhu:** Na **Přehledu** má karta **Apache** ikonu pírka a **MariaDB** ikonu databáze (váleček). Stejné dvě malé ikony jsou zarovnané dole v levé liště a mění jen barvu podle stavu služby (zelená běží, šedá zastaveno, modrá přechod, jantarová čekající konflikt/neodpovídá, červená chyba); nereagují na najetí myší, kliknutí ani fokus přes Tab. Projděte **Přehled**, **Nastavení** i **O programu**: nahoře je jen běžný titulek Windows a dole není žádná stavová lišta ani souhrnný štítek. Krátké zprávy se zobrazují vpravo dole přímo na pozadí stránky bez pruhu či rámečku (vyvolejte změnou přepínače v Nastavení a pak vraťte). Případné samostatné upozornění zůstává dole v obsahové oblasti.
 10. **R3c – pevná velikost okna:** Zkuste okno roztáhnout tažením za okraj i za roh a zvětšit dvojklikem na titulek. Velikost se nesmí změnit a tlačítko maximalizace nesmí jít použít. Minimalizace musí fungovat; pak okno zase otevřete.
 
 ---
@@ -182,7 +182,7 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 |---|---|---|
 | 1.1 První start na českých Windows (Přehled, bez ořezu) | | |
 | 1.2 Cesta s mezerami: localhost, PHP a phpMyAdmin | | |
-| 1.3 Cesta s diakritikou: PHP alias nebo pruh upozornění dole nad stavovou lištou | | |
+| 1.3 Cesta s diakritikou: PHP alias nebo pruh upozornění dole v obsahové oblasti | | |
 | 1.4 R3c – phpMyAdmin: `root` / `simplew` funguje, špatné heslo odmítnuto | | |
 | 2.2 Obsazený port: jantarová karta, PID, tečka na Nastavení, červená ikona traye | | |
 | 2.3 Tlačítko Změnit port přepne na Nastavení a zaostří pole portu | | |
@@ -199,7 +199,7 @@ Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běž�
 | 3.7 R3c – v tmavých seznamech není bílý proužek ani světlý okraj (100/150/200 %) | | |
 | 3.8 R3c – všechny přepínače bez blikání či zešednutí seznamů a Procházet… | | |
 | 3.9 R3c – Apache má pírko, MariaDB ikonu databáze | | |
-| 3.9 R3c – jen titulek Windows nahoře; na všech třech stránkách dole přehled vlevo a zprávy vpravo | | |
+| 3.9 R3d – bez spodní stavové lišty a štítku; dole v levé liště 2 neinteraktivní barevné ikony (Apache/MariaDB); zprávy vpravo dole bez pruhu | | |
 | 3.10 R3c – okno nelze roztáhnout ani maximalizovat; minimalizace funguje | | |
 | 4.1 R3c – nabídka u hodin a všech 5 stavů: zastaveno tyrkysová/modrá/fialová, běh zelená, část jantarová, přechod modrá, chyba červená; texty po najetí | | |
 | 4.2 Křížek do traye, Zobrazit, dvojklik a druhé spuštění (stejné PID) | | |

@@ -211,18 +211,18 @@ namespace SimpleWamp.Tests.Tester
             Assert.StartsWith(prefix, msg); Assert.EndsWith("49982", msg);
         }
         [Fact]
-        public void StatusBarSitsAtTheBottomAndNoticeAboveIt()
+        public void NoticeAndTransientMessageSitInContentAreaBesideFullHeightRail()
         {
             var s = Repo.Read("launcher", "App", "LauncherView.cs");
-            Assert.Contains("statusBar.Bounds = new Rectangle(0, h - statusH, w, statusH)", s);
-            Assert.Contains("noticeBar.Bounds = new Rectangle(0, bodyH, w, noticeH)", s);
-            Assert.Contains("navRail.Bounds = new Rectangle(0, 0, railW, bodyH)", s);
+            Assert.Contains("navRail.Bounds = new Rectangle(0, 0, railW, h)", s);
+            Assert.Contains("noticeBar.Bounds = new Rectangle(railW, h - noticeH, contentW, noticeH)", s);
+            Assert.Contains("transientMessage.Bounds = new Rectangle(railW, bodyH, contentW, msgH)", s);
         }
 
         [Fact]
         public void FlickerStylesPresentOnEveryCustomControl()
         {
-            foreach (var n in new[] { "FlatCombo", "FlatButton", "FieldBox", "ToggleSwitch", "StatusBar", "SettingsPage", "OverviewPage", "AboutPage", "ServerCard" })
+            foreach (var n in new[] { "FlatCombo", "FlatButton", "FieldBox", "ToggleSwitch", "TransientMessage", "SettingsPage", "OverviewPage", "AboutPage", "ServerCard" })
             {
                 var s = Repo.Read("launcher", "App", "Ui", n + ".cs");
                 Assert.Contains("OptimizedDoubleBuffer", s, StringComparison.Ordinal); Assert.Contains("AllPaintingInWmPaint", s, StringComparison.Ordinal);

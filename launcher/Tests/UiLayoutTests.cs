@@ -107,8 +107,8 @@ namespace SimpleWamp.Tests
         public void AllThreePagesFitWithoutVerticalClippingWithAndWithoutNoticeBar(double scale, bool noticeVisible)
         {
             int requiredLogicalH = UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible);
-            Assert.Equal(noticeVisible ? 330 : 302, requiredLogicalH);
-            Assert.Equal(24, UiLayout.StatusBarLogicalHeight);
+            Assert.Equal(noticeVisible ? 316 : 288, requiredLogicalH);
+            Assert.Equal(20, UiLayout.TransientMessageLogicalHeight);
 
             int clientH = UiScale.Pixels(requiredLogicalH, scale);
             int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);

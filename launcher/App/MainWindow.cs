@@ -147,9 +147,8 @@ namespace SimpleWamp.App
             ClientSize = size;
             view.Bounds = new Rectangle(Point.Empty, size);
             view.ApplyLayout(theme, currentScale);
-            view.SetServer(0, ServerStatus.Running, true, true, settings.ApachePort, null);
-            view.SetServer(1, ServerStatus.Stopped, false, true, settings.MariaDbPort, null);
-            view.SetServerSummary(TrayState.Partial, null);
+            view.SetServer(0, ServerStatus.Running, true, true, settings.ApachePort, null, failed: false);
+            view.SetServer(1, ServerStatus.Stopped, false, true, settings.MariaDbPort, null, failed: false);
             foreach (Page page in Enum.GetValues(typeof(Page)))
             {
                 view.ShowPage(page);
@@ -169,8 +168,9 @@ namespace SimpleWamp.App
                 {
                     view.DrawToBitmap(bitmap, new Rectangle(Point.Empty, size));
                     if (bitmap.GetPixel(Px(4), Px(8)).ToArgb() != theme.Bar.ToArgb() ||
+                        bitmap.GetPixel(Px(4), size.Height - Px(4)).ToArgb() != theme.Bar.ToArgb() ||
                         bitmap.GetPixel(Px(LauncherView.RailLogicalWidth + 6), Px(4)).ToArgb() != theme.Page.ToArgb() ||
-                        bitmap.GetPixel(size.Width - Px(4), size.Height - Px(4)).ToArgb() != theme.Bar.ToArgb())
+                        bitmap.GetPixel(size.Width - Px(4), size.Height - Px(4)).ToArgb() != theme.Page.ToArgb())
                         throw new InvalidDataException("Screenshot does not contain the expected V2 rail and page background.");
                     bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}-{settings.Language}.png"),
                         System.Drawing.Imaging.ImageFormat.Png);
@@ -501,7 +501,12 @@ namespace SimpleWamp.App
                 // D-R3-10: show the port conflict inline in the affected server card (not a blocking dialog).
                 log.Write("Warning: " + conflict.Message);
                 serverConflicts[idx] = conflict.ShortMessage;
-                if (!closing) RefreshStatus();
+                serverFailures[idx] = conflict.ShortMessage;
+                if (!closing)
+                {
+                    if (!propagateConflict) view.SetGlobalStatus(SettingsStatusKind.Error, conflict.ShortMessage);
+                    RefreshStatus();
+                }
                 if (propagateConflict) throw;
             }
             catch (OperationCanceledException) when (closing) { throw; }
@@ -685,15 +690,16 @@ namespace SimpleWamp.App
                 var hasDb = db.HasProcesses;
                 if (hasApache) { serverConflicts[0] = null; serverFailures[0] = null; }
                 if (hasDb) { serverConflicts[1] = null; serverFailures[1] = null; }
-                view.SetServer(0, web, hasApache, active, settings.ApachePort, serverConflicts[0]);
-                view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, serverConflicts[1]);
+                bool apacheFailed = serverFailures[0] != null || apache.UnexpectedExit;
+                bool dbFailed = serverFailures[1] != null || db.UnexpectedExit;
+                view.SetServer(0, web, hasApache, active, settings.ApachePort, serverConflicts[0], apacheFailed);
+                view.SetServer(1, sql, hasDb, active, settings.MariaDbPort, serverConflicts[1], dbFailed);
                 trayMenu.Items["StartAll"].Enabled = active && (!hasApache || !hasDb);
                 trayMenu.Items["StopAll"].Enabled = active && (hasApache || hasDb);
-                bool apacheFailed = serverConflicts[0] != null || serverFailures[0] != null || apache.UnexpectedExit;
-                bool dbFailed = serverConflicts[1] != null || serverFailures[1] != null || db.UnexpectedExit;
-                var state = TrayStatus.Map(web, sql, apacheFailed, dbFailed);
+                bool trayApacheFailed = serverConflicts[0] != null || apacheFailed;
+                bool trayDbFailed = serverConflicts[1] != null || dbFailed;
+                var state = TrayStatus.Map(web, sql, trayApacheFailed, trayDbFailed);
                 string errorDetail = serverConflicts[0] ?? serverConflicts[1] ?? serverFailures[0] ?? serverFailures[1];
-                view.SetServerSummary(state, errorDetail);
                 string tooltip = TrayStatus.FormatTooltip(state, text, errorDetail);
                 if (lastTrayState != state)
                 {
@@ -711,8 +717,15 @@ namespace SimpleWamp.App
 
         private void ProbeStoppedConflicts()
         {
-            serverConflicts[0] = apache.DetectStoppedPortConflict();
-            serverConflicts[1] = db.DetectStoppedPortConflict();
+            UpdateStoppedConflict(0, apache.DetectStoppedPortConflict());
+            UpdateStoppedConflict(1, db.DetectStoppedPortConflict());
+        }
+
+        private void UpdateStoppedConflict(int idx, string detected)
+        {
+            if (detected == null && serverConflicts[idx] != null && serverFailures[idx] == serverConflicts[idx])
+                serverFailures[idx] = null;
+            serverConflicts[idx] = detected;
         }
 
         private void Exit()

@@ -89,7 +89,7 @@ namespace SimpleWamp.App.Ui
             base.OnPaint(e);
             if (theme == null) return;
             using (var pen = new Pen(theme.AmberBorder, 1f))
-                e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                e.Graphics.DrawLine(pen, 0, 0, Width, 0);
         }
 
         protected override void Dispose(bool disposing)

@@ -599,7 +599,7 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorChip, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -611,7 +611,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
     }
     $scale = $TestDpi / 100.0
-    $expectedH = [int][Math]::Round((302 + $ExtraLogicalHeight) * $scale)
+    $expectedH = [int][Math]::Round((288 + $ExtraLogicalHeight) * $scale)
     $expectedW = [int][Math]::Round(520 * $scale)
     $style = [RealLauncherWindow]::GetWindowLong($Hwnd, -16) # GWL_STYLE
     if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {
@@ -651,10 +651,20 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
         }
         if ($colors.Count -lt 3) { throw 'PrintWindow returned a blank launcher client area' }
-        $barX = $origin.X - $rect.Left + $client.Right - [int][Math]::Round(4 * $scale)
-        $barY = $origin.Y - $rect.Top + $client.Bottom - [int][Math]::Round(4 * $scale)
+        $clientX = $origin.X - $rect.Left
+        $clientY = $origin.Y - $rect.Top
         $barRgb = if ($IsDark) { 0x21252C } else { 0xFFFFFF }
-        if (($bitmap.GetPixel($barX, $barY).ToArgb() -band 0xFFFFFF) -ne $barRgb) { throw 'Global bottom status bar is missing' }
+        $pageRgb = if ($IsDark) { 0x262A32 } else { 0xF1F4F8 }
+        $railX = $clientX + [int][Math]::Round(4 * $scale)
+        $railBottomY = $clientY + $client.Bottom - [int][Math]::Round(4 * $scale)
+        if (($bitmap.GetPixel($railX, $railBottomY).ToArgb() -band 0xFFFFFF) -ne $barRgb) {
+            throw 'Left navigation rail does not reach the bottom of the client area'
+        }
+        $contentBottomX = $clientX + $client.Right - [int][Math]::Round(4 * $scale)
+        $contentBottomY = $clientY + $client.Bottom - [int][Math]::Round(4 * $scale)
+        if ($ExtraLogicalHeight -eq 0 -and (($bitmap.GetPixel($contentBottomX, $contentBottomY).ToArgb() -band 0xFFFFFF) -ne $pageRgb)) {
+            throw 'Bottom-right content area did not paint the page background (unexpected bottom bar)'
+        }
         $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
         $redRgb = if ($IsDark) { 0xFF9B9E } else { 0xC62828 }
         if ($RejectedEdit -ne [IntPtr]::Zero) {
@@ -674,28 +684,39 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
             if ($redBorder -lt 8) { throw "Rejected edit has no red border in $FileName ($redBorder pixels)" }
         }
-        if ($CheckErrorChip) {
-            $chipFill = if ($IsDark) { 0x4C2B33 } else { 0xFDECEC }
-            $chipPixels = 0
-            $chipInk = 0
-            $clientX = $origin.X - $rect.Left
-            $clientY = $origin.Y - $rect.Top
-            for ($x = $clientX + 12; $x -lt $clientX + [int]($client.Right * 0.4) + 12; $x++) {
-                for ($y = $clientY + $client.Bottom - 20; $y -lt $barY; $y++) {
-                    $rgb = $bitmap.GetPixel($x, $y).ToArgb() -band 0xFFFFFF
-                    if ($rgb -eq $chipFill) { $chipPixels++ }
-                    if ($rgb -eq $redRgb) { $chipInk++ }
+        if ($CheckErrorRail) {
+            $railLeft = $clientX + [int][Math]::Round(8 * $scale)
+            $railRight = $clientX + [int][Math]::Round(44 * $scale)
+            $dbTop = $clientY + $client.Bottom - [int][Math]::Round(28 * $scale)
+            $dbBottom = $clientY + $client.Bottom - [int][Math]::Round(8 * $scale)
+            $apacheTop = $clientY + $client.Bottom - [int][Math]::Round(52 * $scale)
+            $apacheBottom = $clientY + $client.Bottom - [int][Math]::Round(32 * $scale)
+            $apacheRed = 0
+            $dbRed = 0
+            for ($x = $railLeft; $x -lt $railRight; $x++) {
+                for ($y = $apacheTop; $y -lt $apacheBottom; $y++) {
+                    $c = $bitmap.GetPixel($x, $y)
+                    if (($c.R - $c.G) -gt 50 -and [Math]::Abs($c.G - $c.B) -lt 24) { $apacheRed++ }
+                }
+                for ($y = $dbTop; $y -lt $dbBottom; $y++) {
+                    $c = $bitmap.GetPixel($x, $y)
+                    if (($c.R - $c.G) -gt 50 -and [Math]::Abs($c.G - $c.B) -lt 24) { $dbRed++ }
                 }
             }
-            if ($chipPixels -lt 100 -or $chipInk -lt 8) { throw "Red Error chip not painted in $FileName ($chipPixels fill, $chipInk text pixels)" }
+            if ($apacheRed -lt 8 -or $dbRed -lt 8) {
+                throw "Red rail status icons not painted in $FileName (apache=$apacheRed, db=$dbRed)"
+            }
         }
         if ($MessageTone) {
             $statusPixels = 0
             $mutedRgb = if ($IsDark) { 0xA9B2C0 } else { 0x5B6577 }
-            $clientX = $origin.X - $rect.Left
-            $clientY = $origin.Y - $rect.Top
-            for ($y = $clientY + $client.Bottom - [int][Math]::Round(22 * $scale); $y -lt $barY; $y++) {
-                for ($x = $clientX + [int][Math]::Round($client.Right * 0.45); $x -lt $barX; $x++) {
+            $noticePx = [int][Math]::Round($ExtraLogicalHeight * $scale)
+            $msgBottom = $clientY + $client.Bottom - $noticePx
+            $msgTop = $msgBottom - [int][Math]::Round(20 * $scale)
+            $msgLeft = $clientX + [int][Math]::Round(52 * $scale) + [int][Math]::Round(($client.Right - 52 * $scale) * 0.25)
+            $msgRight = $clientX + $client.Right - [int][Math]::Round(6 * $scale)
+            for ($y = $msgTop; $y -lt $msgBottom; $y++) {
+                for ($x = $msgLeft; $x -lt $msgRight; $x++) {
                     $c = $bitmap.GetPixel($x, $y)
                     $isAmber = if ($IsDark) { $c.R -gt 140 -and ($c.R - $c.G) -gt 19 -and ($c.G - $c.B) -gt 22 }
                         else { $c.R -lt 240 -and ($c.R - $c.G) -gt 18 -and ($c.G - $c.B) -gt 20 }
@@ -703,7 +724,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
                     $rgb = $c.ToArgb() -band 0xFFFFFF
                     if (($MessageTone -eq 'amber' -and $isAmber) -or ($MessageTone -eq 'red' -and $isRed) -or
                         ($MessageTone -eq 'muted' -and $rgb -eq $mutedRgb) -or ($MessageTone -eq 'red-exact' -and $rgb -eq $redRgb) -or
-                        ($MessageTone -eq 'clear' -and $rgb -ne $barRgb)) { $statusPixels++ }
+                        ($MessageTone -eq 'clear' -and $rgb -ne $pageRgb)) { $statusPixels++ }
                 }
             }
             if (($MessageTone -eq 'clear' -and $statusPixels -ne 0) -or ($MessageTone -ne 'clear' -and $statusPixels -lt 8)) {
@@ -771,7 +792,7 @@ function Get-ExpectedRealWindowPngs {
                 if ($dpi -in $aboutDpis) { "about-$tag.png" }
                 if ($lang -eq 'en' -and $dpi -eq 100) { "dropdown-$tag.png" }
             }
-            "state-error-chip-$theme-100-$lang.png"
+            "state-error-rail-$theme-100-$lang.png"
             foreach ($dpi in $stateDpis) {
                 $tag = "$theme-$dpi-$lang"
                 foreach ($kind in $stateKinds) { "state-$kind-$tag.png" }
@@ -1131,16 +1152,16 @@ echo json_encode($out);
                     if ($dpi -eq 100) {
                         Wait-Until "both startup ports blocked [$tag]" {
                             $proc.Refresh()
-                            if ($proc.HasExited) { throw "Error-chip launcher exited prematurely [$tag]" }
+                            if ($proc.HasExited) { throw "Error-rail launcher exited prematurely [$tag]" }
                             $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $stateLog) -and
                                 (Select-String -LiteralPath $stateLog -SimpleMatch "Port $ap1" -Quiet) -and
                                 (Select-String -LiteralPath $stateLog -SimpleMatch "Port $db1" -Quiet) -and
                                 ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $changePortBtn, $true) -ne [IntPtr]::Zero) -and
                                 ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
-                        } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-error-chip" -DiagOutputDir $OutputDirectory
+                        } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-error-rail" -DiagOutputDir $OutputDirectory
                         if (@(Get-ServerStartLines $stateLog).Count -ne 0) { throw "A server started despite both blockers [$tag]" }
-                        $fErrorChip = Join-Path $OutputDirectory "state-error-chip-$tag.png"
-                        Save-WindowPng $proc.MainWindowHandle $fErrorChip -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorChip
+                        $fErrorRail = Join-Path $OutputDirectory "state-error-rail-$tag.png"
+                        Save-WindowPng $proc.MainWindowHandle $fErrorRail -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorRail -MessageTone 'red'
                         Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
                         Invoke-Button $proc.MainWindowHandle $startBtn # Only MariaDB's port is free.
                     }

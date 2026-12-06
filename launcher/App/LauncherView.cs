@@ -9,19 +9,17 @@ namespace SimpleWamp.App
 {
     internal enum Page { General, Settings, About }
 
-    // V2 "Lišta" root client view: global bottom status + optional non-modal notice + 52px vertical icon rail + 3 pages.
+    // V2 "Lišta" root client view: 52px vertical icon rail (with bottom service status icons) + 3 pages + bottom-right transient message + optional non-modal notice.
     // All positioning is explicit pixel math from ONE scale factor; zero AutoScaleMode or nested TableLayoutPanel guessing.
     internal sealed class LauncherView : Panel
     {
         internal const int LogicalWidth = UiLayout.BaseClientLogicalWidth;
         internal const int LogicalHeight = UiLayout.BaseClientLogicalHeight;
-        internal const int StatusBarLogicalHeight = UiLayout.StatusBarLogicalHeight;
+        internal const int TransientMessageLogicalHeight = UiLayout.TransientMessageLogicalHeight;
         internal const int NoticeBarLogicalHeight = UiLayout.NoticeBarLogicalHeight;
         internal const int RailLogicalWidth = 52;
 
-        private readonly Ui.StatusBar statusBar;
-        private TrayState trayState = TrayState.Idle;
-        private string errorDetail;
+        private readonly TransientMessage transientMessage;
         private readonly NoticeBar noticeBar;
         private readonly NavRail navRail;
         private readonly OverviewPage overviewPage;
@@ -31,6 +29,7 @@ namespace SimpleWamp.App
         private readonly ServerStatus[] serverStatuses = new ServerStatus[2];
         private readonly bool[] serverCanStop = new bool[2];
         private readonly string[] serverConflicts = new string[2];
+        private readonly bool[] serverFailures = new bool[2];
         private readonly int[] serverPorts = new int[2];
         private bool controlsEnabled = true;
         private UiTheme theme;
@@ -58,7 +57,7 @@ namespace SimpleWamp.App
             Dock = DockStyle.Fill;
             Margin = Padding.Empty;
 
-            statusBar = new Ui.StatusBar { Name = "StatusBar" };
+            transientMessage = new TransientMessage { Name = "TransientMessage" };
             noticeBar = new NoticeBar { Name = "NoticeBar" };
             noticeBar.Dismissed += () => NoticeDismissed?.Invoke();
             navRail = new NavRail { Name = "NavRail" };
@@ -68,7 +67,7 @@ namespace SimpleWamp.App
             settingsPage = new SettingsPage(folder, settings, text) { Name = "SettingsPage", Visible = false };
             settingsPage.ApplyRequested += proposed => SettingsApplyRequested?.Invoke(proposed);
             settingsPage.StatusChanged += SetSettingsStatus;
-            settingsPage.EditCorrected += statusBar.Corrected;
+            settingsPage.EditCorrected += transientMessage.Corrected;
             aboutPage = new AboutPage(folder, dispatch) { Name = "AboutPage", Visible = false };
 
             pages = new Dictionary<Page, Control>
@@ -78,7 +77,7 @@ namespace SimpleWamp.App
                 { Page.About, aboutPage }
             };
 
-            Controls.Add(statusBar);
+            Controls.Add(transientMessage);
             Controls.Add(noticeBar);
             Controls.Add(navRail);
             Controls.Add(overviewPage);
@@ -96,7 +95,7 @@ namespace SimpleWamp.App
             {
                 SettingsVisit++;
                 bool leavingSettings = CurrentPage == Page.Settings;
-                statusBar.PageChanged(leavingSettings);
+                transientMessage.PageChanged(leavingSettings);
                 if (leavingSettings) settingsPage.RevertInvalidFields();
             }
             CurrentPage = page;
@@ -109,7 +108,6 @@ namespace SimpleWamp.App
         internal List<string> CollectTextOverflows(Page page)
         {
             var overflows = new List<string>();
-            statusBar.CollectTextOverflows(overflows);
             if (page == Page.General) overviewPage.CollectTextOverflows(overflows);
             else if (page == Page.Settings) settingsPage.CollectTextOverflows(overflows);
             else if (page == Page.About) aboutPage.CollectTextOverflows(overflows);
@@ -165,26 +163,28 @@ namespace SimpleWamp.App
         internal void LayoutAll()
         {
             if (theme == null) return;
-            int statusH = DrawHelpers.Px(StatusBarLogicalHeight, scale);
+            int msgH = DrawHelpers.Px(TransientMessageLogicalHeight, scale);
             int railW = DrawHelpers.Px(RailLogicalWidth, scale);
             int w = Math.Max(railW + 100, Width);
-            int h = Math.Max(statusH + 100, Height);
-
-            statusBar.Bounds = new Rectangle(0, h - statusH, w, statusH);
-            statusBar.ApplyStyle(theme, scale);
+            int h = Math.Max(msgH + 100, Height);
+            int contentW = Math.Max(100, w - railW);
 
             int noticeH = noticeBar.DesiredHeight(scale);
             int bodyH = UiLayout.ComputePageViewportHeight(h, scale, noticeH > 0);
+
+            navRail.Bounds = new Rectangle(0, 0, railW, h);
+            navRail.ApplyLayout(theme, scale);
+
             if (noticeH > 0)
             {
-                noticeBar.Bounds = new Rectangle(0, bodyH, w, noticeH);
+                noticeBar.Bounds = new Rectangle(railW, h - noticeH, contentW, noticeH);
                 noticeBar.ApplyLayout(theme, scale);
             }
 
-            navRail.Bounds = new Rectangle(0, 0, railW, bodyH);
-            navRail.ApplyLayout(theme, scale);
+            transientMessage.Bounds = new Rectangle(railW, bodyH, contentW, msgH);
+            transientMessage.ApplyStyle(theme, scale);
 
-            var pageBounds = new Rectangle(railW, 0, Math.Max(100, w - railW), bodyH);
+            var pageBounds = new Rectangle(railW, 0, contentW, bodyH);
             overviewPage.Bounds = pageBounds;
             settingsPage.Bounds = pageBounds;
             aboutPage.Bounds = pageBounds;
@@ -195,7 +195,7 @@ namespace SimpleWamp.App
             Invalidate(true);
         }
 
-        internal void SetServer(int index, ServerStatus status, bool canStop, bool enabled, int port, string conflictMessage)
+        internal void SetServer(int index, ServerStatus status, bool canStop, bool enabled, int port, string conflictMessage, bool failed = false)
         {
             bool conflictChanged = (serverConflicts[index] != conflictMessage);
             serverStatuses[index] = status;
@@ -203,6 +203,7 @@ namespace SimpleWamp.App
             controlsEnabled = enabled;
             serverPorts[index] = port;
             serverConflicts[index] = conflictMessage;
+            serverFailures[index] = failed;
             SyncServerCards();
             if (conflictChanged && theme != null) overviewPage.LayoutChildren();
         }
@@ -213,37 +214,42 @@ namespace SimpleWamp.App
             overviewPage.MariaDbCard.UpdateState(serverStatuses[1], serverCanStop[1], controlsEnabled, serverPorts[1], serverConflicts[1], text);
             bool anyConflict = overviewPage.ApacheCard.HasConflict || overviewPage.MariaDbCard.HasConflict;
             navRail.SetConflictBadge(anyConflict);
-            SyncSummary();
+            SyncRailStatusIcons();
         }
 
-        internal void SetServerSummary(TrayState state, string detail)
+        private void SyncRailStatusIcons()
         {
-            trayState = state;
-            errorDetail = detail;
-            SyncSummary();
+            for (int i = 0; i < 2; i++)
+            {
+                string name = i == 0 ? "Apache" : "MariaDB";
+                bool hasConflict = !string.IsNullOrEmpty(serverConflicts[i]);
+                var state = RailStatus.Map(serverStatuses[i], hasConflict, serverFailures[i]);
+                string accessible = RailStatus.FormatAccessibleName(name, serverStatuses[i], hasConflict, serverFailures[i], text);
+                navRail.SetServiceStatus(i, state, accessible);
+            }
         }
-
-        private void SyncSummary() => statusBar.UpdateSummary(trayState,
-            (serverStatuses[0] == ServerStatus.Running ? 1 : 0) + (serverStatuses[1] == ServerStatus.Running ? 1 : 0), errorDetail, text);
 
         internal int SettingsVisit { get; private set; }
         private bool IsSettingsVisit(int visit) => CurrentPage == Page.Settings && SettingsVisit == visit;
 
         internal void SetSettingsInputBlocked(bool blocked) => settingsPage.SetInputBlocked(blocked);
 
+        internal void SetGlobalStatus(SettingsStatusKind kind, string message) =>
+            transientMessage.SetMessage(kind, message);
+
         internal void SetApplyStatus(SettingsStatusKind kind, string message, int visit) =>
-            statusBar.SetApplyMessage(kind, message, IsSettingsVisit(visit));
+            transientMessage.SetApplyMessage(kind, message, IsSettingsVisit(visit));
 
         internal void ShowApplyFailure(LauncherSettings saved, Localizer localizer, string message, int visit, bool committed)
         {
             bool sameVisit = IsSettingsVisit(visit);
             bool retained = settingsPage.SyncAfterApplyFailure(saved, localizer, sameVisit, committed, message);
-            statusBar.SetApplyMessage(retained ? SettingsStatusKind.Invalid : SettingsStatusKind.Error, message, sameVisit);
+            transientMessage.SetApplyMessage(retained ? SettingsStatusKind.Invalid : SettingsStatusKind.Error, message, sameVisit);
         }
 
         private void SetSettingsStatus(SettingsStatusKind kind, string message)
         {
-            if (CurrentPage == Page.Settings) statusBar.SetMessage(kind, message);
+            if (CurrentPage == Page.Settings) transientMessage.SetMessage(kind, message);
         }
 
         internal void ShowNotice(string message)
