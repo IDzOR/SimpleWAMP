@@ -39,7 +39,7 @@ CI zkouší přes Apache skutečné `mysqli`, TCP přihlášení k MariaDB a `SE
 
 Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
 
-Balík neobsahuje `settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením a použije češtinu pro české rozhraní Windows, jinak angličtinu. Pro přenos nastavení z USBWebserveru zkopírujte před prvním spuštěním svůj `usbwebserver.ini` do `settings/`: podporované hodnoty se převedou do nového INI a starý soubor se nezmění. Existující `simplewamp.ini` má vždy přednost a spouštěč jej při startu nepřepisuje. Starý adresář MySQL `data/` nekopírujte; použijte export a import SQL.
+Balík neobsahuje `settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením a použije češtinu pro české rozhraní Windows, jinak angličtinu. Existující `simplewamp.ini` má vždy přednost a spouštěč jej při startu nepřepisuje. Starý adresář MySQL `data/` nekopírujte; použijte export a import SQL.
 
 Samotest bez grafického okna spusťte v PowerShellu takto:
 
