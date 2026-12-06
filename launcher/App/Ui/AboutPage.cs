@@ -131,7 +131,7 @@ namespace SimpleWamp.App.Ui
             int logoX = idCardRect.X + DrawHelpers.Px(14, scale);
             int logoY = idCardRect.Y + (idCardRect.Height - logoSz) / 2;
             DrawLogoGlow(g, logoX, logoY, logoSz, r, bw);
-            BrandIcons.DrawLogo(g, new RectangleF(logoX, logoY, logoSz, logoSz));
+            BrandIcons.DrawLogo(g, new RectangleF(logoX, logoY, logoSz, logoSz), lightTheme: !theme.Dark);
 
             int textX = logoX + logoSz + DrawHelpers.Px(14, scale);
             int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(12, scale));

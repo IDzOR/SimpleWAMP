@@ -608,7 +608,7 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -738,6 +738,30 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
             if (($MessageTone -eq 'clear' -and $statusPixels -ne 0) -or ($MessageTone -ne 'clear' -and $statusPixels -lt 8)) {
                 throw "Unexpected bottom status pixels ($statusPixels for '$MessageTone') in $FileName"
+            }
+        }
+        if ($CheckAboutLogo) {
+            $logoSz = [int][Math]::Round(46 * $scale)
+            $logoX = $clientX + [int][Math]::Round((52 + 12 + 14) * $scale)
+            $logoY = $clientY + [int][Math]::Round((10 + 11) * $scale)
+            $cx = $logoX + [int][Math]::Round($logoSz * 0.62)
+            $cy = $logoY + [int][Math]::Round($logoSz * 0.52)
+            $rSum = 0; $gSum = 0; $bSum = 0; $n = 0
+            for ($dy = -1; $dy -le 1; $dy++) {
+                for ($dx = -1; $dx -le 1; $dx++) {
+                    $c = $bitmap.GetPixel($cx + $dx, $cy + $dy)
+                    $rSum += $c.R; $gSum += $c.G; $bSum += $c.B; $n++
+                }
+            }
+            $rAvg = $rSum / $n; $gAvg = $gSum / $n; $bAvg = $bSum / $n
+            if ($IsDark) {
+                if ($rAvg -gt 80 -or $gAvg -gt 90 -or $bAvg -gt 125) {
+                    throw "Dark About logo face unexpectedly light (avg RGB $([int]$rAvg),$([int]$gAvg),$([int]$bAvg)) in $FileName"
+                }
+            } else {
+                if ($rAvg -lt 120 -or $gAvg -lt 135 -or $bAvg -lt 180 -or $rAvg -gt 220) {
+                    throw "Light About logo face not mid-light slate-blue (avg RGB $([int]$rAvg),$([int]$gAvg),$([int]$bAvg)) in $FileName"
+                }
             }
         }
         $cardInfo = ''
@@ -893,7 +917,7 @@ try {
                         Invoke-Button $hwnd $aboutNav
                         Wait-Until "About page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'GitHub', $true) -ne [IntPtr]::Zero }
                         $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
-                        Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark
+                        Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark -CheckAboutLogo
                     }
 
                     $overflows = @(Select-String -LiteralPath $matrixLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })

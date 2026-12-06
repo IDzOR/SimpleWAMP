@@ -16,10 +16,12 @@ namespace SimpleWamp.App
     internal static class BrandIcons
     {
         private static readonly BrandArtwork BigLogoArtwork = LoadBigLogo();
+        private static readonly BrandArtwork BigLogoLightArtwork = BigLogoArtwork.WithLightThemeFaces();
         private static readonly object CacheGate = new object();
         private static readonly Dictionary<string, BrandArtwork> TrayCache = new Dictionary<string, BrandArtwork>(StringComparer.Ordinal);
 
         internal static BrandArtwork BigLogo => BigLogoArtwork;
+        internal static BrandArtwork BigLogoLight => BigLogoLightArtwork;
 
         private static BrandArtwork LoadBigLogo()
         {
@@ -54,7 +56,8 @@ namespace SimpleWamp.App
 
         private static Color FromRgb(int rgb) => Color.FromArgb(0xFF, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 
-        internal static void DrawLogo(Graphics g, RectangleF bounds) => DrawArtwork(g, BigLogoArtwork, bounds, crispPixelGrid: false);
+        internal static void DrawLogo(Graphics g, RectangleF bounds, bool lightTheme = false) =>
+            DrawArtwork(g, lightTheme ? BigLogoLightArtwork : BigLogoArtwork, bounds, crispPixelGrid: false);
 
         internal static void DrawArtwork(Graphics g, BrandArtwork artwork, RectangleF bounds, bool crispPixelGrid)
         {

@@ -135,6 +135,10 @@ namespace SimpleWamp.Core
         public const int BadgeRunningRgb = 0x38CE88;
         public const int BadgeStoppedRgb = 0xF56B75;
         public const int BadgeTransitionRgb = 0xF2BF57;
+        public const string FaceGradientId = "face";
+        public const int LightFaceStartRgb = 0x8FA9DC;
+        public const int LightFaceMidRgb = 0x9EB0E4;
+        public const int LightFaceEndRgb = 0xB6B2EC;
 
         public const string PlaceholderSvg = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""64"" height=""64"" viewBox=""0 0 64 64"">
   <rect x=""3"" y=""3"" width=""58"" height=""58"" rx=""13"" fill=""#1c3155""/>
@@ -168,6 +172,31 @@ namespace SimpleWamp.Core
                 list.Add(new BrandShape(s.Kind, s.X, s.Y, s.Width, s.Height, s.Radius, nextFill, s.StrokeRgb, s.StrokeWidth, s.Commands, s.FillGradientId));
             }
             return new BrandArtwork(ViewBoxSize, list, Gradients);
+        }
+
+        public BrandArtwork WithReplacedGradient(string id, BrandLinearGradient replacement)
+        {
+            if (string.IsNullOrEmpty(id) || replacement == null || !Gradients.ContainsKey(id)) return this;
+            var next = new Dictionary<string, BrandLinearGradient>(StringComparer.Ordinal);
+            foreach (var kv in Gradients) next[kv.Key] = kv.Value;
+            next[id] = replacement;
+            return new BrandArtwork(ViewBoxSize, Shapes, next);
+        }
+
+        // Light-theme About-page variant: lightens the dark slab faces to mid-light slate-blue
+        // while keeping the gradient frames, top highlight, and LED dots untouched.
+        public BrandArtwork WithLightThemeFaces()
+        {
+            var face = GetGradient(FaceGradientId);
+            if (face == null) return this;
+            var lightFace = new BrandLinearGradient(face.Id, face.X1, face.Y1, face.X2, face.Y2,
+                new[]
+                {
+                    new BrandGradientStop(0f, LightFaceStartRgb),
+                    new BrandGradientStop(0.5f, LightFaceMidRgb),
+                    new BrandGradientStop(1f, LightFaceEndRgb)
+                });
+            return WithReplacedGradient(FaceGradientId, lightFace);
         }
 
         public static BrandArtwork Parse(string svgText)

@@ -147,7 +147,7 @@ Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše b�
 
 ## 6. Ruční výměna komponent a verze ze souborů (D-R3-13)
 
-1. Otevřete stránku **O programu** a porovnejte zobrazené verze Apache, PHP, MariaDB a phpMyAdmin (verze se čtou přímo ze souborů balíku, bez koncového `.0` u čtyřdílných verzí typu `11.4.14`).
+1. Otevřete stránku **O programu** a porovnejte zobrazené verze Apache, PHP, MariaDB a phpMyAdmin (verze se čtou přímo ze souborů balíku, bez koncového `.0` u čtyřdílných verzí typu `11.4.14`). Ve **světlém motivu** musí mít velké logo zesvětlené břidlicově modré vnitřky desek (v tmavém motivu zůstávají tmavé; barevné rámy jsou beze změny).
 2. Ověřte, že v kořeni balíku leží soubory `README.md`, `THIRD-PARTY.md` a `LICENSE` a že `README.md` obsahuje kapitolu **Ruční výměna komponent**.
 3. *(Volitelný test ruční výměny)*: Na oficiální stránce [phpMyAdmin Downloads](https://www.phpmyadmin.net/downloads/) stáhněte ZIP s jinou verzí z řady **5.2.x**. Ukončete SimpleWAMP, přejmenujte původní složku `phpmyadmin` na `phpmyadmin-zaloha` a vytvořte novou složku `phpmyadmin`. Obsah stažené verze rozbalte přímo do `phpmyadmin\`, tak aby `index.php` ležel v `phpmyadmin\index.php`, ne v další podsložce. Do nové složky zkopírujte ze zálohy svůj `config.inc.php` a znovu spusťte SimpleWAMP. Stránka **O programu** musí ukázat verzi právě rozbaleného phpMyAdmin. Nakonec SimpleWAMP ukončete, odstraňte zkušební `phpmyadmin` a přejmenujte zálohu zpět na `phpmyadmin`.
 

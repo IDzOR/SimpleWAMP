@@ -111,6 +111,47 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
+        public void LightThemeAboutLogoLightensDarkFacesWhileKeepingFramesAndSvgUnchanged()
+        {
+            var svgPath = Path.Combine(ArtworkDir, "logo-big.svg");
+            string svgText = File.ReadAllText(svgPath);
+            Assert.Contains("#17223C", svgText, StringComparison.OrdinalIgnoreCase);
+            var darkLogo = BrandArtwork.Parse(svgText);
+            var lightLogo = darkLogo.WithLightThemeFaces();
+
+            var darkRaster = BrandRasterizer.Rasterize(darkLogo, 256, samples: 3);
+            var lightRaster = BrandRasterizer.Rasterize(lightLogo, 256, samples: 3);
+
+            // Dark slab face interiors (left, center, right on middle slab + centers of top/bottom slabs).
+            var facePoints = new[] { (35, 133), (128, 65), (128, 133), (128, 202), (215, 133) };
+            foreach (var (x, y) in facePoints)
+            {
+                Assert.Equal(255, darkRaster.GetAlpha(x, y));
+                Assert.Equal(255, lightRaster.GetAlpha(x, y));
+                double darkLum = Luminance(darkRaster.GetRgb(x, y));
+                double lightLum = Luminance(lightRaster.GetRgb(x, y));
+                Assert.True(darkLum < 0.08, $"Expected dark face at ({x},{y}) luminance < 0.08, got {darkLum:F3}");
+                Assert.True(lightLum >= 0.35, $"Expected light face at ({x},{y}) luminance >= 0.35, got {lightLum:F3}");
+            }
+            AssertRgbNear(BrandArtwork.LightFaceStartRgb, lightRaster.GetRgb(30, 133), 6, "light face left");
+            AssertRgbNear(BrandArtwork.LightFaceMidRgb, lightRaster.GetRgb(128, 133), 3, "light face mid");
+            AssertRgbNear(BrandArtwork.LightFaceEndRgb, lightRaster.GetRgb(225, 133), 6, "light face right");
+
+            // Gradient frames, top highlight, LED dots, and transparent corners must remain byte-for-byte identical.
+            var unchangedPoints = new[] { (24, 60), (128, 91), (231, 60), (128, 30), (53, 65), (73, 133), (93, 202), (0, 0), (255, 255) };
+            foreach (var (x, y) in unchangedPoints)
+            {
+                Assert.Equal(darkRaster.GetAlpha(x, y), lightRaster.GetAlpha(x, y));
+                Assert.Equal(darkRaster.GetRgb(x, y), lightRaster.GetRgb(x, y));
+            }
+
+            // AboutPage must pass lightTheme: !theme.Dark so only the light theme gets lightened faces.
+            string aboutPath = Path.GetFullPath(Path.Combine(ArtworkDir, "..", "Ui", "AboutPage.cs"));
+            string aboutCode = File.ReadAllText(aboutPath);
+            Assert.Contains("BrandIcons.DrawLogo(g, new RectangleF(logoX, logoY, logoSz, logoSz), lightTheme: !theme.Dark);", aboutCode, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void ParsesCircleWithGradientFill()
         {
             const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 64 64"">
