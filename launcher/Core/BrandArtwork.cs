@@ -136,9 +136,9 @@ namespace SimpleWamp.Core
         public const int BadgeStoppedRgb = 0xF56B75;
         public const int BadgeTransitionRgb = 0xF2BF57;
         public const string FaceGradientId = "face";
-        public const int LightFaceStartRgb = 0x8FA9DC;
-        public const int LightFaceMidRgb = 0x9EB0E4;
-        public const int LightFaceEndRgb = 0xB6B2EC;
+        public const int LightFaceStartRgb = 0x54729C;
+        public const int LightFaceMidRgb = 0x5B6990;
+        public const int LightFaceEndRgb = 0x766A9E;
 
         public const string PlaceholderSvg = @"<svg xmlns=""http://www.w3.org/2000/svg"" width=""64"" height=""64"" viewBox=""0 0 64 64"">
   <rect x=""3"" y=""3"" width=""58"" height=""58"" rx=""13"" fill=""#1c3155""/>
@@ -183,7 +183,7 @@ namespace SimpleWamp.Core
             return new BrandArtwork(ViewBoxSize, Shapes, next);
         }
 
-        // Light-theme About-page variant: lightens the dark slab faces to mid-light slate-blue
+        // Light-theme About-page variant: lightens the dark slab faces to mid-tone slate-blue
         // while keeping the gradient frames, top highlight, and LED dots untouched.
         public BrandArtwork WithLightThemeFaces()
         {

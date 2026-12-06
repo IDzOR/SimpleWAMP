@@ -658,6 +658,27 @@ function Test-RailIconTonePixel([int] $R, [int] $G, [int] $B, [string] $Tone) {
     throw "Unsupported rail icon tone: $Tone"
 }
 
+function Get-RelativeLuminance([double] $R, [double] $G, [double] $B) {
+    $channels = @($R, $G, $B) | ForEach-Object {
+        $c = $_ / 255.0
+        if ($c -le 0.04045) { $c / 12.92 } else { [Math]::Pow(($c + 0.055) / 1.055, 2.4) }
+    }
+    return 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2]
+}
+
+function Assert-AboutLogoFace([double] $RAvg, [double] $GAvg, [double] $BAvg, [bool] $IsDark, [string] $FileName) {
+    $lum = Get-RelativeLuminance $RAvg $GAvg $BAvg
+    if ($IsDark) {
+        if ($RAvg -gt 80 -or $GAvg -gt 90 -or $BAvg -gt 125 -or $lum -gt 0.08) {
+            throw "Dark About logo face unexpectedly light (avg RGB $([int]$RAvg),$([int]$GAvg),$([int]$BAvg), lum $([Math]::Round($lum, 3))) in $FileName"
+        }
+    } else {
+        if ($RAvg -lt 65 -or $RAvg -gt 135 -or $GAvg -lt 75 -or $GAvg -gt 140 -or $BAvg -lt 115 -or $BAvg -gt 185 -or $lum -lt 0.08 -or $lum -gt 0.26) {
+            throw "Light About logo face outside mid-tone slate-blue range (avg RGB $([int]$RAvg),$([int]$GAvg),$([int]$BAvg), lum $([Math]::Round($lum, 3))) in $FileName"
+        }
+    }
+}
+
 function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
@@ -805,15 +826,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
                 }
             }
             $rAvg = $rSum / $n; $gAvg = $gSum / $n; $bAvg = $bSum / $n
-            if ($IsDark) {
-                if ($rAvg -gt 80 -or $gAvg -gt 90 -or $bAvg -gt 125) {
-                    throw "Dark About logo face unexpectedly light (avg RGB $([int]$rAvg),$([int]$gAvg),$([int]$bAvg)) in $FileName"
-                }
-            } else {
-                if ($rAvg -lt 120 -or $gAvg -lt 135 -or $bAvg -lt 180 -or $rAvg -gt 220) {
-                    throw "Light About logo face not mid-light slate-blue (avg RGB $([int]$rAvg),$([int]$gAvg),$([int]$bAvg)) in $FileName"
-                }
-            }
+            Assert-AboutLogoFace $rAvg $gAvg $bAvg $IsDark $FileName
         }
         $cardInfo = ''
         if ($CheckOverviewCards) {

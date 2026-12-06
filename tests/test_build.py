@@ -283,6 +283,38 @@ class WindowsScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('PASS: inventory (157) and rail icon tone checks', result.stdout)
 
+    def test_about_logo_face_check_accepts_midtone_light_and_rejects_dark_and_overly_light(self):
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        ps_driver = (
+            r"$ErrorActionPreference = 'Stop'; "
+            r"$tokens = $errors = $null; "
+            r"$ast = [System.Management.Automation.Language.Parser]::ParseFile('./tests/test_windows_ui.ps1', [ref]$tokens, [ref]$errors); "
+            r"if ($errors) { throw ($errors | Out-String) }; "
+            r"foreach ($name in @('Get-RelativeLuminance', 'Assert-AboutLogoFace')) { "
+            r"  $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true); "
+            r"  if ($null -eq $fn) { throw ('Missing function ' + $name) }; "
+            r"  . ([scriptblock]::Create($fn.Extent.Text)); "
+            r"}; "
+            r"Assert-AboutLogoFace 32 34 66 $true 'dark-ok.png'; "
+            r"Assert-AboutLogoFace 99 105 148 $false 'light-ok.png'; "
+            r"Assert-AboutLogoFace 84 114 156 $false 'light-start.png'; "
+            r"Assert-AboutLogoFace 118 106 158 $false 'light-end.png'; "
+            r"foreach ($bad in @(@(32,34,66,$false,'dark-in-light'), @(165,177,230,$false,'old-light-in-light'), @(99,105,148,$true,'light-in-dark'))) { "
+            r"  $threw = $false; "
+            r"  try { Assert-AboutLogoFace $bad[0] $bad[1] $bad[2] $bad[3] $bad[4] } catch { $threw = $true }; "
+            r"  if (!$threw) { throw ('Expected rejection for ' + $bad[4]) }; "
+            r"}; "
+            r"Write-Host 'PASS: about logo face luminance check'"
+        )
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS: about logo face luminance check', result.stdout)
+
 
 class WindowsRootHardeningTests(unittest.TestCase):
     def run_hardening(self, invalid_label=None, invalid_result=None):
