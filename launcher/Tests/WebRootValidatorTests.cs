@@ -59,6 +59,27 @@ namespace SimpleWamp.Tests
             Assert.Equal(WebRootValidationError.AncestorOfPackage, result.Error);
         }
 
+        [Theory]
+        [InlineData("", "root")]
+        [InlineData("{path}/settings", "root")]
+        [InlineData("{path}/custom", "custom")]
+        [InlineData("{path}/custom/missing/child", "custom")]
+        [InlineData("{path}/root", "root")]
+        public void BrowseStartsAtExistingRootOrClosestParent(string input, string expected)
+        {
+            var package = Path.Combine(Path.GetTempPath(), "SimpleWamp");
+            string root = Path.Combine(package, "root"), custom = Path.Combine(package, "custom");
+            Assert.Equal(Path.Combine(package, expected), WebRootValidator.InitialBrowseFolder(package, input,
+                candidate => candidate == package || candidate == root || candidate == custom));
+        }
+
+        [Fact]
+        public void MissingDefaultRootFallsBackToPackageNotShellTree()
+        {
+            var package = Path.Combine(Path.GetTempPath(), "SimpleWamp");
+            Assert.Equal(package, WebRootValidator.InitialBrowseFolder(package, null, candidate => candidate == package));
+        }
+
         [Fact]
         public void PosixRootAncestorIsInvalid()
         {

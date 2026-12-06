@@ -439,7 +439,7 @@ namespace SimpleWamp.App.Ui
             using (var picker = new FolderBrowserDialog
             {
                 Description = text.Get("DocumentRoot"),
-                SelectedPath = Configuration.ResolveRoot(folder, rootBox.Value)
+                SelectedPath = WebRootValidator.InitialBrowseFolder(folder, rootBox.Value, System.IO.Directory.Exists)
             })
             {
                 if (picker.ShowDialog(FindForm()) == DialogResult.OK)

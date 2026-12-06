@@ -101,6 +101,33 @@ namespace SimpleWamp.Core
             return new WebRootValidationResult(WebRootValidationError.None, cand);
         }
 
+        public static string InitialBrowseFolder(string packageFolder, string rootInput, Func<string, bool> exists)
+        {
+            var package = Path.GetFullPath(packageFolder);
+            string candidate = null;
+            var validation = Validate(package, rootInput);
+            if (validation.IsValid && validation.ResolvedPath.IndexOfAny(new[] { '*', '?', '<', '>', '|', '"' }) < 0)
+                candidate = NearestExisting(validation.ResolvedPath);
+            return candidate ?? NearestExisting(Path.Combine(package, "root")) ?? package;
+
+            string NearestExisting(string path)
+            {
+                try
+                {
+                    var current = Path.GetFullPath(path);
+                    while (!string.IsNullOrEmpty(current))
+                    {
+                        if (exists(current)) return current;
+                        current = Path.GetDirectoryName(current);
+                    }
+                }
+                catch (ArgumentException) { }
+                catch (NotSupportedException) { }
+                catch (PathTooLongException) { }
+                return null;
+            }
+        }
+
         public static bool SanitizeForStartup(string packageFolder, LauncherSettings settings, out string invalidRoot, out WebRootValidationResult failure)
         {
             invalidRoot = null;
