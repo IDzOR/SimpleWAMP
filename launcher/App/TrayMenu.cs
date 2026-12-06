@@ -39,7 +39,7 @@ namespace SimpleWamp.App
                 TrayStatus.Map(ServerStatus.Running, ServerStatus.Starting, false, false) != TrayState.Transition ||
                 TrayStatus.Map(ServerStatus.Stopping, ServerStatus.Running, false, false) != TrayState.Transition ||
                 TrayStatus.Map(ServerStatus.Restarting, ServerStatus.Running, false, false) != TrayState.Transition ||
-                TrayStatus.Map(ServerStatus.Running, ServerStatus.Unresponsive, false, false) != TrayState.Transition)
+                TrayStatus.Map(ServerStatus.Running, ServerStatus.Unresponsive, false, false) != TrayState.Partial)
                 throw new InvalidDataException("Incorrect tray icon state mapping.");
             using (BrandIcons.CreateMultiSizeAppIcon()) { }
             foreach (TrayState state in Enum.GetValues(typeof(TrayState)))
