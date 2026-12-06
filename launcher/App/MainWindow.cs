@@ -84,6 +84,10 @@ namespace SimpleWamp.App
             SuspendLayout();
             Icon = appIcon;
             Text = "SimpleWAMP";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            MinimizeBox = true;
+            SizeGripStyle = SizeGripStyle.Hide;
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = Preview ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
             if (Preview)
@@ -178,7 +182,7 @@ namespace SimpleWamp.App
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
             view.SettingsApplyRequested += RequestApplySettings;
             view.NoticeDismissed += () => view.HideNotice();
-            view.NoticeVisibilityChanged += OnNoticeVisibilityChanged;
+            view.NoticeVisibilityChanged += _ => OnNoticeVisibilityChanged();
             view.PageChanged += _ => CheckAndLogTextOverflows();
             Controls.Add(view);
             view.ShowPage(page);
@@ -269,39 +273,23 @@ namespace SimpleWamp.App
 
         private void ApplyWindowScale(int windowDpi, NativeRect? suggestedRect)
         {
-            double nextScale = UiScale.Resolve(windowDpi, testDpiOverride, previewScale);
-            bool changed = Math.Abs(nextScale - currentScale) > 0.001;
-            currentScale = nextScale;
-
+            currentScale = UiScale.Resolve(windowDpi, testDpiOverride, previewScale);
             int effectiveFrameDpi = windowDpi > 0 ? windowDpi : 96;
             MeasureFrameForDpi(effectiveFrameDpi, out int frameW, out int frameH);
             int logicalH = view != null ? view.RequiredLogicalHeight : LauncherView.LogicalHeight;
             UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, logicalH,
                 effectiveFrameDpi, testDpiOverride, previewScale, frameW, frameH,
-                out int targetClientW, out int targetClientH, out int targetMinW, out int targetMinH);
+                out int targetClientW, out int targetClientH, out int targetWindowW, out int targetWindowH);
 
-            var targetClient = new Size(targetClientW, targetClientH);
-            var targetMin = new Size(targetMinW, targetMinH);
-
-            // Clear MinimumSize before resizing so 150% -> 100% moves are not blocked by the old larger minimum.
-            if (MinimumSize != Size.Empty && MinimumSize != targetMin) MinimumSize = Size.Empty;
+            // Use Windows' DPI-change position, never a suggested size inconsistent with the fixed client size.
             if (suggestedRect.HasValue)
             {
-                var s = suggestedRect.Value;
-                UiScale.ComputeDpiChangedBounds(s.Left, s.Top, s.Right - s.Left, s.Bottom - s.Top,
-                    targetMinW, targetMinH, out int x, out int y, out int w, out int h);
-                SetWindowPos(Handle, IntPtr.Zero, x, y, w, h, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
-                if (UiScale.NeedsClientCorrection(ClientSize.Width, ClientSize.Height, targetClientW, targetClientH, 1,
-                    out int corrW, out int corrH))
-                {
-                    ClientSize = new Size(corrW, corrH);
-                }
+                var suggested = suggestedRect.Value;
+                SetWindowPos(Handle, IntPtr.Zero, suggested.Left, suggested.Top, targetWindowW, targetWindowH,
+                    0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
             }
-            else if (changed || ClientSize.Width < targetClient.Width || ClientSize.Height < targetClient.Height || !Visible)
-            {
-                if (ClientSize != targetClient) ClientSize = targetClient;
-            }
-            if (MinimumSize != targetMin) MinimumSize = targetMin;
+            if (UiScale.NeedsClientCorrection(ClientSize.Width, ClientSize.Height, targetClientW, targetClientH, 0,
+                out int width, out int height)) ClientSize = new Size(width, height);
             if (view != null)
             {
                 view.Bounds = new Rectangle(Point.Empty, ClientSize);
@@ -310,31 +298,9 @@ namespace SimpleWamp.App
             }
         }
 
-        private void OnNoticeVisibilityChanged(bool visible)
+        private void OnNoticeVisibilityChanged()
         {
-            if (Preview || !IsHandleCreated) return;
-            int dpi = QueryWindowDpi(Handle);
-            MeasureFrameForDpi(dpi, out int frameW, out int frameH);
-            int logicalH = view != null ? view.RequiredLogicalHeight : LauncherView.LogicalHeight;
-            UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, logicalH,
-                dpi, testDpiOverride, previewScale, frameW, frameH,
-                out int targetClientW, out int targetClientH, out int targetMinW, out int targetMinH);
-            var targetMin = new Size(targetMinW, targetMinH);
-            if (MinimumSize != Size.Empty && MinimumSize != targetMin) MinimumSize = Size.Empty;
-            int noticeDelta = Px(LauncherView.NoticeBarLogicalHeight);
-            int desiredH = visible
-                ? Math.Max(targetClientH, ClientSize.Height + noticeDelta)
-                : Math.Max(targetClientH, ClientSize.Height - noticeDelta);
-            int desiredW = Math.Max(targetClientW, ClientSize.Width);
-            if (ClientSize.Width != desiredW || ClientSize.Height != desiredH)
-                ClientSize = new Size(desiredW, desiredH);
-            if (MinimumSize != targetMin) MinimumSize = targetMin;
-            if (view != null)
-            {
-                view.Bounds = new Rectangle(Point.Empty, ClientSize);
-                view.LayoutAll();
-                CheckAndLogTextOverflows();
-            }
+            if (!Preview && IsHandleCreated) ApplyWindowScale(QueryWindowDpi(Handle), null);
         }
 
         private void MeasureFrameForDpi(int dpi, out int frameW, out int frameH)

@@ -37,6 +37,7 @@ public static class RealLauncherWindow
         return GetComboBoxInfo(combo, ref info) ? info.List : IntPtr.Zero;
     }
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
@@ -529,8 +530,13 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
     }
     $scale = $TestDpi / 100.0
     $expectedH = [int][Math]::Round((302 + $ExtraLogicalHeight) * $scale)
-    if ([Math]::Abs($client.Bottom - $expectedH) -gt 24) {
-        throw "Client height $($client.Bottom) did not match expected scaled height $expectedH for test DPI $TestDpi (extra=$ExtraLogicalHeight)"
+    $expectedW = [int][Math]::Round(520 * $scale)
+    if ($client.Right -ne $expectedW -or $client.Bottom -ne $expectedH) {
+        throw "Expected fixed client ${expectedW}x${expectedH}, got $($client.Right)x$($client.Bottom) for test DPI $TestDpi"
+    }
+    $style = [RealLauncherWindow]::GetWindowLong($Hwnd, -16) # GWL_STYLE
+    if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {
+        throw 'Expected no WS_THICKFRAME or WS_MAXIMIZEBOX, and WS_MINIMIZEBOX set'
     }
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
