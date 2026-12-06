@@ -9,30 +9,32 @@ namespace SimpleWamp.Core
     // D-R3-13: Reads component versions from the actual installed files first; BUILD-INFO.txt is fallback only.
     public static class ComponentVersions
     {
-        private static readonly Regex VersionToken = new Regex(@"\A\d+\.\d+(?:\.\d+)?[0-9A-Za-z._+-]*\z", RegexOptions.CultureInvariant);
+        private static readonly Regex StrictReleaseVersion = new Regex(@"\A(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?\z", RegexOptions.CultureInvariant);
+        private static readonly Regex FourPartTrailingZero = new Regex(@"\A(\d+\.\d+\.\d+)\.0\z", RegexOptions.CultureInvariant);
         private static readonly Regex PhpVersionConst = new Regex(@"VERSION\s*=\s*['""]([^'""]+)['""]", RegexOptions.CultureInvariant);
         private static readonly Regex JsonVersion = new Regex(@"""version""\s*:\s*""([^""]+)""", RegexOptions.CultureInvariant);
 
         public static IReadOnlyList<KeyValuePair<string, string>> Read(string folder, Func<string, string> readBinaryVersion)
         {
             var fallback = ReadBuildInfo(folder, out string fallbackVc);
-            string Binary(string relative)
+            string Binary(string relative, bool trimFourthZero)
             {
                 if (readBinaryVersion == null) return null;
                 var path = Path.Combine(folder, relative);
                 if (!File.Exists(path)) return null;
-                try { return Normalize(readBinaryVersion(path)); }
+                try { return NormalizeVersion(readBinaryVersion(path), trimFourthZero); }
                 catch { return null; }
             }
 
-            string Fallback(string key) => fallback.TryGetValue(key, out string v) ? v : null;
+            string Fallback(string key, bool trimFourthZero) =>
+                fallback.TryGetValue(key, out string v) ? NormalizeVersion(v, trimFourthZero) : null;
 
-            var apache = Binary(Path.Combine("apache2", "bin", "httpd.exe")) ?? Fallback("apache");
-            var php = Binary(Path.Combine("php", "php.exe")) ?? Fallback("php");
-            var mariadb = Binary(Path.Combine("mysql", "bin", "mariadbd.exe")) ?? Fallback("mariadb");
-            var pma = ReadPhpMyAdminVersion(folder) ?? Fallback("pma");
-            var vc = Binary(Path.Combine("apache2", "bin", "vcruntime140.dll"))
-                ?? Binary(Path.Combine("php", "vcruntime140.dll"))
+            var apache = Binary(Path.Combine("apache2", "bin", "httpd.exe"), true) ?? Fallback("apache", true);
+            var php = Binary(Path.Combine("php", "php.exe"), true) ?? Fallback("php", true);
+            var mariadb = Binary(Path.Combine("mysql", "bin", "mariadbd.exe"), true) ?? Fallback("mariadb", true);
+            var pma = ReadPhpMyAdminVersion(folder) ?? Fallback("pma", false);
+            var vc = Binary(Path.Combine("apache2", "bin", "vcruntime140.dll"), false)
+                ?? Binary(Path.Combine("php", "vcruntime140.dll"), false)
                 ?? fallbackVc;
 
             return new[]
@@ -51,15 +53,20 @@ namespace SimpleWamp.Core
             if (!Directory.Exists(pmaDir)) return null;
 
             // 1. RELEASE-DATE-<version> file shipped in phpMyAdmin releases.
+            // If multiple remain after an overwrite-extract, pick the highest valid semver; ignore sidecars like .txt/.bak.
             const string prefix = "RELEASE-DATE-";
             try
             {
-                var release = Directory.EnumerateFiles(pmaDir, prefix + "*")
-                    .Select(Path.GetFileName)
-                    .Where(name => name != null && name.StartsWith(prefix, StringComparison.Ordinal))
-                    .Select(name => name.Substring(prefix.Length).Trim())
-                    .FirstOrDefault(v => VersionToken.IsMatch(v));
-                if (release != null) return release;
+                string best = null;
+                foreach (var file in Directory.EnumerateFiles(pmaDir, prefix + "*"))
+                {
+                    var name = Path.GetFileName(file);
+                    if (name == null || !name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    var candidate = name.Substring(prefix.Length).Trim();
+                    if (!StrictReleaseVersion.IsMatch(candidate)) continue;
+                    if (best == null || CompareVersions(candidate, best) > 0) best = candidate;
+                }
+                if (best != null) return best;
             }
             catch (Exception e) when (Configuration.IsIoError(e)) { }
 
@@ -124,6 +131,48 @@ namespace SimpleWamp.Core
             if (string.IsNullOrWhiteSpace(raw)) return null;
             var cleaned = raw.Trim().Replace(", ", ".").Replace(',', '.');
             return cleaned.Length == 0 ? null : cleaned;
+        }
+
+        public static string NormalizeVersion(string raw, bool trimTrailingZeroFourthPart)
+        {
+            var cleaned = Normalize(raw);
+            if (cleaned == null || !trimTrailingZeroFourthPart) return cleaned;
+            var m = FourPartTrailingZero.Match(cleaned);
+            return m.Success ? m.Groups[1].Value : cleaned;
+        }
+
+        public static int CompareVersions(string left, string right)
+        {
+            var ml = StrictReleaseVersion.Match(left ?? string.Empty);
+            var mr = StrictReleaseVersion.Match(right ?? string.Empty);
+            if (!ml.Success && !mr.Success) return string.CompareOrdinal(left, right);
+            if (!ml.Success) return -1;
+            if (!mr.Success) return 1;
+
+            for (int i = 1; i <= 3; i++)
+            {
+                int a = int.Parse(ml.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
+                int b = int.Parse(mr.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (a != b) return a.CompareTo(b);
+            }
+
+            string preL = ml.Groups[4].Value;
+            string preR = mr.Groups[4].Value;
+            if (preL.Length == 0 && preR.Length == 0) return 0;
+            if (preL.Length == 0) return 1;  // Final release > pre-release
+            if (preR.Length == 0) return -1;
+
+            var segL = preL.Split('.');
+            var segR = preR.Split('.');
+            int len = Math.Min(segL.Length, segR.Length);
+            for (int i = 0; i < len; i++)
+            {
+                bool numL = int.TryParse(segL[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int nl);
+                bool numR = int.TryParse(segR[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int nr);
+                int cmp = (numL && numR) ? nl.CompareTo(nr) : string.Compare(segL[i], segR[i], StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp;
+            }
+            return segL.Length.CompareTo(segR.Length);
         }
     }
 }

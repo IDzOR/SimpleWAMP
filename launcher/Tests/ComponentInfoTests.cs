@@ -94,5 +94,57 @@ namespace SimpleWamp.Tests
             pkg.Write("phpmyadmin/index.php", "<?php");
             Assert.Empty(PackageValidator.Check(pkg.Folder));
         }
+
+        [Fact]
+        public void MultiplePhpMyAdminReleaseDateFilesPickHighestByNumericVersion()
+        {
+            using var pkg = new TempPackage();
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.2", "old");
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.10", "new");
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.9", "mid");
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.10-rc1", "rc");
+
+            Assert.Equal("5.2.10", ComponentVersions.ReadPhpMyAdminVersion(pkg.Folder));
+        }
+
+        [Fact]
+        public void ReleaseDateSidecarFilesAreIgnoredInFavorOfRealVersion()
+        {
+            using var pkg = new TempPackage();
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.1.txt", "sidecar");
+            pkg.Write("phpmyadmin/RELEASE-DATE-9.9.9.bak", "backup");
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.3 (copy)", "copy");
+            pkg.Write("phpmyadmin/libraries/classes/Version.php", "<?php class Version { public const VERSION = '5.2.4'; }");
+
+            Assert.Equal("5.2.4", ComponentVersions.ReadPhpMyAdminVersion(pkg.Folder));
+
+            pkg.Write("phpmyadmin/RELEASE-DATE-5.2.5", "real");
+            Assert.Equal("5.2.5", ComponentVersions.ReadPhpMyAdminVersion(pkg.Folder));
+        }
+
+        [Fact]
+        public void TrimsTrailingZeroFourthPartForServerComponentsButKeepsNonZeroAndVcRuntime()
+        {
+            using var pkg = new TempPackage();
+            pkg.Write("apache2/bin/httpd.exe", "bin");
+            pkg.Write("php/php.exe", "bin");
+            pkg.Write("mysql/bin/mariadbd.exe", "bin");
+            pkg.Write("apache2/bin/vcruntime140.dll", "bin");
+
+            var pe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [pkg.PathFor("apache2/bin/httpd.exe")] = "2.4.71.0",
+                [pkg.PathFor("php/php.exe")] = "8.4.28.2",
+                [pkg.PathFor("mysql/bin/mariadbd.exe")] = "11.4.14.0",
+                [pkg.PathFor("apache2/bin/vcruntime140.dll")] = "14.52.37029.0"
+            };
+            var result = ComponentVersions.Read(pkg.Folder, p => pe.TryGetValue(p, out var v) ? v : null)
+                .ToDictionary(k => k.Key, v => v.Value);
+
+            Assert.Equal("2.4.71", result["Apache"]);
+            Assert.Equal("8.4.28.2", result["PHP"]);
+            Assert.Equal("11.4.14", result["MariaDB"]);
+            Assert.Equal("14.52.37029.0", result["VC++ runtime"]);
+        }
     }
 }
