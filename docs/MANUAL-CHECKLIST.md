@@ -69,7 +69,7 @@ Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše b�
    $listener8085.Start()
    ```
 
-   Pokud Apache už běží na `8085` nebo příkaz vypíše, že je port obsazený, vyberte jiný volný port (např. `8086`) a používejte stejné číslo v příkazu i v Nastavení. Zadejte `8085` do pole **Port Apache** a stiskněte **Enter**. Stavový řádek musí ukázat **červenou chybu konfliktu** (nikdy zelené „Použito“!) a na Přehledu se ukáže jantarová karta.
+   Pokud Apache už běží na `8085` nebo příkaz vypíše, že je port obsazený, vyberte jiný volný port (např. `8086`) a používejte stejné číslo v příkazu i v Nastavení. Zadejte `8085` do pole **Port Apache** a stiskněte **Enter**. Zpráva vpravo dole musí ukázat **červenou chybu konfliktu** (nikdy zelené „Použito“!), ikona Apache dole v levé liště zčervená a na Přehledu se ukáže jantarová karta.
 5. V PowerShellu uvolněte zkušební port příkazem `$listener8085.Stop()`. Do pole **Port Apache** zadejte původní číslo (obvykle `8080`) a stiskněte Enter. Na Přehledu spusťte servery, které ještě neběží. Jantarová karta i tečka na ikoně Nastavení musí zmizet a **Otevřít localhost** musí fungovat.
 
 ---
@@ -82,7 +82,7 @@ Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše b�
    1. **Čerstvý start (světlý motiv):** spusťte `SimpleWAMP.exe`, počkejte na oba servery a vyfoťte **Přehled**, **Nastavení** a **O programu** (např. `prehled-light-150.png`, `nastaveni-light-150.png`, `o-programu-light-150.png`).
    2. **Přepnutí na Tmavý bez restartu:** v Nastavení zvolte **Motiv → Tmavý** (okamžitá změna včetně barvy titulku okna) a zkontrolujte všechny tři stránky.
    3. **Čerstvý start (tmavý motiv):** ukončete a znovu spusťte `SimpleWAMP.exe`; vyfoťte **Přehled** a **Nastavení** (např. `nastaveni-dark-150.png`). Poté přepněte zpět na **Světlý** a ukončete.
-4. Na každém snímku zkontrolujte: žádné čtvercové podložky jiné barvy v rozích polí, seznamů a tlačítka **Procházet…** v Nastavení, žádný prázdný řádek, žádný uříznutý text (zvlášť „Jazyk“ / „Language“, „Motiv“ / „Theme“, všechny 4 přepínače, „Procházet…“, stavový řádek **Použito**), čitelnost v tmavém motivu a ostrost malé ikony v oznamovací oblasti při 150 % a 200 % (přiložte např. `tray-150.png`, `tray-200.png`).
+4. Na každém snímku zkontrolujte: žádné čtvercové podložky jiné barvy v rozích polí, seznamů a tlačítka **Procházet…** v Nastavení, žádný prázdný řádek, žádný uříznutý text (zvlášť „Jazyk“ / „Language“, „Motiv“ / „Theme“, všechny 4 přepínače, „Procházet…“, zpráva **Použito** vpravo dole), čitelnost v tmavém motivu a ostrost malé ikony v oznamovací oblasti při 150 % a 200 % (přiložte např. `tray-150.png`, `tray-200.png`).
 5. **Jazyk a systémový motiv:** Po kroku 3.3 znovu spusťte SimpleWAMP. V **Nastavení → Vzhled** přepněte **Jazyk** na **English** (okamžitě se přeloží celé okno včetně lišty i menu traye; ověřte, že „Language“ a „Theme“ jsou celé), pak zpět na **Čeština**. Nastavte **Motiv → Podle systému** a bez ukončení SimpleWAMP přepněte režim aplikací ve Windows (**Nastavení Windows → Přizpůsobení → Barvy**). Okno i titulek musí změnit barvu. Pak vraťte svůj původní režim Windows.
 6. **Přesun mezi monitory (máte-li dva monitory s různým měřítkem, jinak N/A):** Přetáhněte běžící okno SimpleWAMP z monitoru se 100 % na monitor se 150 % nebo 200 % a zpět. Okno se musí samo přepočítat, nic nesmí být uříznuté (ověřte dolní řádek **Nastavení** i dlaždice na **Přehledu**) a v `logs\simplewamp.log` se objeví záznam `DPI changed: ... client=WxH`.
 
@@ -116,7 +116,7 @@ Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše b�
    Get-Content -LiteralPath "$main\mysql\data\mysql_error.log" -Tail 30
    ```
 
-5. **R3c – průhledné pozadí ikon:** V **Nastavení Windows → Přizpůsobení → Barvy** vyzkoušejte světlý i tmavý režim Windows (při vlastním nastavení změňte režim Windows i aplikací, aby se změnil také hlavní panel a Průzkumník). V SimpleWAMP použijte **Motiv → Podle systému**. V obou režimech se podívejte na `SimpleWAMP.exe` v **Průzkumníku** (malé i velké ikony), na ikonu **vlevo v titulku okna**, na hlavní panel a na ikonu **v oznamovací oblasti u hodin** (případně pod šipkou `^`). Kolem pruhů nebo loga musí prosvítat příslušné pozadí, bez černého či jiného barevného čtverce. Po kontrole vraťte původní režim a motiv.
+5. **R3d – průhledné pozadí ikon (a cache ikon Windows):** Pozadí ikony `SimpleWAMP.exe`, ikony v titulku okna, na hlavním panelu i v oznamovací oblasti je **průhledné** (kolem pruhů ani loga nesmí být černý či jiný barevný čtverec). Od velikosti zhruba **40 px výš** (střední a velké ikony v Průzkumníku, hlavní panel při 150 %+, Alt+Tab) zobrazuje `SimpleWAMP.exe` logo SimpleWAMP s **tmavě modrými deskami** uvnitř barevných rámů — tyto tmavě modré desky jsou součástí samotného loga, nikoli pozadí (menší velikosti ≤ 32 px zobrazují tři barevné pruhy). Windows si ikony ukládá do mezipaměti (icon cache), takže po aktualizaci může ukazovat starou ikonu: testujte rozbalením do **nové složky** (nebo přejmenováním `SimpleWAMP.exe`) a případně spusťte `ie4uinit.exe -show`; pokud by stará ikona přetrvávala, smažte cache ikon (`%LocalAppData%\IconCache.db`) a restartujte Průzkumník (Explorer). V **Nastavení Windows → Přizpůsobení → Barvy** vyzkoušejte světlý i tmavý režim Windows (při vlastním nastavení změňte režim Windows i aplikací, aby se změnil také hlavní panel a Průzkumník), v SimpleWAMP použijte **Motiv → Podle systému** a v obou režimech zkontrolujte `SimpleWAMP.exe` v **Průzkumníku** (malé, střední i velké ikony), ikonu **vlevo v titulku okna**, hlavní panel i ikonu **u hodin** (případně pod šipkou `^`). Po kontrole vraťte původní režim a motiv.
 6. **R3c – levý okraj nabídek:** Ve světlém i tmavém motivu otevřete na **Přehledu** nabídku **Logy** a pak pravým tlačítkem nabídku ikony u hodin. Odsuňte ukazatel z položek a porovnejte svislý proužek vlevo (místo pro ikony) s pozadím položek: musí mít stejnou barvu. Najeďte na několik položek: zvýraznění i text musí zůstat čitelné.
 
 ---
@@ -205,7 +205,7 @@ Okno SimpleWAMP nemá spodní stavovou lištu ani souhrnný štítek („Vše b�
 | 4.2 Křížek do traye, Zobrazit, dvojklik a druhé spuštění (stejné PID) | | |
 | 4.3 Minimalizovaný start, čisté Ukončit bez „ghost“ ikony, vypnutí křížkem | | |
 | 4.4 Odhlášení / vypnutí Windows s běžícími servery | | |
-| 4.5 R3c – průhledné pozadí ikon v Průzkumníku, titulku, na hlavním panelu a u hodin ve světlém i tmavém režimu | | |
+| 4.5 R3d – průhledné pozadí ikon v Průzkumníku, titulku, na hlavním panelu a u hodin (od ~40 px tmavě modré desky = součást loga; test v nové složce / cache ikon) | | |
 | 4.6 R3c – levý proužek nabídky Logy i nabídky u hodin má barvu položek v obou motivech | | |
 | 5.1 R3c – neplatný či duplicitní port: po opuštění pole návrat uložené hodnoty a krátká zpráva | | |
 | 5.2 R3c – neplatná cesta: po opuštění pole návrat uložené hodnoty a krátká zpráva | | |
