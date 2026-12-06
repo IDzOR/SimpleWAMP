@@ -31,7 +31,7 @@ from peimports import closure, imports  # noqa: E402
 PHP_BRANCH = '8.4'
 MARIADB_BRANCH = '11.4'
 APACHE_VS = 'VS18'
-ROOT_PASSWORD = 'usbw'          # USBWebserver default, documented in its manual
+ROOT_PASSWORD = 'simplew'       # Published default for freshly initialized local development data
 TIMEZONE = 'Europe/Prague'
 
 # Same set USBWebserver 8.6 enabled, translated to PHP 8 names

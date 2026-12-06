@@ -28,7 +28,7 @@ namespace SimpleWamp.App
                     return RenderScreenshots(folder, args[1]);
 
                 // The default is the published password of the local development package.
-                string password = "usbw";
+                string password = "simplew";
                 if (headless)
                 {
                     if (args[0] != "--selftest" || (args.Length != 1 && (args.Length != 3 || args[1] != "--root-password")))

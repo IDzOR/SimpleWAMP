@@ -3,7 +3,7 @@
 
 What it proves (without Windows):
   * the bundled MariaDB data directory starts (Linux build of the same version)
-    and accepts root/usbw over TCP 127.0.0.1
+    and accepts root/simplew over TCP 127.0.0.1
   * phpMyAdmin with the shipped config.inc.php logs in via cookie auth and
     lists databases (host PHP 8.x, mysqli.default_port like usbwebserver.exe sets it)
   * root/index.php renders without PHP errors
@@ -114,12 +114,15 @@ try:
          f'--pid-file={tmp}/m.pid', f'--log-error={tmp}/m.err', f'--tmpdir={tmp}', *build.DB_INIT_OPTS]))
     check('MariaDB starts on packaged datadir', wait_port(dbport), f'port {dbport}')
     r = subprocess.run([os.path.join(linux, 'bin/mariadb'), '--no-defaults', '-h127.0.0.1', f'-P{dbport}',
-                        '-uroot', '-pusbw', '-N', '-B', '-e', 'SELECT CURRENT_USER(), @@version'],
+                        '-uroot', '-psimplew', '-N', '-B', '-e', 'SELECT CURRENT_USER(), @@version'],
                        capture_output=True, text=True)
-    check('root/usbw login over TCP', r.returncode == 0, (r.stdout or r.stderr).strip())
+    check('root/simplew login over TCP', r.returncode == 0, (r.stdout or r.stderr).strip())
     r = subprocess.run([os.path.join(linux, 'bin/mariadb'), '--no-defaults', '-h127.0.0.1', f'-P{dbport}',
                         '-uroot', '-pwrong', '-e', 'SELECT 1'], capture_output=True, text=True)
-    check('wrong password rejected', r.returncode != 0)
+    check('wrong password rejected (access denied)', r.returncode != 0 and 'ERROR 1045' in r.stderr)
+    r = subprocess.run([os.path.join(linux, 'bin/mariadb'), '--no-defaults', '-h127.0.0.1', f'-P{dbport}',
+                        '-uroot', '--skip-password', '-e', 'SELECT 1'], capture_output=True, text=True)
+    check('empty password rejected (access denied)', r.returncode != 0 and 'ERROR 1045' in r.stderr)
 
     # ------------------------------------------------------- phpMyAdmin
     pma = os.path.join(tmp, 'phpmyadmin')
@@ -135,11 +138,11 @@ try:
     page = op.open(base + 'index.php').read().decode()
     m = re.search(r'name="token" value="([^"]+)"', page)
     check('phpMyAdmin login page', bool(m) and 'pma_username' in page)
-    body = urllib.parse.urlencode({'pma_username': 'root', 'pma_password': 'usbw', 'server': '1',
+    body = urllib.parse.urlencode({'pma_username': 'root', 'pma_password': 'simplew', 'server': '1',
                                    'token': html.unescape(m.group(1)) if m else '', 'route': '/'}).encode()
     page = op.open(base + 'index.php?route=/', body).read().decode()
     logged = 'logout' in page.lower() and 'pma_username' not in page
-    check('phpMyAdmin cookie login root/usbw', logged)
+    check('phpMyAdmin cookie login root/simplew', logged)
     page = op.open(base + 'index.php?route=/server/databases').read().decode()
     check('phpMyAdmin server info', '11.4' in page or 'MariaDB' in page or 'information_schema' in page)
 

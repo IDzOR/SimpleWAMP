@@ -19,6 +19,14 @@ build = import_module('build')
 
 
 class BuildModeTests(unittest.TestCase):
+    def test_default_db_password_is_documented_and_pma_asks_for_it(self):
+        self.assertEqual('simplew', build.ROOT_PASSWORD)
+        templates = ROOT / 'build/templates'
+        self.assertIn('root / simplew', (templates / 'config.inc.php').read_text(encoding='utf-8'))
+        self.assertIn("['auth_type'] = 'cookie'", (templates / 'config.inc.php').read_text(encoding='utf-8'))
+        self.assertIn('heslo simplew', (templates / 'README-package.txt').read_text(encoding='utf-8'))
+        self.assertIn('initial password: simplew', (templates / 'new/README-package.txt').read_text(encoding='utf-8'))
+
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')
     def test_pma_picks_up_saved_db_port_without_restarting_php(self):
         with tempfile.TemporaryDirectory() as work:

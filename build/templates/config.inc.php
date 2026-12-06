@@ -1,7 +1,7 @@
 <?php
 /**
  * phpMyAdmin configuration for USBWebserver (modern build).
- * Login: root / usbw  (change it in phpMyAdmin > User accounts)
+ * Login: root / simplew  (change it in phpMyAdmin > User accounts)
  */
 declare(strict_types=1);
 

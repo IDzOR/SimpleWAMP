@@ -134,7 +134,7 @@ function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
         '--connect-timeout=5', '--batch')
     # Inspect only plugin names under auth_or, never JSON containing password hashes.
     $sql = "SELECT QUOTE(User),QUOTE(Host),JSON_UNQUOTE(JSON_EXTRACT(Priv,'$.plugin')),IFNULL(JSON_EXTRACT(Priv,'$.auth_or[*].plugin'),'none') AS alternative_plugins FROM mysql.global_priv; SHOW DATABASES;"
-    $inventory = & $client @dbArgs '--password=usbw' "--execute=$sql" 2>&1
+    $inventory = & $client @dbArgs '--password=simplew' "--execute=$sql" 2>&1
     $inventoryExit = $LASTEXITCODE
     if ($inventoryExit -eq 0) {
         $inventory | Write-Host
@@ -164,7 +164,7 @@ function Invoke-DatabaseDiagnostic([string] $Folder, [int] $Port) {
     if ($inventoryExit -ne 0 -or !$allRejected) { throw 'Packaged MariaDB authentication diagnostic failed' }
 }
 
-function Run-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw') {
+function Run-SelfTest([string] $Folder, [string] $Run, $RootPassword = $null) {
     $out = Join-Path $Folder "logs/selftest-$Run-stdout.log"
     $err = Join-Path $Folder "logs/selftest-$Run-stderr.log"
     $proc = Start-Process -FilePath (Join-Path $Folder 'SimpleWAMP.exe') -ArgumentList '--selftest' `
@@ -180,7 +180,7 @@ function Run-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 
     return @{ Code = $proc.ExitCode; Out = $stdout; Error = $stderr }
 }
 
-function Invoke-SelfTest([string] $Folder, [string] $Run, [string] $RootPassword = 'usbw', [int] $ExpectedExit = 0) {
+function Invoke-SelfTest([string] $Folder, [string] $Run, $RootPassword = $null, [int] $ExpectedExit = 0) {
     $result = Run-SelfTest $Folder $Run $RootPassword
     if ($result.Code -ne $ExpectedExit) { throw "Self-test $Run returned $($result.Code); expected $ExpectedExit" }
     if ($ExpectedExit -eq 0 -and !$result.Out.Contains('Self-test passed')) {

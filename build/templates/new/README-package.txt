@@ -2,7 +2,7 @@ SimpleWAMP – local development on Windows 10/11 x64
 
 1. Extract the complete package into a writable folder and run SimpleWAMP.exe.
 2. Open http://localhost:8080/ or http://localhost:8080/phpmyadmin/.
-3. Connect to MariaDB at 127.0.0.1:3307 as root (initial password: usbw).
+3. Connect to MariaDB at 127.0.0.1:3307 as root (initial password: simplew).
 
 Apache and MariaDB listen only on loopback by default. Change the initial
 password for any real data. This package is not intended for public hosting.

@@ -704,7 +704,7 @@ header('Content-Type: application/json');
 $out = ['default_port' => (string)ini_get('mysqli.default_port'), 'version' => null, 'error' => null];
 try {
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-    $db = mysqli_connect('127.0.0.1', 'root', 'usbw');
+    $db = mysqli_connect('127.0.0.1', 'root', 'simplew');
     $out['version'] = $db->query('SELECT VERSION()')->fetch_row()[0];
     $db->close();
 } catch (Throwable $e) { $out['error'] = $e->getMessage(); }

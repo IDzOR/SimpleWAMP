@@ -5,7 +5,7 @@ JAK TO SPUSTIT
 2. Spusťte usbwebserver.exe.
 3. Web:         http://localhost:8080/       (soubory do složky root\)
    phpMyAdmin:  http://localhost:8080/phpmyadmin/
-   MySQL:       127.0.0.1:3307, uživatel root, heslo usbw
+   MySQL:       127.0.0.1:3307, uživatel root, heslo simplew
 
 Porty a kořenový adresář se mění v usbwebserver.exe (Settings) nebo
 v settings\usbwebserver.ini.
@@ -35,4 +35,4 @@ PŘECHOD DAT ZE STARÉ VERZE
 --------------------------
 Data MySQL 5.6 nekopírujte (mysql\data není přenositelný). Ve staré
 verzi je exportujte přes phpMyAdmin (Export -> SQL) a v nové importujte.
-Pro větší databáze: mysql\bin\mariadb.exe -h127.0.0.1 -P3307 -uroot -pusbw < dump.sql
+Pro větší databáze: mysql\bin\mariadb.exe -h127.0.0.1 -P3307 -uroot -psimplew < dump.sql

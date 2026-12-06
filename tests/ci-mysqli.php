@@ -24,7 +24,7 @@ try {
         throw new RuntimeException('Missing or invalid CI DB port');
     }
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-    $connection = mysqli_connect('127.0.0.1', 'root', 'usbw', '', $port);
+    $connection = mysqli_connect('127.0.0.1', 'root', 'simplew', '', $port);
     $query = mysqli_query($connection, 'SELECT VERSION()');
     $result['db_version'] = mysqli_fetch_row($query)[0];
     mysqli_free_result($query);

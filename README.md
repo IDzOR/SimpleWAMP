@@ -5,7 +5,7 @@ Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apach
 ## Spuštění na Windows
 
 1. Rozbalte celý ZIP do zapisovatelné složky a spusťte `SimpleWAMP.exe`.
-2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `usbw`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
+2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `simplew`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
 3. V části **Přehled** (levá ikonová lišta) spouštějte a zastavujte servery samostatně. Zelená pilulka znamená běžící server, jantarová přechod, neodpovídající proces nebo obsazený port (s tlačítkem **Změnit port** přímo v kartě) a šedá zastavený server. Odtud otevřete také localhost, phpMyAdmin, kořenovou složku webu a **Logy**. K dispozici je i ruční restart běžícího Apache. Log větší než 10 MiB se před startem archivuje do `.1`.
 
 ### Nastavení
