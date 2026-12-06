@@ -21,6 +21,80 @@ namespace SimpleWamp.Core
         }
     }
 
+    public readonly struct BrandGradientStop
+    {
+        public float Offset { get; }
+        public int Rgb { get; }
+
+        public BrandGradientStop(float offset, int rgb)
+        {
+            Offset = offset < 0f ? 0f : (offset > 1f ? 1f : offset);
+            Rgb = rgb & 0xFFFFFF;
+        }
+    }
+
+    public sealed class BrandLinearGradient
+    {
+        public string Id { get; }
+        public float X1 { get; }
+        public float Y1 { get; }
+        public float X2 { get; }
+        public float Y2 { get; }
+        public IReadOnlyList<BrandGradientStop> Stops { get; }
+
+        public BrandLinearGradient(string id, float x1, float y1, float x2, float y2, IReadOnlyList<BrandGradientStop> stops)
+        {
+            if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Gradient id is required.", nameof(id));
+            if (stops == null || stops.Count == 0) throw new ArgumentException("Gradient requires at least one stop.", nameof(stops));
+            Id = id;
+            X1 = x1;
+            Y1 = y1;
+            X2 = x2;
+            Y2 = y2;
+            Stops = stops;
+        }
+
+        public int SampleRgb(float t)
+        {
+            if (t <= Stops[0].Offset) return Stops[0].Rgb;
+            int last = Stops.Count - 1;
+            if (t >= Stops[last].Offset) return Stops[last].Rgb;
+            for (int i = 0; i < last; i++)
+            {
+                var a = Stops[i];
+                var b = Stops[i + 1];
+                if (t <= b.Offset)
+                {
+                    float span = b.Offset - a.Offset;
+                    float f = span > 1e-6f ? (t - a.Offset) / span : 0f;
+                    int r = LerpByte((a.Rgb >> 16) & 0xFF, (b.Rgb >> 16) & 0xFF, f);
+                    int g = LerpByte((a.Rgb >> 8) & 0xFF, (b.Rgb >> 8) & 0xFF, f);
+                    int bl = LerpByte(a.Rgb & 0xFF, b.Rgb & 0xFF, f);
+                    return (r << 16) | (g << 8) | bl;
+                }
+            }
+            return Stops[last].Rgb;
+        }
+
+        // Samples objectBoundingBox linearGradient at (x, y) within shape bounds (minX, minY, width, height).
+        public int SampleAt(float x, float y, float minX, float minY, float width, float height)
+        {
+            float nx = width > 1e-6f ? (x - minX) / width : 0f;
+            float ny = height > 1e-6f ? (y - minY) / height : 0f;
+            float dx = X2 - X1;
+            float dy = Y2 - Y1;
+            float lenSq = dx * dx + dy * dy;
+            float t = lenSq > 1e-6f ? ((nx - X1) * dx + (ny - Y1) * dy) / lenSq : 0f;
+            return SampleRgb(t);
+        }
+
+        private static int LerpByte(int a, int b, float f)
+        {
+            int v = (int)Math.Round(a + (b - a) * f);
+            return v < 0 ? 0 : (v > 255 ? 255 : v);
+        }
+    }
+
     public sealed class BrandShape
     {
         public BrandShapeKind Kind { get; }
@@ -30,12 +104,13 @@ namespace SimpleWamp.Core
         public float Height { get; }
         public float Radius { get; }
         public int? FillRgb { get; }
+        public string FillGradientId { get; }
         public int? StrokeRgb { get; }
         public float StrokeWidth { get; }
         public IReadOnlyList<PathCommand> Commands { get; }
 
         public BrandShape(BrandShapeKind kind, float x, float y, float width, float height, float radius,
-            int? fillRgb, int? strokeRgb, float strokeWidth, IReadOnlyList<PathCommand> commands)
+            int? fillRgb, int? strokeRgb, float strokeWidth, IReadOnlyList<PathCommand> commands, string fillGradientId = null)
         {
             Kind = kind;
             X = x;
@@ -44,17 +119,18 @@ namespace SimpleWamp.Core
             Height = height;
             Radius = radius;
             FillRgb = fillRgb;
+            FillGradientId = fillGradientId;
             StrokeRgb = strokeRgb;
             StrokeWidth = strokeWidth;
             Commands = commands ?? Array.Empty<PathCommand>();
         }
     }
 
-    // Pure portable parser for the single pluggable 64x64 brand SVG (launcher/App/Artwork/app.svg).
-    // Replacing the logo requires editing ONLY app.svg (and running Artwork/generate.py for app.ico).
+    // Pure portable parser for SimpleWAMP brand SVGs (logo-big.svg 256x256 and tray 64x64 pixel-grid templates).
+    // Supports <defs>/<linearGradient> (objectBoundingBox), <rect>, <circle>, and <path d="..."> with zero external deps.
     public sealed class BrandArtwork
     {
-        public const float ViewBoxSize = 64f;
+        public const float DefaultViewBoxSize = 64f;
         public const int BadgeRingRgb = 0x1C3155;
         public const int BadgeRunningRgb = 0x38CE88;
         public const int BadgeStoppedRgb = 0xF56B75;
@@ -68,9 +144,19 @@ namespace SimpleWamp.Core
   <circle cx=""21"" cy=""41.5"" r=""2.5"" fill=""#234a84""/>
 </svg>";
 
+        public float ViewBoxSize { get; }
         public IReadOnlyList<BrandShape> Shapes { get; }
+        public IReadOnlyDictionary<string, BrandLinearGradient> Gradients { get; }
 
-        private BrandArtwork(IReadOnlyList<BrandShape> shapes) => Shapes = shapes;
+        private BrandArtwork(float viewBoxSize, IReadOnlyList<BrandShape> shapes, IReadOnlyDictionary<string, BrandLinearGradient> gradients)
+        {
+            ViewBoxSize = viewBoxSize;
+            Shapes = shapes;
+            Gradients = gradients;
+        }
+
+        public BrandLinearGradient GetGradient(string id) =>
+            !string.IsNullOrEmpty(id) && Gradients.TryGetValue(id, out var g) ? g : null;
 
         public BrandArtwork WithRecoloredFill(int fromRgb, int toRgb)
         {
@@ -79,9 +165,9 @@ namespace SimpleWamp.Core
             foreach (var s in Shapes)
             {
                 int? nextFill = s.FillRgb == fromRgb ? toRgb : s.FillRgb;
-                list.Add(new BrandShape(s.Kind, s.X, s.Y, s.Width, s.Height, s.Radius, nextFill, s.StrokeRgb, s.StrokeWidth, s.Commands));
+                list.Add(new BrandShape(s.Kind, s.X, s.Y, s.Width, s.Height, s.Radius, nextFill, s.StrokeRgb, s.StrokeWidth, s.Commands, s.FillGradientId));
             }
-            return new BrandArtwork(list);
+            return new BrandArtwork(ViewBoxSize, list, Gradients);
         }
 
         public static BrandArtwork Parse(string svgText)
@@ -91,16 +177,22 @@ namespace SimpleWamp.Core
             var root = doc.Root;
             if (root == null || root.Name.LocalName != "svg")
                 throw new FormatException("Brand artwork root must be <svg>.");
-            var viewBox = (string)root.Attribute("viewBox") ?? "0 0 64 64";
-            if (!string.Equals(viewBox.Trim(), "0 0 64 64", StringComparison.Ordinal))
-                throw new FormatException("Brand artwork viewBox must be '0 0 64 64'.");
 
+            float viewBoxSize = ParseSquareViewBox((string)root.Attribute("viewBox") ?? "0 0 64 64");
+            var gradients = new Dictionary<string, BrandLinearGradient>(StringComparer.Ordinal);
             var shapes = new List<BrandShape>();
+
             foreach (var el in root.Elements())
             {
                 string tag = el.Name.LocalName;
                 if (tag == "title" || tag == "desc") continue;
-                int? fill = ParseColor((string)el.Attribute("fill"));
+                if (tag == "defs")
+                {
+                    ParseDefs(el, gradients);
+                    continue;
+                }
+
+                ParseFill((string)el.Attribute("fill"), gradients, out int? fill, out string fillGradientId);
                 int? stroke = ParseColor((string)el.Attribute("stroke"));
                 float strokeWidth = ParseFloat((string)el.Attribute("stroke-width"), stroke.HasValue ? 1f : 0f);
 
@@ -111,19 +203,19 @@ namespace SimpleWamp.Core
                     float w = ParseFloat((string)el.Attribute("width"), 0f);
                     float h = ParseFloat((string)el.Attribute("height"), 0f);
                     float rx = ParseFloat((string)el.Attribute("rx"), 0f);
-                    shapes.Add(new BrandShape(BrandShapeKind.RoundRect, x, y, w, h, rx, fill, stroke, strokeWidth, null));
+                    shapes.Add(new BrandShape(BrandShapeKind.RoundRect, x, y, w, h, rx, fill, stroke, strokeWidth, null, fillGradientId));
                 }
                 else if (tag == "circle")
                 {
                     float cx = ParseFloat((string)el.Attribute("cx"), 0f);
                     float cy = ParseFloat((string)el.Attribute("cy"), 0f);
                     float r = ParseFloat((string)el.Attribute("r"), 0f);
-                    shapes.Add(new BrandShape(BrandShapeKind.Circle, cx, cy, r * 2f, r * 2f, r, fill, stroke, strokeWidth, null));
+                    shapes.Add(new BrandShape(BrandShapeKind.Circle, cx, cy, r * 2f, r * 2f, r, fill, stroke, strokeWidth, null, fillGradientId));
                 }
                 else if (tag == "path")
                 {
                     string d = (string)el.Attribute("d") ?? string.Empty;
-                    shapes.Add(new BrandShape(BrandShapeKind.Path, 0f, 0f, 0f, 0f, 0f, fill, stroke, strokeWidth, ParsePathData(d)));
+                    shapes.Add(new BrandShape(BrandShapeKind.Path, 0f, 0f, 0f, 0f, 0f, fill, stroke, strokeWidth, ParsePathData(d), fillGradientId));
                 }
                 else
                 {
@@ -131,7 +223,7 @@ namespace SimpleWamp.Core
                 }
             }
             if (shapes.Count == 0) throw new FormatException("Brand artwork contains no shapes.");
-            return new BrandArtwork(shapes);
+            return new BrandArtwork(viewBoxSize, shapes, gradients);
         }
 
         public static BrandArtwork LoadOrPlaceholder(Stream stream)
@@ -142,6 +234,91 @@ namespace SimpleWamp.Core
                     return Parse(reader.ReadToEnd());
             }
             return Parse(PlaceholderSvg);
+        }
+
+        private static float ParseSquareViewBox(string raw)
+        {
+            var parts = (raw ?? string.Empty).Split(new[] { ' ', '\t', '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 4)
+                throw new FormatException("Brand artwork viewBox must have 4 numbers: " + raw);
+            float minX = float.Parse(parts[0], CultureInfo.InvariantCulture);
+            float minY = float.Parse(parts[1], CultureInfo.InvariantCulture);
+            float w = float.Parse(parts[2], CultureInfo.InvariantCulture);
+            float h = float.Parse(parts[3], CultureInfo.InvariantCulture);
+            if (Math.Abs(minX) > 1e-4f || Math.Abs(minY) > 1e-4f || w <= 0f || Math.Abs(w - h) > 1e-4f)
+                throw new FormatException("Brand artwork viewBox must be a positive square starting at 0 0: " + raw);
+            return w;
+        }
+
+        private static void ParseDefs(XElement defs, Dictionary<string, BrandLinearGradient> gradients)
+        {
+            foreach (var child in defs.Elements())
+            {
+                string tag = child.Name.LocalName;
+                if (tag == "title" || tag == "desc") continue;
+                if (tag != "linearGradient")
+                    throw new FormatException("Unsupported <defs> element: " + tag);
+
+                string id = ((string)child.Attribute("id") ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(id))
+                    throw new FormatException("<linearGradient> requires a non-empty id.");
+                string units = ((string)child.Attribute("gradientUnits") ?? "objectBoundingBox").Trim();
+                if (!string.Equals(units, "objectBoundingBox", StringComparison.Ordinal))
+                    throw new FormatException("Unsupported gradientUnits: " + units);
+
+                float x1 = ParseUnitFraction((string)child.Attribute("x1"), 0f);
+                float y1 = ParseUnitFraction((string)child.Attribute("y1"), 0f);
+                float x2 = ParseUnitFraction((string)child.Attribute("x2"), 1f);
+                float y2 = ParseUnitFraction((string)child.Attribute("y2"), 0f);
+
+                var stops = new List<BrandGradientStop>();
+                foreach (var stopEl in child.Elements())
+                {
+                    if (stopEl.Name.LocalName != "stop")
+                        throw new FormatException("Unsupported <linearGradient> child: " + stopEl.Name.LocalName);
+                    float offset = ParseUnitFraction((string)stopEl.Attribute("offset"), 0f);
+                    int? rgb = ParseColor((string)stopEl.Attribute("stop-color"));
+                    if (!rgb.HasValue)
+                        throw new FormatException("<stop> requires a valid stop-color.");
+                    stops.Add(new BrandGradientStop(offset, rgb.Value));
+                }
+                if (stops.Count == 0)
+                    throw new FormatException("<linearGradient> '" + id + "' has no <stop> elements.");
+                stops.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+                gradients[id] = new BrandLinearGradient(id, x1, y1, x2, y2, stops);
+            }
+        }
+
+        private static void ParseFill(string raw, Dictionary<string, BrandLinearGradient> gradients, out int? fillRgb, out string fillGradientId)
+        {
+            fillRgb = null;
+            fillGradientId = null;
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var trimmed = raw.Trim();
+            if (trimmed.StartsWith("url(", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(")", StringComparison.Ordinal))
+            {
+                var inner = trimmed.Substring(4, trimmed.Length - 5).Trim().Trim('\'', '"').Trim();
+                if (!inner.StartsWith("#", StringComparison.Ordinal) || inner.Length < 2)
+                    throw new FormatException("Unsupported fill url reference: " + raw);
+                var id = inner.Substring(1);
+                if (!gradients.ContainsKey(id))
+                    throw new FormatException("Unknown gradient id in fill: " + id);
+                fillGradientId = id;
+                return;
+            }
+            fillRgb = ParseColor(trimmed);
+        }
+
+        private static float ParseUnitFraction(string raw, float fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            var s = raw.Trim();
+            if (s.EndsWith("%", StringComparison.Ordinal))
+            {
+                float pct = float.Parse(s.Substring(0, s.Length - 1).Trim(), CultureInfo.InvariantCulture);
+                return pct / 100f;
+            }
+            return float.Parse(s, CultureInfo.InvariantCulture);
         }
 
         public static IReadOnlyList<PathCommand> ParsePathData(string d)

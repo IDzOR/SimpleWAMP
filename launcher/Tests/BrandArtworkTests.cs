@@ -7,17 +7,134 @@ namespace SimpleWamp.Tests
 {
     public class BrandArtworkTests
     {
-        [Fact]
-        public void ParsesRealAppSvgFromArtworkFolder()
+        private static string ArtworkDir =>
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "App", "Artwork"));
+
+        private static void AssertRgbNear(int expectedRgb, int actualRgb, int tolerance, string label)
         {
-            var svgPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "App", "Artwork", "app.svg"));
+            int er = (expectedRgb >> 16) & 0xFF, eg = (expectedRgb >> 8) & 0xFF, eb = expectedRgb & 0xFF;
+            int ar = (actualRgb >> 16) & 0xFF, ag = (actualRgb >> 8) & 0xFF, ab = actualRgb & 0xFF;
+            Assert.True(Math.Abs(er - ar) <= tolerance && Math.Abs(eg - ag) <= tolerance && Math.Abs(eb - ab) <= tolerance,
+                $"{label}: expected #{expectedRgb:X6} got #{actualRgb:X6} (tol={tolerance})");
+        }
+
+        [Fact]
+        public void ParsesBigLogoSvgWithGradientsAndShapes()
+        {
+            var svgPath = Path.Combine(ArtworkDir, "logo-big.svg");
             Assert.True(File.Exists(svgPath), "Missing " + svgPath);
             var artwork = BrandArtwork.Parse(File.ReadAllText(svgPath));
-            Assert.Equal(5, artwork.Shapes.Count);
-            Assert.Equal(BrandShapeKind.RoundRect, artwork.Shapes[0].Kind);
-            Assert.Equal(0x1C3155, artwork.Shapes[0].FillRgb);
+            Assert.Equal(256f, artwork.ViewBoxSize);
+            Assert.Equal(3, artwork.Gradients.Count);
+            Assert.Equal(16, artwork.Shapes.Count);
+
+            var frame = artwork.GetGradient("frame");
+            Assert.NotNull(frame);
+            Assert.Equal(0f, frame.X1);
+            Assert.Equal(0f, frame.Y1);
+            Assert.Equal(1f, frame.X2);
+            Assert.Equal(0f, frame.Y2);
+            Assert.Equal(3, frame.Stops.Count);
+            Assert.Equal(0f, frame.Stops[0].Offset);
+            Assert.Equal(0x48DBFA, frame.Stops[0].Rgb);
+            Assert.Equal(0.5f, frame.Stops[1].Offset);
+            Assert.Equal(0x627FF3, frame.Stops[1].Rgb);
+            Assert.Equal(1f, frame.Stops[2].Offset);
+            Assert.Equal(0xAF6AF3, frame.Stops[2].Rgb);
+
+            Assert.NotNull(artwork.GetGradient("face"));
+            Assert.NotNull(artwork.GetGradient("top"));
+            Assert.Equal(BrandShapeKind.Path, artwork.Shapes[0].Kind);
+            Assert.Equal("frame", artwork.Shapes[0].FillGradientId);
+            Assert.Null(artwork.Shapes[0].FillRgb);
             Assert.Equal(BrandShapeKind.Circle, artwork.Shapes[3].Kind);
-            Assert.Equal(2.5f, artwork.Shapes[3].Radius);
+            Assert.Equal(5.5f, artwork.Shapes[3].Radius);
+            Assert.Equal(0x75E1FA, artwork.Shapes[3].FillRgb);
+        }
+
+        [Fact]
+        public void RasterizesHorizontalGradientMatchingStopsAtLeftMiddleAndRight()
+        {
+            const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 256 256"">
+  <defs>
+    <linearGradient id=""frame"" x1=""0%"" y1=""0%"" x2=""100%"" y2=""0%"">
+      <stop offset=""0%"" stop-color=""#48DBFA""/>
+      <stop offset=""50%"" stop-color=""#627FF3""/>
+      <stop offset=""100%"" stop-color=""#AF6AF3""/>
+    </linearGradient>
+  </defs>
+  <path fill=""url(#frame)"" d=""M 20 80 H 236 V 176 H 20 Z""/>
+</svg>";
+            var artwork = BrandArtwork.Parse(svg);
+            var raster = BrandRasterizer.Rasterize(artwork, 256, samples: 3);
+
+            Assert.Equal(255, raster.GetAlpha(21, 128));
+            Assert.Equal(255, raster.GetAlpha(128, 128));
+            Assert.Equal(255, raster.GetAlpha(234, 128));
+            Assert.Equal(0, raster.GetAlpha(5, 5));
+
+            AssertRgbNear(0x48DBFA, raster.GetRgb(21, 128), 3, "left edge");
+            AssertRgbNear(0x627FF3, raster.GetRgb(128, 128), 2, "middle");
+            AssertRgbNear(0xAF6AF3, raster.GetRgb(234, 128), 3, "right edge");
+        }
+
+        [Fact]
+        public void RasterizesBigLogoSvgAt256PxWithExpectedFrameGradientAndNonEmptyAlpha()
+        {
+            var svgPath = Path.Combine(ArtworkDir, "logo-big.svg");
+            var artwork = BrandArtwork.Parse(File.ReadAllText(svgPath));
+            var raster = BrandRasterizer.Rasterize(artwork, 256, samples: 3);
+
+            Assert.Equal(256, raster.Width);
+            Assert.Equal(256, raster.Height);
+            Assert.Equal(256 * 256 * 4, raster.Rgba.Length);
+
+            int opaqueCount = 0;
+            for (int i = 3; i < raster.Rgba.Length; i += 4)
+                if (raster.Rgba[i] > 0) opaqueCount++;
+            Assert.True(opaqueCount > 20000, "Expected substantial non-empty alpha, got " + opaqueCount);
+            Assert.Equal(0, raster.GetAlpha(0, 0));
+            Assert.Equal(0, raster.GetAlpha(255, 255));
+
+            // Exposed 'frame' border pixels on the top server slab (x in 23..233, y in 23..93):
+            // left border x=24,y=60 (face starts at x=26); middle bottom border x=128,y=91 (face ends at y=90); right border x=231,y=60 (face ends at x=230).
+            Assert.Equal(255, raster.GetAlpha(24, 60));
+            Assert.Equal(255, raster.GetAlpha(128, 91));
+            Assert.Equal(255, raster.GetAlpha(231, 60));
+            AssertRgbNear(0x48DBFA, raster.GetRgb(24, 60), 4, "logo-big frame left");
+            AssertRgbNear(0x627FF3, raster.GetRgb(128, 91), 3, "logo-big frame middle");
+            AssertRgbNear(0xAF6AF3, raster.GetRgb(231, 60), 4, "logo-big frame right");
+
+            // First LED circle at (53, 65) r=5.5 fill=#75E1FA.
+            Assert.Equal(255, raster.GetAlpha(53, 65));
+            AssertRgbNear(0x75E1FA, raster.GetRgb(53, 65), 1, "logo-big first LED");
+        }
+
+        [Fact]
+        public void ParsesCircleWithGradientFill()
+        {
+            const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 64 64"">
+  <defs>
+    <linearGradient id=""g"" x1=""0%"" y1=""0%"" x2=""100%"" y2=""0%"">
+      <stop offset=""0%"" stop-color=""#00FF00""/>
+      <stop offset=""100%"" stop-color=""#0000FF""/>
+    </linearGradient>
+  </defs>
+  <circle cx=""32"" cy=""32"" r=""20"" fill=""url(#g)""/>
+</svg>";
+            var art = BrandArtwork.Parse(svg);
+            Assert.Equal("g", art.Shapes[0].FillGradientId);
+            var raster = BrandRasterizer.Rasterize(art, 64, samples: 3);
+            AssertRgbNear(0x00FF00, raster.GetRgb(14, 32), 20, "circle left");
+            AssertRgbNear(0x008080, raster.GetRgb(32, 32), 6, "circle mid");
+            AssertRgbNear(0x0000FF, raster.GetRgb(50, 32), 20, "circle right");
+        }
+
+        [Fact]
+        public void RejectsUnknownGradientReference()
+        {
+            const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 64 64""><path d=""M0 0 H64 V64 H0 Z"" fill=""url(#missing)""/></svg>";
+            Assert.Throws<FormatException>(() => BrandArtwork.Parse(svg));
         }
 
         [Fact]
@@ -49,17 +166,21 @@ namespace SimpleWamp.Tests
             Assert.Equal(5, fallback.Shapes.Count);
         }
 
-        [Fact]
-        public void RejectsUnsupportedViewBox()
+        [Theory]
+        [InlineData("0 0 24 48")]
+        [InlineData("5 0 64 64")]
+        [InlineData("0 0 0 0")]
+        [InlineData("bogus")]
+        public void RejectsUnsupportedViewBox(string badViewBox)
         {
-            const string svg = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 24 24""><rect x=""0"" y=""0"" width=""24"" height=""24"" fill=""#000""/></svg>";
+            string svg = $@"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""{badViewBox}""><rect x=""0"" y=""0"" width=""10"" height=""10"" fill=""#000""/></svg>";
             Assert.Throws<FormatException>(() => BrandArtwork.Parse(svg));
         }
 
         [Fact]
         public void ParsesAll8EmbeddedUniform3BarTraySvgsAndRecolorsAll5States()
         {
-            var trayDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "App", "Artwork", "tray"));
+            var trayDir = Path.Combine(ArtworkDir, "tray");
             Assert.True(Directory.Exists(trayDir), "Missing " + trayDir);
 
             var files = Directory.GetFiles(trayDir, "tray3_*.svg");

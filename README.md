@@ -1,3 +1,5 @@
+<p align="left"><img src="launcher/App/Artwork/logo-big.svg" alt="SimpleWAMP" width="84"></p>
+
 # SimpleWAMP
 
 Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin a vlastní spouštěč WinForms pro .NET Framework 4.8. Nový balík se neinstaluje a nevyžaduje původní USBWebserver.
@@ -25,7 +27,7 @@ Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd
 
 ### Oznamovací oblast (tray)
 
-Ikona je zelená, pokud běží oba servery, žlutá při přechodu a červená, pokud alespoň jeden neběží. V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. Volba **Spouštět minimalizovaně do traye** schová okno i při startu.
+Ikona má ve všech stavech jednotný tvar (tmavá dlaždice se třemi plnými pruhy) a stav rozlišuje barvou pruhů i tooltipem po najetí myší: **zelená** (oba servery běží), **jantarová** (běží jen jeden server), **červená** (nic neběží a alespoň jeden server skončil chybou nebo konfliktem portu), **šedá** (vše normálně zastaveno) a **modrá** (spouštění nebo zastavování). V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. Volba **Spouštět minimalizovaně do traye** schová okno i při startu.
 
 ### Motivy, DPI a známá omezení
 

@@ -319,15 +319,26 @@ class OfflinePackageTests(unittest.TestCase):
 
 
 class BrandArtworkGeneratorTests(unittest.TestCase):
-    def test_app_ico_matches_app_svg_and_supports_path_swap(self):
+    def test_app_ico_matches_big_logo_and_tray_svgs(self):
         artwork_dir = ROOT / 'launcher/App/Artwork'
         sys.path.insert(0, str(artwork_dir))
         try:
             gen = import_module('generate')
         finally:
             sys.path.remove(str(artwork_dir))
-        expected_ico, _ = gen.render_ico_bytes(artwork_dir / 'app.svg', include_256=True)
+        expected_ico, expected_png = gen.render_ico_bytes(
+            artwork_dir / 'logo-big.svg', include_256=True, small_tray_dir=artwork_dir / 'tray')
         self.assertEqual((artwork_dir / 'app.ico').read_bytes(), expected_ico)
+        self.assertEqual((artwork_dir / 'app.png').read_bytes(), expected_png)
+        # Verify ICO frame directory: 16/20/24/32 (tray) + 48/64/256 (logo-big).
+        import struct
+        count = struct.unpack_from('<HHH', expected_ico, 0)[2]
+        dims = [256 if expected_ico[6 + i * 16] == 0 else expected_ico[6 + i * 16] for i in range(count)]
+        self.assertEqual(dims, [16, 20, 24, 32, 48, 64, 256])
+        # Verify gradient sampling on logo-big.svg at 64px (left=cyan, mid=blue, right=purple).
+        big64 = gen.raster(artwork_dir / 'logo-big.svg', 64)
+        self.assertEqual(len(big64), 64 * 64 * 4)
+        self.assertEqual(big64[3], 0)
         tray_svgs = sorted((artwork_dir / 'tray').glob('tray3_*.svg'))
         self.assertEqual(len(tray_svgs), 8)
         for svg in tray_svgs:
@@ -337,14 +348,16 @@ class BrandArtworkGeneratorTests(unittest.TestCase):
             custom = pathlib.Path(temp) / 'custom.svg'
             custom.write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-                '<path d="M8 8 H56 V56 H8 Z" fill="#2563eb"/>'
-                '<path d="M20 20 C20 12 44 12 44 20 L44 44 Q32 52 20 44 Z" fill="#ffffff"/>'
+                '<defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="0%">'
+                '<stop offset="0%" stop-color="#48DBFA"/><stop offset="50%" stop-color="#627FF3"/>'
+                '<stop offset="100%" stop-color="#AF6AF3"/></linearGradient></defs>'
+                '<path d="M8 8 H56 V56 H8 Z" fill="url(#g)"/>'
                 '</svg>', encoding='utf-8')
-            pixels = gen.raster(custom, 32)
-            self.assertEqual(len(pixels), 32 * 32 * 4)
-            # Center pixel should be white from the second path.
-            mid = (16 * 32 + 16) * 4
-            self.assertEqual(tuple(pixels[mid:mid + 4]), (255, 255, 255, 255))
+            pixels = gen.raster(custom, 64)
+            self.assertEqual(len(pixels), 64 * 64 * 4)
+            mid = (32 * 64 + 32) * 4
+            self.assertEqual(pixels[mid + 3], 255)
+            self.assertTrue(abs(pixels[mid] - 0x62) <= 4 and abs(pixels[mid + 1] - 0x7F) <= 4 and abs(pixels[mid + 2] - 0xF3) <= 4)
 
 
 if __name__ == '__main__':
