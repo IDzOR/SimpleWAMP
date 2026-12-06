@@ -19,6 +19,9 @@ namespace SimpleWamp.App.Ui
         private Font titleFont, verFont, bodyFont, footerFont;
         private Localizer text;
         private Rectangle idCardRect, compCardRect, footerRect;
+        private Bitmap logoGlowBitmap;
+        private int logoGlowSize, logoGlowPadding;
+        private bool logoGlowDark;
 
         internal AboutPage(string folder, Action<string> dispatch)
         {
@@ -127,6 +130,7 @@ namespace SimpleWamp.App.Ui
             int logoSz = DrawHelpers.Px(46, scale);
             int logoX = idCardRect.X + DrawHelpers.Px(14, scale);
             int logoY = idCardRect.Y + (idCardRect.Height - logoSz) / 2;
+            DrawLogoGlow(g, logoX, logoY, logoSz, r, bw);
             BrandIcons.DrawLogo(g, new RectangleF(logoX, logoY, logoSz, logoSz));
 
             int textX = logoX + logoSz + DrawHelpers.Px(14, scale);
@@ -170,11 +174,58 @@ namespace SimpleWamp.App.Ui
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
+        private void EnsureLogoGlow(int logoSz, bool isDark)
+        {
+            if (logoGlowBitmap != null && logoGlowSize == logoSz && logoGlowDark == isDark) return;
+            DisposeLogoGlow();
+            if (logoSz <= 0) return;
+            var glow = BrandGlow.Render(BrandIcons.BigLogo, logoSz, isDark);
+            logoGlowBitmap = BrandIcons.CreateBitmapFromRaster(glow.Image);
+            logoGlowSize = logoSz;
+            logoGlowPadding = glow.Padding;
+            logoGlowDark = isDark;
+        }
+
+        private void DrawLogoGlow(Graphics g, int logoX, int logoY, int logoSz, float cardRadius, float borderWidth)
+        {
+            EnsureLogoGlow(logoSz, theme.Dark);
+            if (logoGlowBitmap == null) return;
+            var state = g.Save();
+            try
+            {
+                var innerCard = new RectangleF(idCardRect.X + borderWidth, idCardRect.Y + borderWidth,
+                    Math.Max(1f, idCardRect.Width - borderWidth * 2f), Math.Max(1f, idCardRect.Height - borderWidth * 2f));
+                using (var clipPath = DrawHelpers.RoundedRect(innerCard, Math.Max(0f, cardRadius - borderWidth)))
+                {
+                    g.SetClip(clipPath, CombineMode.Intersect);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(logoGlowBitmap, logoX - logoGlowPadding, logoY - logoGlowPadding,
+                        logoGlowBitmap.Width, logoGlowBitmap.Height);
+                }
+            }
+            finally
+            {
+                g.Restore(state);
+            }
+        }
+
+        private void DisposeLogoGlow()
+        {
+            if (logoGlowBitmap != null)
+            {
+                logoGlowBitmap.Dispose();
+                logoGlowBitmap = null;
+            }
+            logoGlowSize = 0;
+            logoGlowPadding = 0;
+        }
+
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
             if (disposing)
             {
+                DisposeLogoGlow();
                 UiFonts.DisposeOwned(ref titleFont);
                 UiFonts.DisposeOwned(ref verFont);
                 UiFonts.DisposeOwned(ref bodyFont);

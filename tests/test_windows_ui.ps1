@@ -480,7 +480,7 @@ try {
                     Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
                     $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
 
-                    if ($dpi -eq 100 -or $dpi -eq 200) {
+                    if ($dpi -eq 100 -or $dpi -eq 150 -or $dpi -eq 200) {
                         Invoke-Button $hwnd $aboutNav
                         Wait-Until "About page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'GitHub', $true) -ne [IntPtr]::Zero }
                         $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
@@ -930,10 +930,10 @@ echo json_encode($out);
     if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
     $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
     $wantedPngs = @($expectedPngs | Sort-Object)
-    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 107) {
-        throw "Expected 107 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
+    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 111) {
+        throw "Expected 111 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
     }
-    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply + 66 states)"
+    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 12 About + 1 after-apply + 66 states)"
 } finally {
     $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }
