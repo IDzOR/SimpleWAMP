@@ -339,11 +339,11 @@ class BrandArtworkGeneratorTests(unittest.TestCase):
             artwork_dir / 'logo-big.svg', include_256=True, small_tray_dir=artwork_dir / 'tray')
         self.assertEqual((artwork_dir / 'app.ico').read_bytes(), expected_ico)
         self.assertEqual((artwork_dir / 'app.png').read_bytes(), expected_png)
-        # Verify ICO frame directory: 16/20/24/32 (tray) + 48/64/256 (logo-big).
+        # Verify ICO frame directory: 16/20/24/32 (tray) + 40/48/64/256 (logo-big).
         import struct
         count = struct.unpack_from('<HHH', expected_ico, 0)[2]
         dims = [256 if expected_ico[6 + i * 16] == 0 else expected_ico[6 + i * 16] for i in range(count)]
-        self.assertEqual(dims, [16, 20, 24, 32, 48, 64, 256])
+        self.assertEqual(dims, [16, 20, 24, 32, 40, 48, 64, 256])
         import zlib
         for i, size in enumerate(dims):
             width, height, _, _, planes, bits, length, offset = struct.unpack_from('<BBBBHHII', expected_ico, 6 + 16 * i)
@@ -401,6 +401,61 @@ class BrandArtworkGeneratorTests(unittest.TestCase):
             mid = (32 * 64 + 32) * 4
             self.assertEqual(pixels[mid + 3], 255)
             self.assertTrue(abs(pixels[mid] - 0x62) <= 4 and abs(pixels[mid + 1] - 0x7F) <= 4 and abs(pixels[mid + 2] - 0xF3) <= 4)
+
+    def test_built_exe_icon_resource_has_transparent_32bpp_frames(self):
+        exe = ROOT / 'launcher/App/bin/Release/net48/SimpleWAMP.exe'
+        if not exe.is_file():
+            dotnet = shutil.which('dotnet') or str(pathlib.Path.home() / '.dotnet/dotnet')
+            if not pathlib.Path(dotnet).is_file():
+                self.skipTest('SimpleWAMP.exe not built and dotnet not available')
+            subprocess.check_call([dotnet, 'build', str(ROOT / 'launcher/App/App.csproj'), '-c', 'Release'])
+        sys.path.insert(0, str(ROOT / 'tests'))
+        try:
+            pe_icons = import_module('pe_icons')
+        finally:
+            sys.path.remove(str(ROOT / 'tests'))
+        groups = pe_icons.extract_exe_icons(exe)
+        self.assertGreaterEqual(len(groups), 1, 'No RT_GROUP_ICON found in SimpleWAMP.exe')
+        _, frames = groups[0]
+        dims = [f.width for f in frames]
+        self.assertEqual(dims, [16, 20, 24, 32, 40, 48, 64, 256])
+        for frame in frames:
+            with self.subTest(size=frame.width):
+                w, h = frame.width, frame.height
+                self.assertEqual(w, h)
+                self.assertEqual(frame.planes, 1)
+                self.assertEqual(frame.bit_count, 32)
+                self.assertEqual(frame.dib_bit_count, 32)
+                self.assertEqual(len(frame.rgba), w * h * 4)
+                if not frame.is_png:
+                    mask_stride = ((w + 31) // 32) * 4
+                    self.assertEqual(len(frame.and_mask), mask_stride * h)
+                    self.assertEqual(frame.and_mask, bytes(mask_stride * h), 'Non-zero AND mask on 32bpp BGRA frame')
+                # Corners must be fully transparent.
+                corners = [frame.rgba[(y * w + x) * 4 + 3] for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+                self.assertEqual(corners, [0, 0, 0, 0])
+                # No opaque dark tile covering the frame perimeter.
+                perimeter_opaque = sum(
+                    1 for y in range(h) for x in range(w)
+                    if (x in (0, w - 1) or y in (0, h - 1)) and frame.rgba[(y * w + x) * 4 + 3] > 0
+                )
+                self.assertEqual(perimeter_opaque, 0)
+                # Bars/logo must contain opaque pixels and transparent exterior.
+                if w <= 32:
+                    for y in (w // 5, w * 9 // 20, w * 7 // 10):
+                        self.assertEqual(frame.rgba[(y * w + w // 2) * 4 + 3], 255)
+                        self.assertEqual(frame.rgba[(y * w) * 4 + 3], 0)
+                else:
+                    self.assertEqual(frame.rgba[((w * 60 // 256) * w + w // 2) * 4 + 3], 255)
+
+    def test_window_and_tray_icons_use_dpi_aware_wm_seticon_and_alpha_dib(self):
+        main_window = (ROOT / 'launcher/App/MainWindow.cs').read_text(encoding='utf-8')
+        brand_icons = (ROOT / 'launcher/App/BrandIcons.cs').read_text(encoding='utf-8')
+        self.assertIn('GetSystemMetricsForDpi', main_window)
+        self.assertIn('WmSetIcon = 0x0080', main_window)
+        self.assertIn('CreateAppIconHandle', main_window)
+        self.assertIn('CreateIconIndirect', brand_icons)
+        self.assertNotIn('GetHicon', brand_icons)
 
 
 if __name__ == '__main__':

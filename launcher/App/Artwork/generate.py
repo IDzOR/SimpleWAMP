@@ -4,7 +4,7 @@
 Supports <defs>/<linearGradient> (objectBoundingBox), <rect>, <circle>, and
 <path d="..."> (M/L/H/V/C/Q/Z) with no third-party image dependencies.
 - 16/20/24/32 px frames come from Artwork/tray/tray3_none_<size>.svg (crisp pixel grid).
-- 48/64/256 px frames and app.png come from Artwork/logo-big.svg (final big logo, no glow).
+- 40/48/64/256 px frames and app.png come from Artwork/logo-big.svg (final big logo, no glow).
 """
 from pathlib import Path
 import re
@@ -318,8 +318,8 @@ def dib(size, pixels):
 
 
 def render_ico_bytes(source, include_256=False, small_tray_dir=None):
-    # 16/20/24/32 use the crisp transparent 3-bar no-state glyph; 48/64/256 use logo-big.svg (no glow).
-    sizes = [16, 20, 24, 32, 48, 64] + ([256] if include_256 else [])
+    # 16/20/24/32 use the crisp transparent 3-bar no-state glyph; 40/48/64/256 use logo-big.svg (no glow).
+    sizes = [16, 20, 24, 32, 40, 48, 64] + ([256] if include_256 else [])
     entries, images = bytearray(), bytearray()
     png_preview = None
     if small_tray_dir is None and source.stem in ('app', 'logo-big'):

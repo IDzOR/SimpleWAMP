@@ -27,6 +27,8 @@ namespace SimpleWamp.App
         private readonly double previewScale;
         private readonly int? testDpiOverride;
         private readonly Icon appIcon;
+        private IntPtr windowSmallIcon, windowBigIcon;
+        private int appliedIconDpi;
         private readonly Dictionary<TrayState, Icon> trayIcons;
         private readonly NotifyIcon tray;
         private readonly CancellationTokenSource closingToken = new CancellationTokenSource();
@@ -223,7 +225,12 @@ namespace SimpleWamp.App
         {
             base.OnHandleCreated(e);
             theme?.ApplyTitleBar(Handle);
-            if (!Preview) ApplyWindowScale(QueryWindowDpi(Handle), suggestedRect: null);
+            if (!Preview)
+            {
+                int dpi = QueryWindowDpi(Handle);
+                ApplyWindowIcons(dpi);
+                ApplyWindowScale(dpi, suggestedRect: null);
+            }
         }
 
         protected override void OnShown(EventArgs e)
@@ -281,6 +288,7 @@ namespace SimpleWamp.App
         {
             currentScale = UiScale.Resolve(windowDpi, testDpiOverride, previewScale);
             int effectiveFrameDpi = windowDpi > 0 ? windowDpi : 96;
+            ApplyWindowIcons(effectiveFrameDpi);
             MeasureFrameForDpi(effectiveFrameDpi, out int frameW, out int frameH);
             int logicalH = view != null ? view.RequiredLogicalHeight : LauncherView.LogicalHeight;
             UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, logicalH,
@@ -350,8 +358,47 @@ namespace SimpleWamp.App
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeRect { public int Left, Top, Right, Bottom; }
 
+        private void ApplyWindowIcons(int dpi)
+        {
+            if (Preview || !IsHandleCreated) return;
+            int safeDpi = dpi > 0 ? dpi : 96;
+            if (appliedIconDpi == safeDpi && windowSmallIcon != IntPtr.Zero && windowBigIcon != IntPtr.Zero) return;
+            const int SmCxIcon = 11;
+            const int SmCxSmIcon = 49;
+            const int WmSetIcon = 0x0080;
+            int smallSize = QuerySystemMetricForDpi(SmCxSmIcon, safeDpi, 16);
+            int bigSize = QuerySystemMetricForDpi(SmCxIcon, safeDpi, 32);
+            IntPtr nextSmall = BrandIcons.CreateAppIconHandle(smallSize);
+            IntPtr nextBig = BrandIcons.CreateAppIconHandle(bigSize);
+            SendMessage(Handle, WmSetIcon, IntPtr.Zero, nextSmall);
+            SendMessage(Handle, WmSetIcon, (IntPtr)1, nextBig);
+            if (windowSmallIcon != IntPtr.Zero) BrandIcons.DestroyIcon(windowSmallIcon);
+            if (windowBigIcon != IntPtr.Zero) BrandIcons.DestroyIcon(windowBigIcon);
+            windowSmallIcon = nextSmall;
+            windowBigIcon = nextBig;
+            appliedIconDpi = safeDpi;
+        }
+
+        private static int QuerySystemMetricForDpi(int index, int dpi, int fallback)
+        {
+            try
+            {
+                int value = GetSystemMetricsForDpi(index, (uint)Math.Max(96, dpi));
+                if (value > 0) return value;
+            }
+            catch (EntryPointNotFoundException) { /* Pre-1607 fallback. */ }
+            int legacy = GetSystemMetrics(index);
+            return legacy > 0 ? legacy : fallback;
+        }
+
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
@@ -795,6 +842,8 @@ namespace SimpleWamp.App
                 logs?.Dispose();
                 base.Dispose(disposing);
                 if (trayIcons != null) foreach (var icon in trayIcons.Values) icon.Dispose();
+                if (windowSmallIcon != IntPtr.Zero) { BrandIcons.DestroyIcon(windowSmallIcon); windowSmallIcon = IntPtr.Zero; }
+                if (windowBigIcon != IntPtr.Zero) { BrandIcons.DestroyIcon(windowBigIcon); windowBigIcon = IntPtr.Zero; }
                 appIcon?.Dispose();
             }
             else base.Dispose(disposing);

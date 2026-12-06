@@ -234,9 +234,30 @@ namespace SimpleWamp.App
                 return new Icon(stream);
         }
 
+        // Creates a DPI-appropriate 32bpp BGRA HICON for WM_SETICON (ICON_SMALL / ICON_BIG).
+        internal static IntPtr CreateAppIconHandle(int size)
+        {
+            int clamped = Math.Max(16, size);
+            BrandArtwork art;
+            bool crisp;
+            if (clamped <= 32)
+            {
+                int grid = TrayStatus.SelectGridSize(clamped);
+                art = LoadTrayTemplate(TrayStatus.NoStateResourceName(grid));
+                crisp = clamped == grid;
+            }
+            else
+            {
+                art = BigLogoArtwork;
+                crisp = false;
+            }
+            using (var bmp = RenderBitmap(art, clamped, crisp))
+                return CreateAlphaIconHandle(bmp);
+        }
+
         internal static Bitmap RenderBitmap(BrandArtwork artwork, int size, bool crispPixelGrid)
         {
-            var bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.Clear(Color.Transparent);
@@ -279,7 +300,7 @@ namespace SimpleWamp.App
         {
             using (var bmp = RenderBitmap(artwork, size, crispPixelGrid))
             {
-                IntPtr hicon = bmp.GetHicon();
+                IntPtr hicon = CreateAlphaIconHandle(bmp);
                 try
                 {
                     using (var temp = Icon.FromHandle(hicon))
@@ -292,7 +313,82 @@ namespace SimpleWamp.App
             }
         }
 
+        // Builds a 32bpp BGRA HICON with an all-zero 1-bit AND mask so Windows composites alpha directly.
+        private static IntPtr CreateAlphaIconHandle(Bitmap bitmap)
+        {
+            int w = bitmap.Width, h = bitmap.Height;
+            var bmi = new BitmapInfoHeader
+            {
+                Size = Marshal.SizeOf(typeof(BitmapInfoHeader)),
+                Width = w,
+                Height = h,
+                Planes = 1,
+                BitCount = 32,
+                Compression = 0
+            };
+            IntPtr bits;
+            IntPtr colorBmp = CreateDIBSection(IntPtr.Zero, ref bmi, 0, out bits, IntPtr.Zero, 0);
+            if (colorBmp == IntPtr.Zero || bits == IntPtr.Zero)
+                throw new InvalidOperationException("CreateDIBSection failed while building icon.");
+            IntPtr maskBmp = IntPtr.Zero;
+            try
+            {
+                var data = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    var row = new byte[w * 4];
+                    for (int y = 0; y < h; y++)
+                    {
+                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                        Marshal.Copy(row, 0, IntPtr.Add(bits, (h - 1 - y) * w * 4), row.Length);
+                    }
+                }
+                finally
+                {
+                    bitmap.UnlockBits(data);
+                }
+                int maskStride = ((w + 15) / 16) * 2;
+                maskBmp = CreateBitmap(w, h, 1, 1, new byte[maskStride * h]);
+                if (maskBmp == IntPtr.Zero)
+                    throw new InvalidOperationException("CreateBitmap failed while building icon mask.");
+                var info = new IconInfo { IsIcon = true, MaskBitmap = maskBmp, ColorBitmap = colorBmp };
+                IntPtr hicon = CreateIconIndirect(ref info);
+                if (hicon == IntPtr.Zero)
+                    throw new InvalidOperationException("CreateIconIndirect failed while building icon.");
+                return hicon;
+            }
+            finally
+            {
+                if (maskBmp != IntPtr.Zero) DeleteObject(maskBmp);
+                DeleteObject(colorBmp);
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BitmapInfoHeader
+        {
+            public int Size, Width, Height;
+            public short Planes, BitCount;
+            public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IconInfo
+        {
+            public bool IsIcon;
+            public int XHotspot, YHotspot;
+            public IntPtr MaskBitmap, ColorBitmap;
+        }
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BitmapInfoHeader bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, byte[] bits);
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern bool DeleteObject(IntPtr obj);
         [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool DestroyIcon(IntPtr handle);
+        private static extern IntPtr CreateIconIndirect(ref IconInfo iconInfo);
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool DestroyIcon(IntPtr handle);
     }
 }
