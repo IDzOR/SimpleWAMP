@@ -133,7 +133,7 @@ namespace SimpleWamp.Core
             {
                 ApachePort = Port(ini.Get("servers", "apache_port"), 8080),
                 MariaDbPort = Port(ini.Get("servers", "mariadb_port"), 3307),
-                RootDirectory = Text(Launcher("root_directory"), "{path}/root"),
+                RootDirectory = Launcher("root_directory") ?? "{path}/root",
                 Language = Localizer.LanguageCode(Launcher("language")) ?? "en",
                 AutoStart = Flag(Launcher("auto_start"), true),
                 OpenBrowser = Flag(Launcher("open_browser"), false),

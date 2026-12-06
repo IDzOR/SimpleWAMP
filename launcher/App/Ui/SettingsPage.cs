@@ -375,10 +375,10 @@ namespace SimpleWamp.App.Ui
         private void OnRootTextChanged()
         {
             if (syncing) return;
-            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value.Trim(), out string stored))
+            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, text.Get("InvalidRoot"));
+                SetStatus(SettingsStatusKind.Error, WebRootValidator.FormatError(validation, text));
                 return;
             }
             if (!string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
@@ -397,10 +397,10 @@ namespace SimpleWamp.App.Ui
         private void CommitRoot()
         {
             if (syncing) return;
-            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value.Trim(), out string stored))
+            if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, text.Get("InvalidRoot"));
+                SetStatus(SettingsStatusKind.Error, WebRootValidator.FormatError(validation, text));
                 return;
             }
             rootBox.State = FieldState.Normal;

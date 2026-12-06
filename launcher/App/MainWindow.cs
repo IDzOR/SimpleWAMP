@@ -510,6 +510,16 @@ namespace SimpleWamp.App
                 }
             }
             catch (OperationCanceledException) when (closing) { }
+            catch (WebRootValidationException e)
+            {
+                var message = WebRootValidator.FormatError(e.Result, text);
+                log.Write("Error: " + message);
+                if (!closing)
+                {
+                    view.SyncSettings(settings, text);
+                    view.SetSettingsStatus(SettingsStatusKind.Error, message);
+                }
+            }
             catch (Exception e)
             {
                 var message = Describe(e);

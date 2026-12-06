@@ -83,10 +83,13 @@ namespace SimpleWamp.Core
             return trimmed.Length == 0 || Regex.IsMatch(trimmed, @"^[A-Za-z]:$") ? root : trimmed;
         }
 
-        public static bool TryStoreExistingRoot(string folder, string rootDirectory, out string stored)
+        public static bool TryStoreExistingRoot(string folder, string rootDirectory, out string stored) =>
+            TryStoreExistingRoot(folder, rootDirectory, out stored, out _);
+
+        public static bool TryStoreExistingRoot(string folder, string rootDirectory, out string stored, out WebRootValidationResult validation)
         {
-            var resolved = ResolveRoot(folder, rootDirectory);
-            stored = Directory.Exists(resolved) ? StoreRoot(folder, resolved) : null;
+            validation = WebRootValidator.Validate(folder, rootDirectory, checkExists: true);
+            stored = validation.IsValid ? StoreRoot(folder, validation.ResolvedPath) : null;
             return stored != null;
         }
 

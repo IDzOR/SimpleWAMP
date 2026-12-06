@@ -50,6 +50,9 @@ namespace SimpleWamp.Core
                 throw new InvalidOperationException("PortRange");
             if (choice.ApachePort == choice.MariaDbPort)
                 throw new InvalidOperationException("DistinctPorts");
+            var rootCheck = WebRootValidator.Validate(folder, choice.RootDirectory, checkExists: false);
+            if (!rootCheck.IsValid)
+                throw new WebRootValidationException(rootCheck);
 
             var plan = SettingsRestartPlan.ForSave(folder, previous, choice,
                 runtime.ApacheHasProcesses, runtime.MariaDbHasProcesses, runtime.ApacheCanReload);

@@ -567,6 +567,21 @@ echo json_encode($out);
         } 30
         Write-Host "PASS F-01 / D-R3-12: MariaDB moved to $dbPort2 and Apache reloaded with updated mysqli.default_port"
 
+        # F-01: Invalid DocumentRoot (empty and package folder) must be rejected without writing INI or reloading Apache.
+        $reloadsBeforeBadRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
+        $iniBeforeBadRoot = [IO.File]::ReadAllText($ini)
+        Set-SettingField $hwnd 'DocumentRoot' ''
+        Start-Sleep -Milliseconds 400
+        Set-SettingField $hwnd 'DocumentRoot' '{path}'
+        Start-Sleep -Milliseconds 400
+        if ([IO.File]::ReadAllText($ini) -cne $iniBeforeBadRoot) {
+            throw 'Invalid DocumentRoot unexpectedly modified simplewamp.ini'
+        }
+        if (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -ne $reloadsBeforeBadRoot) {
+            throw 'Invalid DocumentRoot unexpectedly reloaded Apache'
+        }
+        Write-Host 'PASS F-01: Empty and package-folder DocumentRoot rejected without INI write or Apache reload'
+
         # F-01: DocumentRoot change gracefully reloads Apache and leaves MariaDB untouched.
         $dbStartsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
         $reloadsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count

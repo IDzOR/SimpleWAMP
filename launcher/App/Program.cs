@@ -61,6 +61,12 @@ namespace SimpleWamp.App
                         throw new InvalidOperationException(PackageValidator.FormatMessage(missingComponents, text));
                     var warnings = new List<string>();
                     if (ansiIni != null) Warn("AnsiSettings", ansiIni);
+                    if (!WebRootValidator.SanitizeForStartup(folder, settings, out _, out var rootFailure))
+                    {
+                        var rootWarning = text.Format("InvalidRootStartupFallback", WebRootValidator.FormatError(rootFailure, text));
+                        log.Write("Warning: " + rootWarning);
+                        warnings.Add(rootWarning);
+                    }
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));
                     // Outlive both server controllers so Apache can use the alias until it stops.
                     using var phpPath = new PhpPath(folder, log);
