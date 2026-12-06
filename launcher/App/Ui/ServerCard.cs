@@ -155,7 +155,8 @@ namespace SimpleWamp.App.Ui
             int padX = DrawHelpers.Px(10, scale);
             int rowH = DrawHelpers.Px(54, scale);
             int btnH = DrawHelpers.Px(26, scale);
-            int btnW = DrawHelpers.Px(HasConflict ? 98 : 80, scale);
+            int baseBtnW = DrawHelpers.Px(HasConflict ? 98 : 80, scale);
+            int btnW = UiLayout.ComputeButtonWidth(baseBtnW, actionButton.MeasureTextWidth(), DrawHelpers.Px(18, scale), Math.Max(baseBtnW, Width / 2));
             int btnY = (rowH - btnH) / 2;
             int actionX = Width - padX - btnW;
             actionButton.Bounds = new Rectangle(Math.Max(padX, actionX), btnY, btnW, btnH);
@@ -166,6 +167,29 @@ namespace SimpleWamp.App.Ui
                 int rX = actionX - DrawHelpers.Px(6, scale) - rSz;
                 restartButton.Bounds = new Rectangle(Math.Max(padX, rX), btnY, rSz, rSz);
             }
+        }
+
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows)
+        {
+            if (theme == null || text == null || nameFont == null) return;
+            int padX = DrawHelpers.Px(10, scale);
+            int bubSz = DrawHelpers.Px(28, scale);
+            string pillText = HasConflict ? text.Get("PortInUse") : text.Get(status.ToString());
+            int rightAnchor = (restartButton != null && restartButton.Visible ? restartButton.Left : actionButton.Left) - DrawHelpers.Px(8, scale);
+            int pillW = DrawHelpers.MeasurePillWidth(pillText, pillFont, scale);
+            int pillX = Math.Max(padX + bubSz + DrawHelpers.Px(80, scale), rightAnchor - pillW);
+            int actualPillW = Math.Min(pillW, Math.Max(0, rightAnchor - pillX));
+            UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Pill", pillText, pillFont, DrawHelpers.PillTextAvailableWidth(actualPillW, scale), noPadding: true);
+
+            int textX = padX + bubSz + DrawHelpers.Px(10, scale);
+            int textW = Math.Max(20, pillX - textX - DrawHelpers.Px(6, scale));
+            UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Title", serviceName, nameFont, textW, noPadding: false);
+            if (!HasConflict)
+            {
+                string portText = text.Format("PortLabel", port.ToString(CultureInfo.InvariantCulture));
+                UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Port", portText, subFont, textW, noPadding: false);
+            }
+            actionButton.CollectTextOverflows(overflows, "ServerCard." + serviceName + ".Action");
         }
 
         protected override void OnPaint(PaintEventArgs e)

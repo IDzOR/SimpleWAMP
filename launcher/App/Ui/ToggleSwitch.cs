@@ -33,6 +33,23 @@ namespace SimpleWamp.App.Ui
             Invalidate();
         }
 
+        internal int MeasureMinWidth(double uiScale)
+        {
+            var activeFont = font ?? Font;
+            int textW = UiOverflowCheck.MeasureWidth(Text, activeFont, noPadding: false);
+            return DrawHelpers.Px(2, uiScale) + textW + DrawHelpers.Px(10, uiScale) + DrawHelpers.Px(32, uiScale) + DrawHelpers.Px(2, uiScale);
+        }
+
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows, string elementName)
+        {
+            var activeFont = font ?? Font;
+            if (activeFont == null) return;
+            int trackW = DrawHelpers.Px(32, scale);
+            int trackX = Width - trackW - DrawHelpers.Px(2, scale);
+            int textAvail = Math.Max(0, trackX - DrawHelpers.Px(10, scale));
+            UiOverflowCheck.Check(overflows, elementName, Text, activeFont, textAvail, noPadding: false);
+        }
+
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }

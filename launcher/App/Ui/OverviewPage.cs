@@ -111,6 +111,17 @@ namespace SimpleWamp.App.Ui
             }
         }
 
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows)
+        {
+            if (theme == null || text == null || sectionFont == null) return;
+            apacheCard.CollectTextOverflows(overflows);
+            mariaDbCard.CollectTextOverflows(overflows);
+            int padX = DrawHelpers.Px(12, scale);
+            UiOverflowCheck.Check(overflows, "Overview.QuickActions", text.Get("QuickActions"), sectionFont, Math.Max(40, Width - padX * 2), noPadding: false);
+            foreach (var tile in tiles)
+                tile.CollectTextOverflows(overflows, "Overview.Tile." + tile.Name);
+        }
+
         protected override void OnResize(EventArgs eventargs)
         {
             base.OnResize(eventargs);

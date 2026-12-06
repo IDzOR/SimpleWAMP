@@ -421,18 +421,27 @@ try {
                     Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards
                     $expectedPngs.Add([IO.Path]::GetFileName($outFile))
 
-                    if ($dpi -eq 100 -and $lang -eq 'en') {
-                        Invoke-Button $hwnd 'Settings'
-                        Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero }
-                        $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
-                        Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
-                        $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
+                    $settingsNav = if ($lang -eq 'cs') { 'Nastavení' } else { 'Settings' }
+                    $closeSwitch = if ($lang -eq 'cs') { 'Zavírat do traye' } else { 'Close to tray' }
+                    $aboutNav = if ($lang -eq 'cs') { 'O programu' } else { 'About' }
 
-                        Invoke-Button $hwnd 'About'
+                    Invoke-Button $hwnd $settingsNav
+                    Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
+                    $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
+                    Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
+                    $expectedPngs.Add([IO.Path]::GetFileName($settingsFile))
+
+                    if ($dpi -eq 100 -or $dpi -eq 200) {
+                        Invoke-Button $hwnd $aboutNav
                         Wait-Until "About page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, 'GitHub', $true) -ne [IntPtr]::Zero }
                         $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
                         Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark
                         $expectedPngs.Add([IO.Path]::GetFileName($aboutFile))
+                    }
+
+                    $overflows = @(Select-String -LiteralPath $matrixLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
+                    if ($overflows.Count -gt 0) {
+                        throw "Text overflow logged in real window [$tag]: $($overflows -join ' | ')"
                     }
 
                     if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
@@ -607,6 +616,11 @@ echo json_encode($out);
         }
         Write-Host 'PASS: active System theme followed AppsUseLightTheme and ImmersiveColorSet'
 
+        $applyOverflows = @(Select-String -LiteralPath $log -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
+        if ($applyOverflows.Count -gt 0) {
+            throw "Text overflow logged in auto-apply window: $($applyOverflows -join ' | ')"
+        }
+
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) {
             throw 'Auto-apply launcher did not exit gracefully'
         }
@@ -627,10 +641,10 @@ echo json_encode($out);
     if ($failures.Count) { throw ('Real-window checks failed: ' + ($failures -join '; ')) }
     $actualPngs = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.png' -File | ForEach-Object { $_.Name } | Sort-Object)
     $wantedPngs = @($expectedPngs | Sort-Object)
-    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 21) {
-        throw "Expected 21 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
+    if (($actualPngs -join ',') -cne ($wantedPngs -join ',') -or $actualPngs.Count -ne 41) {
+        throw "Expected 41 real-window PNGs, got $($actualPngs.Count): $($actualPngs -join ', ')"
     }
-    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 multi-DPI/theme/lang first-start + 4 Settings/About + 1 after-apply)"
+    Write-Host "PASS: captured and verified all $($actualPngs.Count) real-window PNGs (16 first-start + 16 Settings + 8 About + 1 after-apply)"
 } finally {
     $env:SIMPLEWAMP_TEST_DPI = $oldTestDpi
     if ($hadPreference) { $registry.SetValue($preferenceName, $oldValue, $oldKind) }

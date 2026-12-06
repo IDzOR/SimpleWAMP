@@ -43,6 +43,37 @@ namespace SimpleWamp.App.Ui
             Invalidate();
         }
 
+        internal int MeasureTextWidth()
+        {
+            var activeFont = font ?? Font;
+            bool tight = Icon.HasValue || TrailingIcon.HasValue;
+            return UiOverflowCheck.MeasureWidth(Text, activeFont, noPadding: tight);
+        }
+
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows, string elementName)
+        {
+            if (Kind == FlatButtonKind.IconOnly || !DrawText || string.IsNullOrEmpty(Text)) return;
+            var activeFont = font ?? Font;
+            if (activeFont == null) return;
+            if (Kind == FlatButtonKind.Tile)
+            {
+                int avail = Math.Max(0, Width - DrawHelpers.Px(6, scale));
+                UiOverflowCheck.Check(overflows, elementName, Text, activeFont, avail, noPadding: false);
+            }
+            else if (TrailingIcon.HasValue || Icon.HasValue)
+            {
+                int icoSz = DrawHelpers.Px(13, scale);
+                int gap = DrawHelpers.Px(5, scale);
+                int pad = DrawHelpers.Px(6, scale) * 2;
+                int avail = Math.Max(0, Width - pad - icoSz - gap);
+                UiOverflowCheck.Check(overflows, elementName, Text, activeFont, avail, noPadding: true);
+            }
+            else
+            {
+                UiOverflowCheck.Check(overflows, elementName, Text, activeFont, Math.Max(0, Width - DrawHelpers.Px(4, scale)), noPadding: false);
+            }
+        }
+
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs mevent) { if (mevent.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(mevent); }

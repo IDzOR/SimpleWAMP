@@ -68,11 +68,40 @@ namespace SimpleWamp.App.Ui
             compCardRect = new Rectangle(padX, idCardRect.Bottom + gap, innerW, compH);
 
             int btnH = DrawHelpers.Px(26, scale);
-            int btnW = DrawHelpers.Px(88, scale);
+            githubButton.ApplyStyle(theme, scale);
+            int btnPrefW = DrawHelpers.Px(88, scale);
+            int iconExtra = DrawHelpers.Px(13, scale) + DrawHelpers.Px(5, scale) + DrawHelpers.Px(18, scale);
+            int btnW = UiLayout.ComputeButtonWidth(btnPrefW, githubButton.MeasureTextWidth(), iconExtra, Math.Max(btnPrefW, innerW / 2));
             int footY = Math.Max(compCardRect.Bottom + gap, Height - padY - btnH);
             footerRect = new Rectangle(padX, footY, innerW, btnH);
             githubButton.Bounds = new Rectangle(footerRect.Right - btnW, footY, btnW, btnH);
-            githubButton.ApplyStyle(theme, scale);
+        }
+
+        internal void CollectTextOverflows(List<string> overflows)
+        {
+            if (theme == null || text == null || titleFont == null) return;
+            int logoSz = DrawHelpers.Px(46, scale);
+            int logoX = idCardRect.X + DrawHelpers.Px(14, scale);
+            int textX = logoX + logoSz + DrawHelpers.Px(14, scale);
+            int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(12, scale));
+            string version = typeof(AboutPage).Assembly.GetName().Version?.ToString() ?? "1.0.0.0";
+            UiOverflowCheck.Check(overflows, "About.Title", "SimpleWAMP", titleFont, textW);
+            UiOverflowCheck.Check(overflows, "About.Version", text.Format("VersionLabel", version), verFont, textW);
+            UiOverflowCheck.Check(overflows, "About.Tagline", text.Get("Tagline"), bodyFont, textW);
+
+            int padX = DrawHelpers.Px(12, scale);
+            int rowW = Math.Max(40, compCardRect.Width - padX * 2);
+            for (int i = 0; i < components.Length; i++)
+            {
+                string ver = components[i].Value ?? text.Get("UnknownVersion");
+                int total = UiOverflowCheck.MeasureWidth(components[i].Key, bodyFont) + DrawHelpers.Px(8, scale) + UiOverflowCheck.MeasureWidth(ver, bodyFont);
+                if (UiLayout.IsTextOverflowing(total, rowW))
+                    overflows.Add(UiLayout.FormatOverflowMessage("About.Component." + components[i].Key, components[i].Key + " " + ver, total, rowW));
+            }
+
+            int licW = Math.Max(40, githubButton.Left - footerRect.X - DrawHelpers.Px(8, scale));
+            UiOverflowCheck.Check(overflows, "About.License", text.Get("License"), footerFont, licW);
+            githubButton.CollectTextOverflows(overflows, "About.Button.GitHub");
         }
 
         protected override void OnResize(EventArgs eventargs)

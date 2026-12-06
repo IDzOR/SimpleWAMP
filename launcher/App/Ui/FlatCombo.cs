@@ -33,6 +33,29 @@ namespace SimpleWamp.App.Ui
             Invalidate();
         }
 
+        internal int ChromeWidth(double uiScale) =>
+            DrawHelpers.Px(8, uiScale) + DrawHelpers.Px(14, uiScale) + DrawHelpers.Px(6, uiScale) + DrawHelpers.Px(4, uiScale);
+
+        internal int MeasureMinWidth(double uiScale)
+        {
+            var activeFont = font ?? Font;
+            int maxText = 0;
+            for (int i = 0; i < Items.Count; i++)
+                maxText = Math.Max(maxText, UiOverflowCheck.MeasureWidth(GetItemText(Items[i]), activeFont, noPadding: false));
+            return maxText + ChromeWidth(uiScale);
+        }
+
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows, string elementName)
+        {
+            var activeFont = font ?? Font;
+            if (activeFont == null) return;
+            int chevSz = DrawHelpers.Px(14, scale);
+            int chevX = Width - chevSz - DrawHelpers.Px(6, scale);
+            int textAvail = Math.Max(0, chevX - DrawHelpers.Px(10, scale));
+            for (int i = 0; i < Items.Count; i++)
+                UiOverflowCheck.Check(overflows, elementName + "[" + i + "]", GetItemText(Items[i]), activeFont, textAvail, noPadding: false);
+        }
+
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
             if (theme == null || e.Index < 0 || e.Index >= Items.Count) return;

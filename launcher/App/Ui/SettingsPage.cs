@@ -137,6 +137,7 @@ namespace SimpleWamp.App.Ui
                 autoStartSwitch.Checked = settings.AutoStart;
             }
             finally { syncing = false; }
+            if (theme != null) LayoutChildren();
             Invalidate();
         }
 
@@ -182,22 +183,48 @@ namespace SimpleWamp.App.Ui
 
         private void LayoutChildren()
         {
-            if (theme == null) return;
+            if (theme == null || labelFont == null || text == null) return;
+            // Apply styles first so child fonts match the current scale before measuring text widths.
+            apachePortBox.ApplyStyle(theme, scale);
+            mariaDbPortBox.ApplyStyle(theme, scale);
+            themeCombo.ApplyStyle(theme, scale);
+            languageCombo.ApplyStyle(theme, scale);
+            var switches = new[] { browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch };
+            for (int i = 0; i < switches.Length; i++)
+                switches[i].ApplyStyle(theme, scale);
+            rootBox.ApplyStyle(theme, scale);
+            browseButton.ApplyStyle(theme, scale);
+
             int padX = DrawHelpers.Px(12, scale);
             int padY = DrawHelpers.Px(10, scale);
             int gap = DrawHelpers.Px(8, scale);
             int innerW = Math.Max(220, Width - padX * 2);
-            int leftW = (int)Math.Round((innerW - gap) / 2.3); // V2 ratio: 1fr : 1.3fr
-            int rightW = innerW - gap - leftW;
-            int rightX = padX + leftW + gap;
-
             int cardPadX = DrawHelpers.Px(10, scale);
             int cardPadY = DrawHelpers.Px(7, scale);
             int labH = DrawHelpers.Px(16, scale);
             int ctlH = DrawHelpers.Px(26, scale);
             int rowGap = DrawHelpers.Px(5, scale);
-            int smallCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + rowGap + ctlH + cardPadY;
+            int labelGap = DrawHelpers.Px(10, scale);
 
+            // Measure real label and control widths from the active font at the current scale.
+            int portMaxLabelW = Math.Max(
+                UiOverflowCheck.MeasureWidth("Apache", labelFont),
+                UiOverflowCheck.MeasureWidth("MariaDB", labelFont));
+            int lookMaxLabelW = Math.Max(
+                UiOverflowCheck.MeasureWidth(text.Get("Theme"), labelFont),
+                UiOverflowCheck.MeasureWidth(text.Get("Language"), labelFont));
+            int portMinFieldW = DrawHelpers.Px(54, scale);
+            int comboMinW = Math.Max(DrawHelpers.Px(60, scale),
+                Math.Max(themeCombo.MeasureMinWidth(scale), languageCombo.MeasureMinWidth(scale)));
+            int leftMinW = cardPadX * 2 + Math.Max(portMaxLabelW + labelGap + portMinFieldW, lookMaxLabelW + labelGap + comboMinW);
+            int rightMinW = cardPadX * 2;
+            for (int i = 0; i < switches.Length; i++)
+                rightMinW = Math.Max(rightMinW, cardPadX * 2 + switches[i].MeasureMinWidth(scale));
+
+            UiLayout.SplitSettingsColumns(innerW, gap, leftMinW, rightMinW, out int leftW, out int rightW);
+            int rightX = padX + leftW + gap;
+
+            int smallCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + rowGap + ctlH + cardPadY;
             portsCardRect = new Rectangle(padX, padY, leftW, smallCardH);
             lookCardRect = new Rectangle(padX, portsCardRect.Bottom + gap, leftW, smallCardH);
             behavCardRect = new Rectangle(rightX, padY, rightW, lookCardRect.Bottom - padY);
@@ -207,43 +234,68 @@ namespace SimpleWamp.App.Ui
             statusRect = new Rectangle(padX, rootCardRect.Bottom + DrawHelpers.Px(4, scale), innerW, DrawHelpers.Px(20, scale));
 
             // Ports controls (stacked).
-            int portLabelW = DrawHelpers.Px(64, scale);
-            int portFieldW = Math.Min(DrawHelpers.Px(86, scale), Math.Max(DrawHelpers.Px(54, scale), leftW - cardPadX * 2 - portLabelW - DrawHelpers.Px(4, scale)));
+            int leftInnerW = Math.Max(40, leftW - cardPadX * 2);
+            int portLabelW = UiLayout.ComputeLabelColumnWidth(leftInnerW, portMaxLabelW, labelGap, portMinFieldW);
+            int portFieldW = Math.Min(DrawHelpers.Px(86, scale), Math.Max(DrawHelpers.Px(44, scale), leftInnerW - portLabelW));
             int p1Y = portsCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
             apachePortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y, portFieldW, ctlH);
             mariaDbPortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y + ctlH + rowGap, portFieldW, ctlH);
-            apachePortBox.ApplyStyle(theme, scale);
-            mariaDbPortBox.ApplyStyle(theme, scale);
 
             // Appearance selects.
-            int lookLabelW = DrawHelpers.Px(56, scale);
+            int lookLabelW = UiLayout.ComputeLabelColumnWidth(leftInnerW, lookMaxLabelW, labelGap, comboMinW);
             int comboX = lookCardRect.X + cardPadX + lookLabelW;
-            int comboW = Math.Max(DrawHelpers.Px(60, scale), lookCardRect.Right - cardPadX - comboX);
+            int comboW = Math.Max(DrawHelpers.Px(54, scale), lookCardRect.Right - cardPadX - comboX);
             int l1Y = lookCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
             themeCombo.Bounds = new Rectangle(comboX, l1Y, comboW, ctlH);
             languageCombo.Bounds = new Rectangle(comboX, l1Y + ctlH + rowGap, comboW, ctlH);
-            themeCombo.ApplyStyle(theme, scale);
-            languageCombo.ApplyStyle(theme, scale);
 
             // Behavior switches (4 equal rows).
             int swTop = behavCardRect.Y + cardPadY + labH + DrawHelpers.Px(2, scale);
             int swAvail = behavCardRect.Bottom - cardPadY - swTop;
             int swH = Math.Max(DrawHelpers.Px(26, scale), swAvail / 4);
-            var switches = new[] { browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch };
             for (int i = 0; i < switches.Length; i++)
-            {
                 switches[i].Bounds = new Rectangle(behavCardRect.X + cardPadX, swTop + i * swH, behavCardRect.Width - cardPadX * 2, swH);
-                switches[i].ApplyStyle(theme, scale);
-            }
 
             // Document root field + Browse button.
-            int browseW = DrawHelpers.Px(92, scale);
+            int browsePrefW = DrawHelpers.Px(92, scale);
+            int browseW = UiLayout.ComputeButtonWidth(browsePrefW, browseButton.MeasureTextWidth(), DrawHelpers.Px(20, scale), Math.Max(browsePrefW, rootCardRect.Width / 2));
             int rY = rootCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
             int rootW = Math.Max(DrawHelpers.Px(100, scale), rootCardRect.Width - cardPadX * 2 - browseW - DrawHelpers.Px(6, scale));
             rootBox.Bounds = new Rectangle(rootCardRect.X + cardPadX, rY, rootW, ctlH);
             browseButton.Bounds = new Rectangle(rootBox.Right + DrawHelpers.Px(6, scale), rY, browseW, ctlH);
-            rootBox.ApplyStyle(theme, scale);
-            browseButton.ApplyStyle(theme, scale);
+        }
+
+        internal void CollectTextOverflows(List<string> overflows)
+        {
+            if (theme == null || text == null || labelFont == null || sectionFont == null) return;
+            int cardPadX = DrawHelpers.Px(10, scale);
+            int labelPad = DrawHelpers.Px(4, scale);
+            UiOverflowCheck.Check(overflows, "Settings.Heading.Ports", text.Get("Ports"), sectionFont, Math.Max(20, portsCardRect.Width - cardPadX * 2));
+            UiOverflowCheck.Check(overflows, "Settings.Heading.Appearance", text.Get("Appearance"), sectionFont, Math.Max(20, lookCardRect.Width - cardPadX * 2));
+            UiOverflowCheck.Check(overflows, "Settings.Heading.Behavior", text.Get("Behavior"), sectionFont, Math.Max(20, behavCardRect.Width - cardPadX * 2));
+            UiOverflowCheck.Check(overflows, "Settings.Heading.WebRoot", text.Get("WebRoot"), sectionFont, Math.Max(20, rootCardRect.Width - cardPadX * 2));
+
+            UiOverflowCheck.Check(overflows, "Settings.Label.Apache", "Apache", labelFont, Math.Max(10, apachePortBox.Left - portsCardRect.X - cardPadX - labelPad));
+            UiOverflowCheck.Check(overflows, "Settings.Label.MariaDB", "MariaDB", labelFont, Math.Max(10, mariaDbPortBox.Left - portsCardRect.X - cardPadX - labelPad));
+            UiOverflowCheck.Check(overflows, "Settings.Label.Theme", text.Get("Theme"), labelFont, Math.Max(10, themeCombo.Left - lookCardRect.X - cardPadX - labelPad));
+            UiOverflowCheck.Check(overflows, "Settings.Label.Language", text.Get("Language"), labelFont, Math.Max(10, languageCombo.Left - lookCardRect.X - cardPadX - labelPad));
+
+            themeCombo.CollectTextOverflows(overflows, "Settings.Combo.Theme");
+            languageCombo.CollectTextOverflows(overflows, "Settings.Combo.Language");
+            browserSwitch.CollectTextOverflows(overflows, "Settings.Switch.OpenBrowser");
+            minimizedSwitch.CollectTextOverflows(overflows, "Settings.Switch.StartMinimized");
+            closeToTraySwitch.CollectTextOverflows(overflows, "Settings.Switch.CloseToTray");
+            autoStartSwitch.CollectTextOverflows(overflows, "Settings.Switch.AutoStart");
+            browseButton.CollectTextOverflows(overflows, "Settings.Button.Browse");
+
+            if (statusKind != SettingsStatusKind.None && !string.IsNullOrEmpty(statusText))
+            {
+                var activeFont = statusKind == SettingsStatusKind.Busy ? labelFont : statusFont;
+                int iconReserve = (statusKind == SettingsStatusKind.Applied || statusKind == SettingsStatusKind.Valid)
+                    ? DrawHelpers.Px(13, scale) + DrawHelpers.Px(4, scale)
+                    : 0;
+                UiOverflowCheck.Check(overflows, "Settings.Status", statusText, activeFont, Math.Max(0, statusRect.Width - iconReserve), noPadding: true);
+            }
         }
 
         private void OnImmediateOptionChanged()
@@ -462,7 +514,7 @@ namespace SimpleWamp.App.Ui
 
             void DrawRowLabel(int x, int y, int w, int h, string caption)
             {
-                TextRenderer.DrawText(g, caption, labelFont, new Rectangle(x, y, Math.Max(10, w - 4), h), theme.Text,
+                TextRenderer.DrawText(g, caption, labelFont, new Rectangle(x, y, Math.Max(10, w - DrawHelpers.Px(4, scale)), h), theme.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }

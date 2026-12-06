@@ -62,14 +62,22 @@ namespace SimpleWamp.App.Ui
             float dotY = bounds.Y + (bounds.Height - dot) / 2f;
             using (var brush = new SolidBrush(fg))
                 g.FillEllipse(brush, bounds.X + padX, dotY, dot, dot);
-            var textRect = new Rectangle(bounds.X + padX + dot + gap, bounds.Y, Math.Max(0, bounds.Width - padX - dot - gap - padX / 2), bounds.Height);
+            var textRect = new Rectangle(bounds.X + padX + dot + gap, bounds.Y, PillTextAvailableWidth(bounds.Width, scale), bounds.Height);
             TextRenderer.DrawText(g, label, font, textRect, fg,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        internal static int PillTextAvailableWidth(int pillWidth, double scale)
+        {
+            int dot = Math.Max(5, Px(7, scale));
+            int padX = Px(8, scale);
+            int gap = Px(5, scale);
+            return Math.Max(0, pillWidth - padX - dot - gap - padX / 2);
         }
 
         internal static int MeasurePillWidth(string label, Font font, double scale)
         {
-            var size = TextRenderer.MeasureText(label ?? string.Empty, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            var size = TextRenderer.MeasureText(label ?? string.Empty, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             return Px(8, scale) + Math.Max(5, Px(7, scale)) + Px(5, scale) + size.Width + Px(8, scale);
         }
 

@@ -48,6 +48,13 @@ namespace SimpleWamp.App.Ui
         private static bool IsWarn(ServerStatus s) =>
             s == ServerStatus.Starting || s == ServerStatus.Stopping || s == ServerStatus.Restarting || s == ServerStatus.Unresponsive;
 
+        internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows)
+        {
+            if (string.IsNullOrEmpty(chipText) || font == null) return;
+            int pillW = Math.Min(DrawHelpers.MeasurePillWidth(chipText, font, scale), Math.Max(0, Width - DrawHelpers.Px(24, scale)));
+            UiOverflowCheck.Check(overflows, "TopStrip.Chip", chipText, font, DrawHelpers.PillTextAvailableWidth(pillW, scale), noPadding: true);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;

@@ -38,6 +38,7 @@ namespace SimpleWamp.App
         internal Control LogsAnchor => overviewPage.LogsButton;
         internal event Action<LauncherSettings> SettingsApplyRequested;
         internal event Action NoticeDismissed;
+        internal event Action<Page> PageChanged;
 
         internal LauncherView(string folder, LauncherSettings settings, Localizer text, UiTheme theme,
             Action<string> dispatch, double initialScale)
@@ -87,6 +88,17 @@ namespace SimpleWamp.App
             foreach (var entry in pages) entry.Value.Visible = entry.Key == page;
             navRail.SetActivePage(page);
             if (theme != null) LayoutAll();
+            PageChanged?.Invoke(page);
+        }
+
+        internal List<string> CollectTextOverflows(Page page)
+        {
+            var overflows = new List<string>();
+            topStrip.CollectTextOverflows(overflows);
+            if (page == Page.General) overviewPage.CollectTextOverflows(overflows);
+            else if (page == Page.Settings) settingsPage.CollectTextOverflows(overflows);
+            else if (page == Page.About) aboutPage.CollectTextOverflows(overflows);
+            return overflows;
         }
 
         private void OpenConflictPort(int serverIndex)

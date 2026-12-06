@@ -38,6 +38,7 @@ namespace SimpleWamp.App
         private Task pending = Task.CompletedTask;
         private LauncherSettings queuedSettings;
         private readonly string[] serverConflicts = new string[2];
+        private readonly HashSet<string> loggedOverflows = new HashSet<string>(StringComparer.Ordinal);
         private int conflictTick;
         private double currentScale = 1.0;
         private bool closing, forceExit, canClose, resourcesDisposed;
@@ -138,6 +139,17 @@ namespace SimpleWamp.App
             {
                 view.ShowPage(page);
                 view.LayoutAll();
+                var overflows = view.CollectTextOverflows(page);
+                if (overflows.Count > 0)
+                {
+                    foreach (var line in overflows)
+                    {
+                        log?.Write(line);
+                        Console.Error.WriteLine(line);
+                    }
+                    throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                        "Text overflow on {0} ({1}-{2}-{3}): {4}", page, settings.Theme, percent, settings.Language, string.Join("; ", overflows)));
+                }
                 using (var bitmap = new Bitmap(size.Width, size.Height))
                 {
                     view.DrawToBitmap(bitmap, new Rectangle(Point.Empty, size));
@@ -160,6 +172,7 @@ namespace SimpleWamp.App
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale);
             view.SettingsApplyRequested += RequestApplySettings;
             view.NoticeDismissed += () => view.HideNotice();
+            view.PageChanged += _ => CheckAndLogTextOverflows();
             Controls.Add(view);
             view.ShowPage(page);
             if (IsHandleCreated) theme.ApplyTitleBar(Handle);
@@ -211,6 +224,16 @@ namespace SimpleWamp.App
             view.LayoutAll();
             Invalidate(true);
             Update();
+            CheckAndLogTextOverflows();
+        }
+
+        private void CheckAndLogTextOverflows()
+        {
+            if (Preview || view == null || log == null || !IsHandleCreated || !Visible || ClientSize.Width < Px(200) || (!testDpiOverride.HasValue && testExit == null)) return;
+            foreach (var line in view.CollectTextOverflows(view.CurrentPage))
+            {
+                if (loggedOverflows.Add(line)) log.Write(line);
+            }
         }
 
         protected override void WndProc(ref Message m)
