@@ -28,5 +28,45 @@ namespace SimpleWamp.Core
         }
 
         public static int Pixels(int logicalUnits, double scale) => (int)Math.Round(logicalUnits * scale);
+
+        // Pure window size computation using the target DPI's own non-client frame (from AdjustWindowRectExForDpi).
+        public static void ComputeWindowSizeForDpi(int logicalClientWidth, int logicalClientHeight,
+            int targetDpi, int? testDpiPercent, double previewScale,
+            int frameWidthAtTargetDpi, int frameHeightAtTargetDpi,
+            out int targetClientWidth, out int targetClientHeight,
+            out int targetWindowWidth, out int targetWindowHeight)
+        {
+            double scale = Resolve(targetDpi, testDpiPercent, previewScale);
+            targetClientWidth = Pixels(logicalClientWidth, scale);
+            targetClientHeight = Pixels(logicalClientHeight, scale);
+            targetWindowWidth = targetClientWidth + Math.Max(0, frameWidthAtTargetDpi);
+            targetWindowHeight = targetClientHeight + Math.Max(0, frameHeightAtTargetDpi);
+        }
+
+        // Combines Windows' WM_DPICHANGED suggested RECT with the recomputed minimum window size at the new DPI.
+        public static void ComputeDpiChangedBounds(int suggestedLeft, int suggestedTop, int suggestedWidth, int suggestedHeight,
+            int minWindowWidth, int minWindowHeight,
+            out int x, out int y, out int width, out int height)
+        {
+            x = suggestedLeft;
+            y = suggestedTop;
+            int safeMinW = Math.Max(0, minWindowWidth);
+            int safeMinH = Math.Max(0, minWindowHeight);
+            width = suggestedWidth > 0 ? Math.Max(suggestedWidth, safeMinW) : safeMinW;
+            height = suggestedHeight > 0 ? Math.Max(suggestedHeight, safeMinH) : safeMinH;
+        }
+
+        // Verifies post-SetWindowPos ClientSize against target scaled client size (tolerancePx = 1).
+        public static bool NeedsClientCorrection(int actualClientWidth, int actualClientHeight,
+            int targetClientWidth, int targetClientHeight, int tolerancePx,
+            out int correctedWidth, out int correctedHeight)
+        {
+            int tol = Math.Max(0, tolerancePx);
+            bool shortW = actualClientWidth < targetClientWidth - tol;
+            bool shortH = actualClientHeight < targetClientHeight - tol;
+            correctedWidth = shortW ? targetClientWidth : actualClientWidth;
+            correctedHeight = shortH ? targetClientHeight : actualClientHeight;
+            return shortW || shortH;
+        }
     }
 }

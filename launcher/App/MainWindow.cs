@@ -205,7 +205,7 @@ namespace SimpleWamp.App
         {
             base.OnHandleCreated(e);
             theme?.ApplyTitleBar(Handle);
-            if (!Preview) ApplyWindowScale(QueryWindowDpi(Handle), suggestedPosition: null);
+            if (!Preview) ApplyWindowScale(QueryWindowDpi(Handle), suggestedRect: null);
         }
 
         protected override void OnShown(EventArgs e)
@@ -213,7 +213,7 @@ namespace SimpleWamp.App
             base.OnShown(e);
             if (!Preview)
             {
-                ApplyWindowScale(QueryWindowDpi(Handle), suggestedPosition: null);
+                ApplyWindowScale(QueryWindowDpi(Handle), suggestedRect: null);
                 log?.Write(string.Format(CultureInfo.InvariantCulture,
                     "First render scale: {0:0.00} (windowDpi={1}, testOverride={2}, client={3}x{4})",
                     currentScale, QueryWindowDpi(Handle), testDpiOverride?.ToString(CultureInfo.InvariantCulture) ?? "none",
@@ -242,14 +242,14 @@ namespace SimpleWamp.App
             const int WM_DPICHANGED = 0x02E0;
             if (m.Msg == WM_DPICHANGED && !Preview && !testDpiOverride.HasValue && IsHandleCreated)
             {
+                int oldDpi = (int)Math.Round(currentScale * 96.0);
                 int newDpi = (int)(m.WParam.ToInt64() & 0xFFFF);
-                Point? suggested = null;
+                NativeRect? suggested = null;
                 if (m.LParam != IntPtr.Zero)
-                {
-                    var rect = Marshal.PtrToStructure<NativeRect>(m.LParam);
-                    suggested = new Point(rect.Left, rect.Top);
-                }
+                    suggested = Marshal.PtrToStructure<NativeRect>(m.LParam);
                 ApplyWindowScale(newDpi, suggested);
+                log?.Write(string.Format(CultureInfo.InvariantCulture,
+                    "DPI changed: {0}->{1}, client={2}x{3}", oldDpi, newDpi, ClientSize.Width, ClientSize.Height));
                 m.Result = IntPtr.Zero;
                 return;
             }
@@ -259,32 +259,72 @@ namespace SimpleWamp.App
                 QueueSystemThemeRefresh();
         }
 
-        private void ApplyWindowScale(int windowDpi, Point? suggestedPosition)
+        private void ApplyWindowScale(int windowDpi, NativeRect? suggestedRect)
         {
             double nextScale = UiScale.Resolve(windowDpi, testDpiOverride, previewScale);
             bool changed = Math.Abs(nextScale - currentScale) > 0.001;
             currentScale = nextScale;
-            var targetClient = new Size(Px(LauncherView.LogicalWidth), Px(LauncherView.LogicalHeight));
-            var chrome = new Size(Math.Max(0, Width - ClientSize.Width), Math.Max(0, Height - ClientSize.Height));
-            var targetMin = new Size(targetClient.Width + chrome.Width, targetClient.Height + chrome.Height);
-            if (MinimumSize != targetMin) MinimumSize = targetMin;
-            if (changed || ClientSize.Width < targetClient.Width || ClientSize.Height < targetClient.Height ||
-                (suggestedPosition == null && !Visible))
+
+            int effectiveFrameDpi = windowDpi > 0 ? windowDpi : 96;
+            MeasureFrameForDpi(effectiveFrameDpi, out int frameW, out int frameH);
+            UiScale.ComputeWindowSizeForDpi(LauncherView.LogicalWidth, LauncherView.LogicalHeight,
+                effectiveFrameDpi, testDpiOverride, previewScale, frameW, frameH,
+                out int targetClientW, out int targetClientH, out int targetMinW, out int targetMinH);
+
+            var targetClient = new Size(targetClientW, targetClientH);
+            var targetMin = new Size(targetMinW, targetMinH);
+
+            // Clear MinimumSize before resizing so 150% -> 100% moves are not blocked by the old larger minimum.
+            if (MinimumSize != Size.Empty && MinimumSize != targetMin) MinimumSize = Size.Empty;
+            if (suggestedRect.HasValue)
             {
-                if (suggestedPosition.HasValue)
+                var s = suggestedRect.Value;
+                UiScale.ComputeDpiChangedBounds(s.Left, s.Top, s.Right - s.Left, s.Bottom - s.Top,
+                    targetMinW, targetMinH, out int x, out int y, out int w, out int h);
+                SetWindowPos(Handle, IntPtr.Zero, x, y, w, h, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+                if (UiScale.NeedsClientCorrection(ClientSize.Width, ClientSize.Height, targetClientW, targetClientH, 1,
+                    out int corrW, out int corrH))
                 {
-                    SetWindowPos(Handle, IntPtr.Zero, suggestedPosition.Value.X, suggestedPosition.Value.Y,
-                        targetMin.Width, targetMin.Height, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
-                }
-                else if (ClientSize != targetClient)
-                {
-                    ClientSize = targetClient;
+                    ClientSize = new Size(corrW, corrH);
                 }
             }
+            else if (changed || ClientSize.Width < targetClient.Width || ClientSize.Height < targetClient.Height || !Visible)
+            {
+                if (ClientSize != targetClient) ClientSize = targetClient;
+            }
+            if (MinimumSize != targetMin) MinimumSize = targetMin;
             if (view != null)
             {
                 view.Bounds = new Rectangle(Point.Empty, ClientSize);
                 view.ApplyLayout(theme, currentScale);
+                CheckAndLogTextOverflows();
+            }
+        }
+
+        private void MeasureFrameForDpi(int dpi, out int frameW, out int frameH)
+        {
+            var rect = new NativeRect();
+            var cp = CreateParams;
+            uint style = unchecked((uint)cp.Style);
+            uint exStyle = unchecked((uint)cp.ExStyle);
+            bool ok = false;
+            try
+            {
+                ok = AdjustWindowRectExForDpi(ref rect, style, false, exStyle, (uint)Math.Max(96, dpi));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                ok = AdjustWindowRectEx(ref rect, style, false, exStyle);
+            }
+            if (ok)
+            {
+                frameW = Math.Max(0, rect.Right - rect.Left);
+                frameH = Math.Max(0, rect.Bottom - rect.Top);
+            }
+            else
+            {
+                frameW = Math.Max(0, Width - ClientSize.Width);
+                frameH = Math.Max(0, Height - ClientSize.Height);
             }
         }
 
@@ -307,6 +347,12 @@ namespace SimpleWamp.App
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool AdjustWindowRectExForDpi(ref NativeRect lpRect, uint dwStyle, bool bMenu, uint dwExStyle, uint dpi);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool AdjustWindowRectEx(ref NativeRect lpRect, uint dwStyle, bool bMenu, uint dwExStyle);
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => QueueSystemThemeRefresh();
 
