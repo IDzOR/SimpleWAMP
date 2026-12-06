@@ -4,7 +4,7 @@ Testujte v čisté kopii balíku, ne ve složce se svými weby nebo databází. 
 
 ## Kde co v okně najdete
 
-Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „X z 2 běží“) a vlevo úzkou svislou lištu se třemi ikonami stránek:
+Okno SimpleWAMP má dole společnou stavovou lištu s přehledem („Vše běží“ / „X z 2 běží“) a vlevo úzkou svislou lištu se třemi ikonami stránek:
 - **Přehled** (horní ikona mřížky) — karty **Apache** a **MariaDB** (stav, port, Spustit / Zastavit, u Apache i restart) a čtyři rychlé dlaždice (**Otevřít localhost**, **phpMyAdmin**, **Složka root**, **Logy**).
 - **Nastavení** (prostřední ikona ozubeného kola) — porty Apache a MariaDB, **Vzhled** (Motiv, Jazyk), **Chování** (čtyři přepínače) a **Kořen webu** (pole cesty + **Procházet…**). Nastavení **nemá potvrzovací tlačítko**: přepínače a rozbalovací seznamy se použijí okamžitě; porty a kořen webu se při psaní kontrolují („Platná změna“ zeleně, chyba červeně) a použijí se po stisku **Enter** nebo po opuštění pole. Průběh ukazuje pravý spodní stavový řádek (**Restartuji …** → **Použito**).
 - **O programu** (spodní ikona „i“) — logo, verze spouštěče, skutečné verze komponent ze souborů balíku, licence a tlačítko **GitHub**.
@@ -39,7 +39,7 @@ Okno SimpleWAMP má nahoře stavový pruh s přehledem („Vše běží“ / „
 ## 1. První spuštění, cesty s mezerami a PHP alias u diakritiky (AC-9)
 
 1. **Český start:** V hlavní složce (`$main`) spusťte `SimpleWAMP.exe` dvojklikem. Na Windows s českým jazykem zobrazení (**Nastavení Windows → Čas a jazyk → Jazyk a oblast**) musí okno naběhnout česky na stránce **Přehled** bez prázdných řádků nebo uříznutých popisků. Na nečeských Windows označte krok 1.1 jako N/A.
-2. **Cesta s mezerami:** Počkejte, až karty **Apache** a **MariaDB** ukážou zelený štítek **Běží** a horní pruh ukáže **Vše běží**. Klikněte na dlaždici **Otevřít localhost** (stránka zobrazí `PHP Version` s verzí) a na **phpMyAdmin** (přihlášení `root` / výchozí heslo `usbw`). Potom balík ukončete přes ikonu v oznamovací oblasti → **Ukončit**.
+2. **Cesta s mezerami:** Počkejte, až karty **Apache** a **MariaDB** ukážou zelený štítek **Běží** a spodní stavová lišta ukáže **Vše běží**. Klikněte na dlaždici **Otevřít localhost** (stránka zobrazí `PHP Version` s verzí) a na **phpMyAdmin** (přihlášení `root` / výchozí heslo `usbw`). Potom balík ukončete přes ikonu v oznamovací oblasti → **Ukončit**.
 3. **Cesta s diakritikou a PHP alias:** Otevřete druhou kopii příkazem `Invoke-Item -LiteralPath $accented` a spusťte `SimpleWAMP.exe`. Spouštěč pro PHP automaticky použije ASCII alias (krátkou 8.3 cestu nebo NTFS junction v `AppData\Local`), takže **Apache, PHP (včetně mysqli), MariaDB i phpMyAdmin mají fungovat**. Zkontrolujte v `logs\simplewamp.log` řádek `PHP: using ASCII ...`. Pokud by na disku nebyl dostupný ani 8.3 název ani junction, nahoře v okně se zobrazí nemodální **pruh upozornění** (okno zůstává ovladatelné, neblokuje ukončení). Po kontrole druhou kopii ukončete a pokračujte v hlavní kopii (`$main`).
 
 ---

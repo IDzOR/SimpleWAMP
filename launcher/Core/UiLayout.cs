@@ -56,12 +56,12 @@ namespace SimpleWamp.Core
         }
 
         public const int BaseClientLogicalWidth = 520;
-        public const int BaseClientLogicalHeight = 330;
-        public const int TopStripLogicalHeight = 28;
+        public const int BaseClientLogicalHeight = 302;
+        public const int StatusBarLogicalHeight = 24;
         public const int NoticeBarLogicalHeight = 28;
 
         // Returns the required client logical height so showing NoticeBar expands the window
-        // instead of shrinking the page viewport and clipping the Settings status line.
+        // instead of shrinking the page viewport and clipping the page contents.
         public static int ComputeRequiredClientLogicalHeight(bool noticeVisible)
         {
             return BaseClientLogicalHeight + (noticeVisible ? NoticeBarLogicalHeight : 0);
@@ -69,7 +69,7 @@ namespace SimpleWamp.Core
 
         public static int ComputePageViewportHeight(int clientHeightPx, double scale, bool noticeVisible)
         {
-            int stripH = UiScale.Pixels(TopStripLogicalHeight, scale);
+            int stripH = UiScale.Pixels(StatusBarLogicalHeight, scale);
             int noticeH = noticeVisible ? UiScale.Pixels(NoticeBarLogicalHeight, scale) : 0;
             return Math.Max(0, clientHeightPx - stripH - noticeH);
         }
@@ -85,9 +85,7 @@ namespace SimpleWamp.Core
             int rowGap = UiScale.Pixels(5, scale);
             int smallCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + rowGap + ctlH + cardPadY;
             int rootCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + cardPadY;
-            int statusGap = UiScale.Pixels(4, scale);
-            int statusH = UiScale.Pixels(20, scale);
-            return padY + smallCardH + gap + smallCardH + gap + rootCardH + statusGap + statusH;
+            return padY + smallCardH + gap + smallCardH + gap + rootCardH;
         }
 
         public static int ComputeOverviewContentBottom(double scale, int conflictCardCount)

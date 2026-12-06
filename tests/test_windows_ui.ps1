@@ -206,7 +206,6 @@ public static class RealLauncherWindow
     public static bool VerifyOverviewCardsNotBlank(Bitmap bmp, int clientX, int clientY, int clientW, int clientH,
         double scale, int expectedCardRgb, int expectedPageRgb, out string report)
     {
-        int stripH = Px(28, scale);
         int railW = Px(52, scale);
         int padX = Px(12, scale);
         int padY = Px(10, scale);
@@ -230,7 +229,7 @@ public static class RealLauncherWindow
 
         for (int i = 0; i < 2; i++)
         {
-            int cy = clientY + stripH + padY + i * (cardH + gap);
+            int cy = clientY + padY + i * (cardH + gap);
             Color sampleBg = bmp.GetPixel(Math.Min(bmp.Width - 1, cardX + Px(6, scale)), Math.Min(bmp.Height - 1, cy + Px(6, scale)));
             bgDiffs[i] = ColorDistance(sampleBg, expectedCard);
             if (bgDiffs[i] > 18) ok = false;
@@ -249,7 +248,7 @@ public static class RealLauncherWindow
             if (nameCounts[i] < minName || portCounts[i] < minPort || ctrlCounts[i] < minCtrl) ok = false;
         }
 
-        int tilesTop = clientY + stripH + padY + 2 * cardH + gap + Px(30, scale);
+        int tilesTop = clientY + padY + 2 * cardH + gap + Px(30, scale);
         int tilesBottom = tilesTop + Px(54, scale);
         int tilePixels = CountNonBackground(bmp, cardX, tilesTop, cardX + cardW, tilesBottom, expectedPage);
         if (tilePixels < minTiles) ok = false;
@@ -529,7 +528,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
     }
     $scale = $TestDpi / 100.0
-    $expectedH = [int][Math]::Round((330 + $ExtraLogicalHeight) * $scale)
+    $expectedH = [int][Math]::Round((302 + $ExtraLogicalHeight) * $scale)
     if ([Math]::Abs($client.Bottom - $expectedH) -gt 24) {
         throw "Client height $($client.Bottom) did not match expected scaled height $expectedH for test DPI $TestDpi (extra=$ExtraLogicalHeight)"
     }
@@ -547,6 +546,10 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
         }
         if ($colors.Count -lt 3) { throw 'PrintWindow returned a blank launcher client area' }
+        $barX = $origin.X - $rect.Left + $client.Right - [int][Math]::Round(4 * $scale)
+        $barY = $origin.Y - $rect.Top + $client.Bottom - [int][Math]::Round(4 * $scale)
+        $barRgb = if ($IsDark) { 0x21252C } else { 0xFFFFFF }
+        if (($bitmap.GetPixel($barX, $barY).ToArgb() -band 0xFFFFFF) -ne $barRgb) { throw 'Global bottom status bar is missing' }
         $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
         $cardInfo = ''
         if ($CheckOverviewCards) {

@@ -84,9 +84,9 @@ namespace SimpleWamp.Tests
         [InlineData(1.5)]
         [InlineData(1.75)]
         [InlineData(2.0)]
-        public void NoticeBarWithoutWindowGrowthWouldClipSettingsStatusLine(double scale)
+        public void NoticeBarWithoutWindowGrowthWouldClipSettingsContent(double scale)
         {
-            // Proves the RV-05 bug: keeping base 330 logical px while showing the 28px NoticeBar clips Settings.Status.
+            // Keep space for the settings cards even when the optional notice is visible.
             int fixedClientH = UiScale.Pixels(UiLayout.BaseClientLogicalHeight, scale);
             int shrunkViewport = UiLayout.ComputePageViewportHeight(fixedClientH, scale, noticeVisible: true);
             int settingsBottom = UiLayout.ComputeSettingsContentBottom(scale);
@@ -107,7 +107,8 @@ namespace SimpleWamp.Tests
         public void AllThreePagesFitWithoutVerticalClippingWithAndWithoutNoticeBar(double scale, bool noticeVisible)
         {
             int requiredLogicalH = UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible);
-            Assert.Equal(noticeVisible ? 358 : 330, requiredLogicalH);
+            Assert.Equal(noticeVisible ? 330 : 302, requiredLogicalH);
+            Assert.Equal(24, UiLayout.StatusBarLogicalHeight);
 
             int clientH = UiScale.Pixels(requiredLogicalH, scale);
             int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);

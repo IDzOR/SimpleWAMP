@@ -8,7 +8,7 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App.Ui
 {
-    // V2 Settings page: 2 columns (Ports + Appearance left, Behavior right), Web root full-width bottom, right-aligned status line.
+    // V2 Settings page: 2 columns (Ports + Appearance left, Behavior right), Web root full-width bottom.
     // No Save button: switches and selects apply immediately; ports and root apply on Enter or blur when valid.
     internal sealed class SettingsPage : Panel
     {
@@ -21,18 +21,15 @@ namespace SimpleWamp.App.Ui
         private readonly ToggleSwitch browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch;
         private UiTheme theme;
         private double scale = 1.0;
-        private Font sectionFont, labelFont, statusFont;
+        private Font sectionFont, labelFont;
         private Localizer text;
         private LauncherSettings committed;
         private bool syncing;
-        private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect, statusRect;
-        private static readonly System.Diagnostics.Stopwatch statusClock = System.Diagnostics.Stopwatch.StartNew();
-        private readonly StatusLine status = new StatusLine(() => statusClock.Elapsed);
-        private readonly Timer statusTimer = new Timer { Interval = 100 };
-        private SettingsStatusKind statusKind => status.Kind;
-        private string statusText => status.Message;
+        private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect;
 
         internal event Action<LauncherSettings> ApplyRequested;
+        internal event Action<SettingsStatusKind, string> StatusChanged;
+        internal event Action EditCorrected;
 
         internal SettingsPage(string folder, LauncherSettings initial, Localizer localizer)
         {
@@ -71,12 +68,6 @@ namespace SimpleWamp.App.Ui
                 browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch
             });
 
-            statusTimer.Tick += (_, __) =>
-            {
-                if (statusKind != SettingsStatusKind.None) return;
-                statusTimer.Stop();
-                Invalidate(statusRect);
-            };
             SyncFromSettings(initial, localizer);
         }
 
@@ -158,12 +149,7 @@ namespace SimpleWamp.App.Ui
             else mariaDbPortBox.FocusAndSelect();
         }
 
-        internal void SetStatus(SettingsStatusKind kind, string message)
-        {
-            status.Show(kind, message);
-            statusTimer.Enabled = kind != SettingsStatusKind.None && kind != SettingsStatusKind.Invalid && kind != SettingsStatusKind.Busy;
-            Invalidate(statusRect.IsEmpty ? ClientRectangle : statusRect);
-        }
+        private void SetStatus(SettingsStatusKind kind, string message) => StatusChanged?.Invoke(kind, message);
 
         internal void SetBusy(bool busy)
         {
@@ -188,7 +174,6 @@ namespace SimpleWamp.App.Ui
             BackColor = theme.Page;
             UiFonts.ReplaceOwned(ref sectionFont, 11f, scale, FontStyle.Bold);
             UiFonts.ReplaceOwned(ref labelFont, 12f, scale, FontStyle.Regular);
-            UiFonts.ReplaceOwned(ref statusFont, 11f, scale, FontStyle.Bold);
             LayoutChildren();
             Invalidate();
         }
@@ -244,7 +229,6 @@ namespace SimpleWamp.App.Ui
 
             int rootCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + cardPadY;
             rootCardRect = new Rectangle(padX, lookCardRect.Bottom + gap, innerW, rootCardH);
-            statusRect = new Rectangle(padX, rootCardRect.Bottom + DrawHelpers.Px(4, scale), innerW, DrawHelpers.Px(20, scale));
 
             // Ports controls (stacked).
             int leftInnerW = Math.Max(40, leftW - cardPadX * 2);
@@ -301,16 +285,8 @@ namespace SimpleWamp.App.Ui
             autoStartSwitch.CollectTextOverflows(overflows, "Settings.Switch.AutoStart");
             browseButton.CollectTextOverflows(overflows, "Settings.Button.Browse");
 
-            if (statusKind != SettingsStatusKind.None && !string.IsNullOrEmpty(statusText))
-            {
-                var activeFont = statusKind == SettingsStatusKind.Busy ? labelFont : statusFont;
-                int iconReserve = (statusKind == SettingsStatusKind.Applied || statusKind == SettingsStatusKind.Valid)
-                    ? DrawHelpers.Px(13, scale) + DrawHelpers.Px(4, scale)
-                    : 0;
-                UiOverflowCheck.Check(overflows, "Settings.Status", statusText, activeFont, Math.Max(0, statusRect.Width - iconReserve), noPadding: true);
-            }
-            if (UiLayout.IsVerticallyClipped(statusRect.Bottom, Height))
-                overflows.Add(UiLayout.FormatVerticalClipMessage("Settings.Status", statusRect.Bottom, Height));
+            if (UiLayout.IsVerticallyClipped(rootCardRect.Bottom, Height))
+                overflows.Add(UiLayout.FormatVerticalClipMessage("Settings.WebRoot", rootCardRect.Bottom, Height));
         }
 
         private void OnImmediateOptionChanged()
@@ -351,8 +327,7 @@ namespace SimpleWamp.App.Ui
             else
             {
                 box.State = FieldState.Normal;
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
-                    SetStatus(SettingsStatusKind.None, string.Empty);
+                EditCorrected?.Invoke();
             }
         }
 
@@ -373,8 +348,7 @@ namespace SimpleWamp.App.Ui
             int current = isApache ? committed.ApachePort : committed.MariaDbPort;
             if (port == current)
             {
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
-                    SetStatus(SettingsStatusKind.None, string.Empty);
+                EditCorrected?.Invoke();
                 return;
             }
             syncing = true;
@@ -404,8 +378,7 @@ namespace SimpleWamp.App.Ui
             else
             {
                 rootBox.State = FieldState.Normal;
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
-                    SetStatus(SettingsStatusKind.None, string.Empty);
+                EditCorrected?.Invoke();
             }
         }
 
@@ -421,8 +394,7 @@ namespace SimpleWamp.App.Ui
             rootBox.State = FieldState.Normal;
             if (string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
             {
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
-                    SetStatus(SettingsStatusKind.None, string.Empty);
+                EditCorrected?.Invoke();
                 return;
             }
             syncing = true;
@@ -498,27 +470,6 @@ namespace SimpleWamp.App.Ui
             DrawRowLabel(lookCardRect.X + cardPadX, themeCombo.Top, themeCombo.Left - lookCardRect.X - cardPadX, themeCombo.Height, text.Get("Theme"));
             DrawRowLabel(lookCardRect.X + cardPadX, languageCombo.Top, languageCombo.Left - lookCardRect.X - cardPadX, languageCombo.Height, text.Get("Language"));
 
-            // Right-aligned status line.
-            if (statusKind != SettingsStatusKind.None && !string.IsNullOrEmpty(statusText))
-            {
-                Color fg = statusKind == SettingsStatusKind.Error || statusKind == SettingsStatusKind.Invalid ? theme.Red
-                    : statusKind == SettingsStatusKind.Busy ? theme.Muted
-                    : theme.Green;
-                var activeFont = statusKind == SettingsStatusKind.Busy ? labelFont : statusFont;
-                var measured = TextRenderer.MeasureText(statusText, activeFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-                int textW = Math.Min(measured.Width + 2, statusRect.Width);
-                int textX = statusRect.Right - textW;
-                TextRenderer.DrawText(g, statusText, activeFont, new Rectangle(textX, statusRect.Y, textW, statusRect.Height), fg,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                if (statusKind == SettingsStatusKind.Applied || statusKind == SettingsStatusKind.Valid)
-                {
-                    int icoSz = DrawHelpers.Px(13, scale);
-                    int icoX = textX - icoSz - DrawHelpers.Px(4, scale);
-                    if (icoX >= statusRect.X)
-                        SvgIcons.Draw(g, UiIcon.Check, new RectangleF(icoX, statusRect.Y + (statusRect.Height - icoSz) / 2f, icoSz, icoSz), fg, 2f);
-                }
-            }
-
             void DrawCard(Rectangle rect, string heading)
             {
                 DrawHelpers.FillAndDrawRounded(g, rect, r, theme.Card, theme.Border, bw);
@@ -539,10 +490,8 @@ namespace SimpleWamp.App.Ui
             base.Dispose(disposing);
             if (disposing)
             {
-                statusTimer.Dispose();
                 UiFonts.DisposeOwned(ref sectionFont);
                 UiFonts.DisposeOwned(ref labelFont);
-                UiFonts.DisposeOwned(ref statusFont);
             }
         }
     }

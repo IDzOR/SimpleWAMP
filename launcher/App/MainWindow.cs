@@ -139,6 +139,7 @@ namespace SimpleWamp.App
             view.ApplyLayout(theme, currentScale);
             view.SetServer(0, ServerStatus.Running, true, true, settings.ApachePort, null);
             view.SetServer(1, ServerStatus.Stopped, false, true, settings.MariaDbPort, null);
+            view.SetServerSummary(TrayState.Partial, null);
             foreach (Page page in Enum.GetValues(typeof(Page)))
             {
                 view.ShowPage(page);
@@ -157,8 +158,9 @@ namespace SimpleWamp.App
                 using (var bitmap = new Bitmap(size.Width, size.Height))
                 {
                     view.DrawToBitmap(bitmap, new Rectangle(Point.Empty, size));
-                    if (bitmap.GetPixel(Px(4), Px(LauncherView.TopStripLogicalHeight + 8)).ToArgb() != theme.Bar.ToArgb() ||
-                        bitmap.GetPixel(Px(LauncherView.RailLogicalWidth + 6), Px(LauncherView.TopStripLogicalHeight + 4)).ToArgb() != theme.Page.ToArgb())
+                    if (bitmap.GetPixel(Px(4), Px(8)).ToArgb() != theme.Bar.ToArgb() ||
+                        bitmap.GetPixel(Px(LauncherView.RailLogicalWidth + 6), Px(4)).ToArgb() != theme.Page.ToArgb() ||
+                        bitmap.GetPixel(size.Width - Px(4), size.Height - Px(4)).ToArgb() != theme.Bar.ToArgb())
                         throw new InvalidDataException("Screenshot does not contain the expected V2 rail and page background.");
                     bitmap.Save(Path.Combine(directory, $"{page.ToString().ToLowerInvariant()}-{settings.Theme}-{percent}-{settings.Language}.png"),
                         System.Drawing.Imaging.ImageFormat.Png);
@@ -739,6 +741,7 @@ namespace SimpleWamp.App
                 bool dbFailed = serverConflicts[1] != null || serverFailures[1] != null || db.UnexpectedExit;
                 var state = TrayStatus.Map(web, sql, apacheFailed, dbFailed);
                 string errorDetail = serverConflicts[0] ?? serverConflicts[1] ?? serverFailures[0] ?? serverFailures[1];
+                view.SetServerSummary(state, errorDetail);
                 string tooltip = TrayStatus.FormatTooltip(state, text, errorDetail);
                 if (lastTrayState != state)
                 {
