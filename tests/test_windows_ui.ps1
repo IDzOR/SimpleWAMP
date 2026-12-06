@@ -652,7 +652,13 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
         ($actual -eq [int] $Dark)
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0,    [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
+function Test-RailIconTonePixel([int] $R, [int] $G, [int] $B, [string] $Tone) {
+    if ($Tone -eq 'red') { return (($R - $G) -gt 50 -and [Math]::Abs($G - $B) -lt 24) }
+    if ($Tone -eq 'green') { return (($G - $R) -gt 50 -and ($G - $B) -gt 40) }
+    throw "Unsupported rail icon tone: $Tone"
+}
+
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -737,27 +743,28 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
             if ($redBorder -lt 8) { throw "Rejected edit has no red border in $FileName ($redBorder pixels)" }
         }
-        if ($CheckErrorRail) {
+        $railTone = if ($CheckRailTone) { $CheckRailTone } elseif ($CheckErrorRail) { 'red' } else { '' }
+        if ($railTone) {
             $railLeft = $clientX + [int][Math]::Round(8 * $scale)
             $railRight = $clientX + [int][Math]::Round(44 * $scale)
             $dbTop = $clientY + $client.Bottom - [int][Math]::Round(28 * $scale)
             $dbBottom = $clientY + $client.Bottom - [int][Math]::Round(8 * $scale)
             $apacheTop = $clientY + $client.Bottom - [int][Math]::Round(52 * $scale)
             $apacheBottom = $clientY + $client.Bottom - [int][Math]::Round(32 * $scale)
-            $apacheRed = 0
-            $dbRed = 0
+            $apacheHits = 0
+            $dbHits = 0
             for ($x = $railLeft; $x -lt $railRight; $x++) {
                 for ($y = $apacheTop; $y -lt $apacheBottom; $y++) {
                     $c = $bitmap.GetPixel($x, $y)
-                    if (($c.R - $c.G) -gt 50 -and [Math]::Abs($c.G - $c.B) -lt 24) { $apacheRed++ }
+                    if (Test-RailIconTonePixel $c.R $c.G $c.B $railTone) { $apacheHits++ }
                 }
                 for ($y = $dbTop; $y -lt $dbBottom; $y++) {
                     $c = $bitmap.GetPixel($x, $y)
-                    if (($c.R - $c.G) -gt 50 -and [Math]::Abs($c.G - $c.B) -lt 24) { $dbRed++ }
+                    if (Test-RailIconTonePixel $c.R $c.G $c.B $railTone) { $dbHits++ }
                 }
             }
-            if ($apacheRed -lt 8 -or $dbRed -lt 8) {
-                throw "Red rail status icons not painted in $FileName (apache=$apacheRed, db=$dbRed)"
+            if ($apacheHits -lt 8 -or $dbHits -lt 8) {
+                throw "$railTone rail status icons not painted in $FileName (apache=$apacheHits, db=$dbHits)"
             }
         }
         if ($MessageTone) {
@@ -847,6 +854,7 @@ $themes = 'light','dark'
 $languages = 'en','cs'
 $pageDpis = 100,125,150,200
 $aboutDpis = 100,150,200
+$langDropdownDpis = 100,150
 $stateDpis = 100,150
 $notice200Cases = @(@{ Theme = 'light'; Lang = 'cs' }, @{ Theme = 'dark'; Lang = 'en' })
 $afterApplyPng = 'after-apply-light-100-en.png'
@@ -869,6 +877,9 @@ function Get-ExpectedRealWindowPngs {
                 if ($dpi -in $aboutDpis) {
                     "about-$tag.png"
                     "dropdown-$tag.png"
+                }
+                if ($dpi -in $langDropdownDpis) {
+                    "dropdown-lang-$tag.png"
                 }
             }
             "state-error-rail-$theme-100-$lang.png"
@@ -941,7 +952,7 @@ try {
                         throw "Launcher log did not record expected First render scale: $scaleText [$tag]"
                     }
                     $outFile = Join-Path $OutputDirectory "first-start-$tag.png"
-                    Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards
+                    Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards -CheckRailTone 'green'
 
                     $settingsNav = Get-UiLabel $lang 'Settings'
                     $closeSwitch = Get-UiLabel $lang 'CloseToTray'
@@ -955,6 +966,11 @@ try {
                         $comboText = if ($lang -eq 'cs') { 'Podle syst' + [char]0x00E9 + 'mu' } else { 'System' }
                         $comboFile = Join-Path $OutputDirectory "dropdown-$tag.png"
                         Save-OpenComboPng $hwnd $comboFile $isDark $comboText $dpi
+                    }
+                    if ($dpi -in $langDropdownDpis) {
+                        $langComboText = if ($lang -eq 'cs') { [char]0x010C + 'e' + [char]0x0161 + 'tina' } else { 'English' }
+                        $langComboFile = Join-Path $OutputDirectory "dropdown-lang-$tag.png"
+                        Save-OpenComboPng $hwnd $langComboFile $isDark $langComboText $dpi
                     }
 
                     if ($dpi -in $aboutDpis) {

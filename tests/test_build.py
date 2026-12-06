@@ -208,7 +208,7 @@ class WindowsScriptTests(unittest.TestCase):
             r"  try { & $Body } catch { $threw = $true; if ($_.Exception.Message -notmatch $Pattern) { throw ('Unexpected error: ' + $_.Exception.Message) } }; "
             r"  if (!$threw) { throw ('Expected failure matching: ' + $Pattern) }; "
             r"}; "
-            r"foreach ($case in @(@(101,76,100), @(152,115,150), @(201,152,200))) { "
+            r"foreach ($case in @(@(101,76,100), @(101,54,100), @(152,115,150), @(152,82,150), @(201,152,200))) { "
             r"  $w, $h, $dpi = $case; "
             r"  $midX = [int][Math]::Floor($w / 2); $midY = [int][Math]::Floor($h / 2); "
             r"  $buf = New-DarkPopup $w $h $dpi; "
@@ -236,6 +236,52 @@ class WindowsScriptTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: dark combo popup rounded-corner pixel check', result.stdout)
+
+    def test_real_window_inventory_includes_language_dropdowns_and_rail_tone_check(self):
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        with tempfile.TemporaryDirectory() as temp:
+            ps_driver = (
+                r"$ErrorActionPreference = 'Stop'; "
+                r"$tokens = $errors = $null; "
+                r"$ast = [System.Management.Automation.Language.Parser]::ParseFile('./tests/test_windows_ui.ps1', [ref]$tokens, [ref]$errors); "
+                r"if ($errors) { throw ($errors | Out-String) }; "
+                r"$text = [IO.File]::ReadAllText('./tests/test_windows_ui.ps1'); "
+                r"$m = [regex]::Match($text, '(?ms)^# Shared scenario matrix;.*?^function Assert-RealWindowPngInventory.*?^\}'); "
+                r"if (!$m.Success) { throw 'Inventory block not found' }; "
+                r". ([scriptblock]::Create($m.Value)); "
+                r"$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-RailIconTonePixel' }, $true); "
+                r"if ($null -eq $fn) { throw 'Missing Test-RailIconTonePixel' }; "
+                r". ([scriptblock]::Create($fn.Extent.Text)); "
+                r"$expected = @(Get-ExpectedRealWindowPngs); "
+                r"$langDrops = @($expected | Where-Object { $_ -like 'dropdown-lang-*' }); "
+                r"if ($langDrops.Count -ne 8) { throw ('Expected 8 language dropdown PNGs, got ' + $langDrops.Count) }; "
+                f"$dir = '{temp}'; "
+                r"foreach ($name in $expected) { [IO.File]::WriteAllBytes((Join-Path $dir $name), [byte[]]@(1)) }; "
+                r"Assert-RealWindowPngInventory $dir; "
+                r"Remove-Item (Join-Path $dir 'dropdown-lang-dark-150-cs.png') -Force; "
+                r"$threw = $false; try { Assert-RealWindowPngInventory $dir } catch { $threw = $true }; "
+                r"if (!$threw) { throw 'Inventory should fail when a language dropdown PNG is missing' }; "
+                r"foreach ($rgb in @(@(56,183,98), @(60,203,106), @(86,210,126), @(81,209,122))) { "
+                r"  if (!(Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'green')) { throw ('Expected green for ' + ($rgb -join ',')) }; "
+                r"  if (Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'red') { throw ('Unexpected red for ' + ($rgb -join ',')) }; "
+                r"}; "
+                r"foreach ($rgb in @(@(214,64,65), @(239,68,68), @(241,93,93))) { "
+                r"  if (!(Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'red')) { throw ('Expected red for ' + ($rgb -join ',')) }; "
+                r"  if (Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'green') { throw ('Unexpected green for ' + ($rgb -join ',')) }; "
+                r"}; "
+                r"foreach ($rgb in @(@(33,37,44), @(255,255,255), @(169,178,192), @(107,114,128), @(245,168,0), @(56,189,248))) { "
+                r"  if ((Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'green') -or (Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'red')) { throw ('Unexpected tone match for ' + ($rgb -join ',')) }; "
+                r"}; "
+                r"Write-Host ('PASS: inventory (' + $expected.Count + ') and rail icon tone checks')"
+            )
+            result = subprocess.run(
+                [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('PASS: inventory (157) and rail icon tone checks', result.stdout)
 
 
 class WindowsRootHardeningTests(unittest.TestCase):
