@@ -258,13 +258,127 @@ $OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $preferenceName = 'AppsUseLightTheme'
 
-function Wait-Until([string] $Description, [scriptblock] $Condition, [int] $Seconds = 30, [int] $PollMs = 200) {
+$script:stateListener1 = $null
+$script:stateListener2 = $null
+
+function Write-StateIni(
+    [string] $Path,
+    [int] $ApachePort,
+    [int] $MariaDbPort,
+    [string] $RootDirectory,
+    [string] $Language,
+    [string] $Theme,
+    [int] $AutoStart = 1
+) {
+    $lines = @(
+        '[servers]',
+        "apache_port=$ApachePort",
+        "mariadb_port=$MariaDbPort",
+        '',
+        '[launcher]',
+        "root_directory=$RootDirectory",
+        "language=$Language",
+        "auto_start=$AutoStart",
+        'open_browser=0',
+        'start_minimized=0',
+        'close_to_tray=1',
+        "theme=$Theme",
+        ''
+    )
+    [IO.File]::WriteAllText($Path, ($lines -join "`n"))
+}
+
+function Start-PortBlocker([int] $Port) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+    $listener.ExclusiveAddressUse = $true
+    $listener.Start()
+    try {
+        $owners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction Stop |
+            Where-Object { $_.OwningProcess -eq $PID })
+        if ($owners.Count -eq 0) {
+            $actual = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+                ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) pid=$($_.OwningProcess)" })
+            throw "Port blocker on 127.0.0.1:$Port is not owned by test PID $PID (found: $($actual -join ', '))"
+        }
+        return $listener
+    } catch {
+        try { $listener.Stop() } catch {}
+        try { if ($null -ne $listener.Server) { $listener.Server.Dispose() } } catch {}
+        throw
+    }
+}
+
+function Stop-PortBlocker([System.Net.Sockets.TcpListener] $Listener) {
+    if ($null -ne $Listener) {
+        try { $Listener.Stop() } catch {}
+        try { if ($null -ne $Listener.Server) { $Listener.Server.Dispose() } } catch {}
+    }
+}
+
+function Get-ListeningPortSummary([int[]] $Ports) {
+    $items = @()
+    foreach ($p in $Ports) {
+        if ($p -le 0) { continue }
+        $conns = @(Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue)
+        if ($conns.Count -eq 0) {
+            $items += "$p=none"
+        } else {
+            $desc = ($conns | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)(pid=$($_.OwningProcess))" }) -join ','
+            $items += "$p=$desc"
+        }
+    }
+    return ($items -join '; ')
+}
+
+function Save-TimeoutDiagnostics([string] $Tag, [string] $LogPath, [string] $OutDir) {
+    $diagDir = Join-Path $OutDir ('diag-' + $Tag)
+    [void] (New-Item -ItemType Directory -Path $diagDir -Force)
+    if ($LogPath -and (Test-Path -LiteralPath $LogPath)) {
+        Copy-Item -LiteralPath $LogPath -Destination (Join-Path $diagDir 'simplewamp.log') -Force
+    }
+    $netstatPath = Join-Path $diagDir 'netstat-ano.log'
+    try {
+        $netstatOut = & netstat.exe -ano 2>&1
+        [IO.File]::WriteAllLines($netstatPath, [string[]] ($netstatOut | ForEach-Object { [string] $_ }))
+    } catch {
+        [IO.File]::WriteAllText($netstatPath, "Failed to run netstat -ano: $_`n")
+    }
+    return $diagDir
+}
+
+function Wait-Until(
+    [string] $Description,
+    [scriptblock] $Condition,
+    [int] $Seconds = 30,
+    [int] $PollMs = 200,
+    [string] $LogPath = '',
+    [int[]] $WatchPorts = @(),
+    [string] $DiagTag = '',
+    [string] $DiagOutputDir = ''
+) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
+    $nextProgressSec = 10
     do {
         if (& $Condition) { return }
+        if ($LogPath -and $watch.Elapsed.TotalSeconds -ge $nextProgressSec) {
+            $elapsed = [int][Math]::Floor($watch.Elapsed.TotalSeconds)
+            $tail = '(log missing)'
+            if (Test-Path -LiteralPath $LogPath) {
+                $lines = @(Get-Content -LiteralPath $LogPath -Tail 5 -ErrorAction SilentlyContinue)
+                if ($lines.Count -gt 0) { $tail = ($lines -join ' | ') } else { $tail = '(log empty)' }
+            }
+            $portsInfo = if ($WatchPorts.Count -gt 0) { Get-ListeningPortSummary $WatchPorts } else { '(none)' }
+            Write-Host "[wait ${elapsed}s/${Seconds}s] $Description | ports: $portsInfo | log tail: $tail"
+            $nextProgressSec += 10
+        }
         Start-Sleep -Milliseconds $PollMs
     } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
-    throw "Timed out waiting for $Description"
+    $diagNote = ''
+    if ($DiagTag -and $DiagOutputDir) {
+        $diagDir = Save-TimeoutDiagnostics -Tag $DiagTag -LogPath $LogPath -OutDir $DiagOutputDir
+        $diagNote = " (diagnostics saved to $diagDir)"
+    }
+    throw "Timed out after ${Seconds}s waiting for $Description$diagNote"
 }
 
 # Pure-ASCII localized UI labels so Windows PowerShell 5.1 reads this BOM-less script identically to pwsh 7.
@@ -726,18 +840,16 @@ echo json_encode($out);
                 $exitId = [Guid]::NewGuid().ToString('N')
                 $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
                 $proc = $null
-                $listener1 = $null
-                $listener2 = $null
+                $script:stateListener1 = $null
+                $script:stateListener2 = $null
                 try {
                     if (Test-Path -LiteralPath $stateLegacy) { Remove-Item -LiteralPath $stateLegacy -Force }
                     if (Test-Path -LiteralPath $stateLog) { Remove-Item -LiteralPath $stateLog -Force }
                     $statePorts = @(Get-FreePorts 4)
                     $ap1 = $statePorts[0]; $db1 = $statePorts[1]; $busyAp = $statePorts[2]; $db2 = $statePorts[3]
                     # Invalid root_directory={path} triggers real startup NoticeBar + fallback to {path}/root (no backdoor).
-                    [IO.File]::WriteAllText($stateIni,
-                        "[general]`napache_port=$ap1`nmariadb_port=$db1`nroot_directory={path}`nlanguage=$lang`ntheme=$theme`nopen_browser=0`nstart_minimized=0`nclose_to_tray=1`nauto_start=1`n")
-                    $listener1 = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $ap1)
-                    $listener1.Start()
+                    Write-StateIni -Path $stateIni -ApachePort $ap1 -MariaDbPort $db1 -RootDirectory '{path}' -Language $lang -Theme $theme -AutoStart 1
+                    $script:stateListener1 = Start-PortBlocker $ap1
 
                     $env:SIMPLEWAMP_TEST_DPI = [string] $dpi
                     $proc = Start-Process -FilePath (Join-Path $statesFolder 'SimpleWAMP.exe') -WorkingDirectory $statesFolder `
@@ -750,7 +862,7 @@ echo json_encode($out);
                             (Select-String -LiteralPath $stateLog -SimpleMatch "Port $ap1" -Quiet) -and
                             ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $changePortBtn, $true) -ne [IntPtr]::Zero) -and
                             ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
-                    } 60
+                    } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1, 8080, 3307) -DiagTag $tag -DiagOutputDir $OutputDirectory
                     $hwnd = $proc.MainWindowHandle
                     if (!(Test-TitleTheme $hwnd $isDark)) { throw "DWM title bar theme [$tag] is not $theme" }
 
@@ -806,22 +918,21 @@ echo json_encode($out);
 
                     # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
                     Set-SettingFieldText $hwnd 'ApachePort' ([string] $ap1)
-                    $listener1.Stop(); $listener1 = $null
+                    Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null
                     Invoke-Button $hwnd $overviewNav
                     Invoke-Button $hwnd $startBtn
                     Wait-Until "Apache started on $ap1 [$tag]" {
                         Select-String -LiteralPath $stateLog -SimpleMatch "Apache: ready on 127.0.0.1:$ap1" -Quiet
-                    } 60
+                    } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-apache-start" -DiagOutputDir $OutputDirectory
                     Invoke-Button $hwnd $settingsNav
                     Wait-Until "Settings ready for busy-port apply [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
                     $appliedBeforeErr = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied').Count
-                    $listener2 = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $busyAp)
-                    $listener2.Start()
+                    $script:stateListener2 = Start-PortBlocker $busyAp
                     Set-SettingField $hwnd 'ApachePort' ([string] $busyAp)
                     Wait-Until "Settings apply failure on occupied port [$tag]" {
                         (Select-String -LiteralPath $stateLog -SimpleMatch 'Settings apply failed:' -Quiet) -and
                         ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
-                    } 60
+                    } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $busyAp, $db1) -DiagTag "$tag-busy-apply" -DiagOutputDir $OutputDirectory
                     $appliedAfterErr = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Settings applied').Count
                     if ($appliedAfterErr -ne $appliedBeforeErr) {
                         throw "Apply to occupied port unexpectedly logged 'Settings applied' [$tag]"
@@ -830,7 +941,7 @@ echo json_encode($out);
                     $fError = Join-Path $OutputDirectory "state-status-error-$tag.png"
                     Save-WindowPng $hwnd $fError -TestDpi $dpi -IsDark $isDark
                     $expectedPngs.Add([IO.Path]::GetFileName($fError))
-                    $listener2.Stop(); $listener2 = $null
+                    Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
 
                     # 8. Change MariaDB port -> capture Restarting status line live while MariaDB restarts.
                     Set-SettingField $hwnd 'MariaDbPort' ([string] $db2)
@@ -843,7 +954,7 @@ echo json_encode($out);
                     Wait-Until "MariaDB restarted on $db2 [$tag]" {
                         (Select-String -LiteralPath $stateLog -SimpleMatch "MariaDB: ready on 127.0.0.1:$db2" -Quiet) -and
                         ([RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero)
-                    } 60
+                    } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1, $db2) -DiagTag "$tag-db-restart" -DiagOutputDir $OutputDirectory
 
                     $stateOverflows = @(Select-String -LiteralPath $stateLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })
                     if ($stateOverflows.Count -gt 0) {
@@ -859,8 +970,8 @@ echo json_encode($out);
                     $failures.Add("states[$tag]: $_")
                     Write-Host "Real-window state capture failure [$tag]: $_"
                 } finally {
-                    if ($listener1) { try { $listener1.Stop() } catch {} }
-                    if ($listener2) { try { $listener2.Stop() } catch {} }
+                    Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null
+                    Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
                     if ($proc) {
                         if (!$proc.HasExited) { $proc.Kill(); [void] $proc.WaitForExit(15000) }
                         $proc.Dispose()
@@ -886,17 +997,18 @@ echo json_encode($out);
             if (Test-Path -LiteralPath $stateLegacy) { Remove-Item -LiteralPath $stateLegacy -Force }
             if (Test-Path -LiteralPath $stateLog) { Remove-Item -LiteralPath $stateLog -Force }
             $p200 = @(Get-FreePorts 2)
-            [IO.File]::WriteAllText($stateIni,
-                "[general]`napache_port=$($p200[0])`nmariadb_port=$($p200[1])`nroot_directory={path}`nlanguage=$lang`ntheme=$theme`nopen_browser=0`nstart_minimized=0`nclose_to_tray=1`nauto_start=0`n")
+            # Invalid root_directory={path} triggers real startup NoticeBar + fallback to {path}/root (no backdoor).
+            Write-StateIni -Path $stateIni -ApachePort $p200[0] -MariaDbPort $p200[1] -RootDirectory '{path}' -Language $lang -Theme $theme -AutoStart 0
             $env:SIMPLEWAMP_TEST_DPI = '200'
             $proc = Start-Process -FilePath (Join-Path $statesFolder 'SimpleWAMP.exe') -WorkingDirectory $statesFolder `
                 -ArgumentList @('--ci-exit-event', $exitId) -PassThru
             Wait-Until "200% NoticeBar window [$tag]" {
                 $proc.Refresh()
                 if ($proc.HasExited) { throw "200% NoticeBar launcher exited prematurely [$tag] (exit $($proc.ExitCode))" }
-                $proc.MainWindowHandle -ne [IntPtr]::Zero -and
+                $proc.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $stateLog) -and
+                    (Select-String -LiteralPath $stateLog -SimpleMatch 'Warning:' -Quiet) -and
                     ([RealLauncherWindow]::FindVisibleButton($proc.MainWindowHandle, $dismissBtn, $true) -ne [IntPtr]::Zero)
-            } 30
+            } -Seconds 30 -LogPath $stateLog -WatchPorts @($p200[0], $p200[1], 8080, 3307) -DiagTag $tag -DiagOutputDir $OutputDirectory
             $hwnd = $proc.MainWindowHandle
             Invoke-Button $hwnd $settingsNav
             Wait-Until "200% Settings with NoticeBar [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
