@@ -229,7 +229,7 @@ namespace SimpleWamp.Tests.Tester
             }
             Assert.Contains("OnPaintBackground(PaintEventArgs e) { }", Repo.Read("launcher", "App", "Ui", "FlatCombo.cs"));
             Assert.Contains("OnPaintBackground(PaintEventArgs e) { }", Repo.Read("launcher", "App", "Ui", "FlatButton.cs"));
-            Assert.Contains("0x0014", Repo.Read("launcher", "App", "Ui", "FlatCombo.cs")); // WM_ERASEBKGND on the native list
+            Assert.Contains("0x0014", Repo.Read("launcher", "App", "Ui", "FlatCombo.cs")); // WM_ERASEBKGND suppressed on custom popup
         }
 
         [Fact]
@@ -239,7 +239,7 @@ namespace SimpleWamp.Tests.Tester
             Assert.Contains("if (theme.Dark == updated.Dark) return;", mw);
             var sp = Repo.Read("launcher", "App", "Ui", "SettingsPage.cs");
             Assert.Contains("if (ReferenceEquals(theme, palette) && scale == uiScale && ReferenceEquals(text, localizer)) return;", sp);
-            Assert.Contains("if (ItemHeight != itemHeight) ItemHeight = itemHeight;", Repo.Read("launcher", "App", "Ui", "FlatCombo.cs"));
+            Assert.Contains("if (itemHeight != nextItemHeight) itemHeight = nextItemHeight;", Repo.Read("launcher", "App", "Ui", "FlatCombo.cs"));
         }
 
         [Fact]

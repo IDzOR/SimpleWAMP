@@ -26,16 +26,12 @@ public static class RealLauncherWindow
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect bounds);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ComboInfo { public int Size; public Rect Item, Button; public int State; public IntPtr Combo, Edit, List; }
-    [DllImport("user32.dll")] private static extern bool GetComboBoxInfo(IntPtr hwnd, ref ComboInfo info);
     public static IntPtr OpenComboList(IntPtr combo, bool open)
     {
-        IntPtr ignored;
+        IntPtr popupHwnd;
         if (combo == IntPtr.Zero || SendMessageTimeout(combo, 0x014F, open ? (IntPtr)1 : IntPtr.Zero,
-            IntPtr.Zero, 2, 1000, out ignored) == IntPtr.Zero) return IntPtr.Zero;
-        var info = new ComboInfo { Size = Marshal.SizeOf(typeof(ComboInfo)) };
-        return GetComboBoxInfo(combo, ref info) ? info.List : IntPtr.Zero;
+            IntPtr.Zero, 2, 1000, out popupHwnd) == IntPtr.Zero) return IntPtr.Zero;
+        return popupHwnd;
     }
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -128,7 +124,11 @@ public static class RealLauncherWindow
             uint pid;
             if (GetWindowThreadProcessId(child, out pid) == 0 || pid != owner ||
                 !IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
-            if (!GetClassNameSafe(child).StartsWith("WindowsForms10.COMBOBOX.", StringComparison.OrdinalIgnoreCase)) return true;
+            string cls = GetClassNameSafe(child);
+            bool isCombo = cls.StartsWith("WindowsForms10.COMBOBOX.", StringComparison.OrdinalIgnoreCase) ||
+                (cls.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase) &&
+                 (GetWindowLong(child, -16) & 0x00010000) != 0);
+            if (!isCombo) return true;
             if (GetWindowTextSafe(child) == selectedText)
             {
                 found = child;
@@ -217,12 +217,7 @@ public static class RealLauncherWindow
     {
         IntPtr selResult;
         if (SendMessageTimeout(combo, 0x014E, (IntPtr)index, IntPtr.Zero, 2, 5000, out selResult) == IntPtr.Zero) return false; // CB_SETCURSEL
-        if ((int)selResult != index) return false;
-        IntPtr parent = GetParent(combo);
-        int id = GetDlgCtrlID(combo);
-        IntPtr wParam = (IntPtr)((1 << 16) | (id & 0xFFFF)); // CBN_SELCHANGE
-        IntPtr ignored;
-        return SendMessageTimeout(parent, 0x0111, wParam, combo, 2, 5000, out ignored) != IntPtr.Zero; // WM_COMMAND
+        return (int)selResult == index;
     }
 
     private static int Px(int units, double scale) { return (int)Math.Round(units * scale); }
@@ -525,34 +520,48 @@ function Set-SettingCombo([IntPtr] $Hwnd, [string] $CurrentText, [int] $Index) {
     Write-Host "Selected index $Index on combo '$CurrentText' (HWND $combo)"
 }
 
-function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark) {
-    $combo = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, 'English')
+function Save-OpenComboPng([IntPtr] $Hwnd, [string] $FileName, [bool] $IsDark, [string] $ComboText = 'System', [int] $TestDpi = 100) {
+    $combo = [RealLauncherWindow]::FindVisibleComboByText($Hwnd, $ComboText)
     $popup = [RealLauncherWindow]::OpenComboList($combo, $true)
     try {
-        if ($popup -eq [IntPtr]::Zero -or ![RealLauncherWindow]::IsWindowVisible($popup)) { throw 'Combo list did not open' }
-        Start-Sleep -Milliseconds 250
+        if ($popup -eq [IntPtr]::Zero -or ![RealLauncherWindow]::IsWindowVisible($popup)) { throw "Combo popup did not open for '$ComboText'" }
+        $exStyle = [RealLauncherWindow]::GetWindowLong($popup, -20) # GWL_EXSTYLE
+        if (($exStyle -band 0x08000000) -eq 0 -or ($exStyle -band 0x00000080) -eq 0 -or ($exStyle -band 0x00080000) -ne 0) {
+            throw "Unexpected combo popup ExStyle: 0x$($exStyle.ToString('X8')) (want NOACTIVATE|TOOLWINDOW, no LAYERED)"
+        }
+        Start-Sleep -Milliseconds 120
         $rect = New-Object RealLauncherWindow+Rect
-        if (![RealLauncherWindow]::GetClientRect($popup, [ref] $rect)) { throw 'Missing combo list rectangle' }
+        if (![RealLauncherWindow]::GetClientRect($popup, [ref] $rect)) { throw 'Missing combo popup rectangle' }
         $bitmap = [Drawing.Bitmap]::new($rect.Right, $rect.Bottom)
         try {
             $graphics = [Drawing.Graphics]::FromImage($bitmap)
             $graphics.Clear([Drawing.Color]::Magenta)
             $hdc = $graphics.GetHdc()
             try {
-                if (![RealLauncherWindow]::PrintWindow($popup, $hdc, 1)) { throw 'Combo list capture failed' }
+                if (![RealLauncherWindow]::PrintWindow($popup, $hdc, 1)) { throw 'Combo popup capture failed' }
             } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
             $bitmap.Save($FileName, [Drawing.Imaging.ImageFormat]::Png)
-            $background = if ($IsDark) { 0x252932 } else { 0xFFFFFF }
-            $hover = if ($IsDark) { 0x3A414D } else { 0xF4F6FA }
-            for ($y = $bitmap.Height - 6; $y -lt $bitmap.Height; $y++) {
-                $pixel = $bitmap.GetPixel($bitmap.Width - 8, $y).ToArgb() -band 0xFFFFFF
-                if ($pixel -ne $background -and $pixel -ne $hover) { throw "Unexpected bottom row combo pixel: $pixel" }
-                if ($IsDark) {
-                    for ($x = 0; $x -lt $bitmap.Width; $x++) {
-                        $c = $bitmap.GetPixel($x, $y)
-                        if ($c.R -ge 248 -and $c.G -ge 248 -and $c.B -ge 248) { throw 'Near-white bottom row in dark combo list' }
+            $cornerCut = [int][Math]::Ceiling(7 * ($TestDpi / 100.0))
+            $distinct = [Collections.Generic.HashSet[int]]::new()
+            $painted = 0
+            for ($y = 0; $y -lt $bitmap.Height; $y++) {
+                for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                    $c = $bitmap.GetPixel($x, $y)
+                    $rgb = $c.ToArgb() -band 0xFFFFFF
+                    $inCorner = ($x -lt $cornerCut -or $x -ge ($bitmap.Width - $cornerCut)) -and ($y -lt $cornerCut -or $y -ge ($bitmap.Height - $cornerCut))
+                    if ($rgb -eq 0xFF00FF) {
+                        if (!$inCorner) { throw "Unpainted magenta pixel in combo popup at ($x,$y): $FileName" }
+                        continue
+                    }
+                    $painted++
+                    [void] $distinct.Add($rgb)
+                    if ($IsDark -and $c.R -ge 248 -and $c.G -ge 248 -and $c.B -ge 248) {
+                        throw "Near-white pixel ($($c.R),$($c.G),$($c.B)) at ($x,$y) in dark combo popup: $FileName"
                     }
                 }
+            }
+            if ($painted -lt [int]($bitmap.Width * $bitmap.Height * 0.85) -or $distinct.Count -lt 2) {
+                throw "Combo popup capture incomplete (painted=$painted, colors=$($distinct.Count)): $FileName"
             }
         } finally { $bitmap.Dispose() }
     } finally { [void] [RealLauncherWindow]::OpenComboList($combo, $false) }
@@ -789,8 +798,10 @@ function Get-ExpectedRealWindowPngs {
                 $tag = "$theme-$dpi-$lang"
                 "first-start-$tag.png"
                 "settings-$tag.png"
-                if ($dpi -in $aboutDpis) { "about-$tag.png" }
-                if ($lang -eq 'en' -and $dpi -eq 100) { "dropdown-$tag.png" }
+                if ($dpi -in $aboutDpis) {
+                    "about-$tag.png"
+                    "dropdown-$tag.png"
+                }
             }
             "state-error-rail-$theme-100-$lang.png"
             foreach ($dpi in $stateDpis) {
@@ -872,9 +883,10 @@ try {
                     Wait-Until "Settings page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $closeSwitch, $true) -ne [IntPtr]::Zero }
                     $settingsFile = Join-Path $OutputDirectory "settings-$tag.png"
                     Save-WindowPng $hwnd $settingsFile -TestDpi $dpi -IsDark $isDark
-                    if ($lang -eq 'en' -and $dpi -eq 100) {
+                    if ($dpi -in $aboutDpis) {
+                        $comboText = if ($lang -eq 'cs') { 'Podle syst' + [char]0x00E9 + 'mu' } else { 'System' }
                         $comboFile = Join-Path $OutputDirectory "dropdown-$tag.png"
-                        Save-OpenComboPng $hwnd $comboFile $isDark
+                        Save-OpenComboPng $hwnd $comboFile $isDark $comboText $dpi
                     }
 
                     if ($dpi -in $aboutDpis) {

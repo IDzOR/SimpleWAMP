@@ -72,6 +72,7 @@ namespace SimpleWamp.App
             if (menu == null) return;
             menu.BackColor = Card;
             menu.ForeColor = Text;
+            menu.DropShadowEnabled = false;
             menu.Renderer = new MenuRenderer(this);
         }
 
