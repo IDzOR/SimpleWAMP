@@ -8,8 +8,6 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App.Ui
 {
-    internal enum SettingsStatusKind { None, Applied, Valid, Error, Busy }
-
     // V2 Settings page: 2 columns (Ports + Appearance left, Behavior right), Web root full-width bottom, right-aligned status line.
     // No Save button: switches and selects apply immediately; ports and root apply on Enter or blur when valid.
     internal sealed class SettingsPage : Panel
@@ -28,8 +26,11 @@ namespace SimpleWamp.App.Ui
         private LauncherSettings committed;
         private bool syncing;
         private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect, statusRect;
-        private SettingsStatusKind statusKind = SettingsStatusKind.None;
-        private string statusText = string.Empty;
+        private static readonly System.Diagnostics.Stopwatch statusClock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly StatusLine status = new StatusLine(() => statusClock.Elapsed);
+        private readonly Timer statusTimer = new Timer { Interval = 100 };
+        private SettingsStatusKind statusKind => status.Kind;
+        private string statusText => status.Message;
 
         internal event Action<LauncherSettings> ApplyRequested;
 
@@ -70,6 +71,12 @@ namespace SimpleWamp.App.Ui
                 browserSwitch, minimizedSwitch, closeToTraySwitch, autoStartSwitch
             });
 
+            statusTimer.Tick += (_, __) =>
+            {
+                if (statusKind != SettingsStatusKind.None) return;
+                statusTimer.Stop();
+                Invalidate(statusRect);
+            };
             SyncFromSettings(initial, localizer);
         }
 
@@ -149,8 +156,8 @@ namespace SimpleWamp.App.Ui
 
         internal void SetStatus(SettingsStatusKind kind, string message)
         {
-            statusKind = kind;
-            statusText = message ?? string.Empty;
+            status.Show(kind, message);
+            statusTimer.Enabled = kind != SettingsStatusKind.None && kind != SettingsStatusKind.Invalid && kind != SettingsStatusKind.Busy;
             Invalidate(statusRect.IsEmpty ? ClientRectangle : statusRect);
         }
 
@@ -327,7 +334,7 @@ namespace SimpleWamp.App.Ui
             if (error != null)
             {
                 box.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, error);
+                SetStatus(SettingsStatusKind.Invalid, error);
                 return;
             }
             int current = isApache ? committed.ApachePort : committed.MariaDbPort;
@@ -339,7 +346,7 @@ namespace SimpleWamp.App.Ui
             else
             {
                 box.State = FieldState.Normal;
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
                     SetStatus(SettingsStatusKind.None, string.Empty);
             }
         }
@@ -354,14 +361,14 @@ namespace SimpleWamp.App.Ui
             if (error != null)
             {
                 box.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, error);
+                SetStatus(SettingsStatusKind.Invalid, error);
                 return;
             }
             box.State = FieldState.Normal;
             int current = isApache ? committed.ApachePort : committed.MariaDbPort;
             if (port == current)
             {
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
                     SetStatus(SettingsStatusKind.None, string.Empty);
                 return;
             }
@@ -381,7 +388,7 @@ namespace SimpleWamp.App.Ui
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, WebRootValidator.FormatError(validation, text));
+                SetStatus(SettingsStatusKind.Invalid, WebRootValidator.FormatError(validation, text));
                 return;
             }
             if (!string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
@@ -392,7 +399,7 @@ namespace SimpleWamp.App.Ui
             else
             {
                 rootBox.State = FieldState.Normal;
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
                     SetStatus(SettingsStatusKind.None, string.Empty);
             }
         }
@@ -403,13 +410,13 @@ namespace SimpleWamp.App.Ui
             if (!Configuration.TryStoreExistingRoot(folder, rootBox.Value, out string stored, out var validation))
             {
                 rootBox.State = FieldState.Invalid;
-                SetStatus(SettingsStatusKind.Error, WebRootValidator.FormatError(validation, text));
+                SetStatus(SettingsStatusKind.Invalid, WebRootValidator.FormatError(validation, text));
                 return;
             }
             rootBox.State = FieldState.Normal;
             if (string.Equals(Configuration.ResolveRoot(folder, stored), Configuration.ResolveRoot(folder, committed.RootDirectory), StringComparison.OrdinalIgnoreCase))
             {
-                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Error)
+                if (statusKind == SettingsStatusKind.Valid || statusKind == SettingsStatusKind.Invalid)
                     SetStatus(SettingsStatusKind.None, string.Empty);
                 return;
             }
@@ -489,7 +496,7 @@ namespace SimpleWamp.App.Ui
             // Right-aligned status line.
             if (statusKind != SettingsStatusKind.None && !string.IsNullOrEmpty(statusText))
             {
-                Color fg = statusKind == SettingsStatusKind.Error ? theme.Red
+                Color fg = statusKind == SettingsStatusKind.Error || statusKind == SettingsStatusKind.Invalid ? theme.Red
                     : statusKind == SettingsStatusKind.Busy ? theme.Muted
                     : theme.Green;
                 var activeFont = statusKind == SettingsStatusKind.Busy ? labelFont : statusFont;
@@ -527,6 +534,7 @@ namespace SimpleWamp.App.Ui
             base.Dispose(disposing);
             if (disposing)
             {
+                statusTimer.Dispose();
                 UiFonts.DisposeOwned(ref sectionFont);
                 UiFonts.DisposeOwned(ref labelFont);
                 UiFonts.DisposeOwned(ref statusFont);

@@ -88,6 +88,7 @@ namespace SimpleWamp.App
 
         internal void ShowPage(Page page)
         {
+            if (CurrentPage != page) settingsPage.SetStatus(SettingsStatusKind.None, string.Empty);
             CurrentPage = page;
             foreach (var entry in pages) entry.Value.Visible = entry.Key == page;
             navRail.SetActivePage(page);
@@ -206,7 +207,10 @@ namespace SimpleWamp.App
         }
 
         internal void SetBusy(bool busy) => settingsPage.SetBusy(busy);
-        internal void SetSettingsStatus(SettingsStatusKind kind, string message) => settingsPage.SetStatus(kind, message);
+        internal void SetSettingsStatus(SettingsStatusKind kind, string message)
+        {
+            if (CurrentPage == Page.Settings) settingsPage.SetStatus(kind, message);
+        }
 
         internal void ShowNotice(string message)
         {
