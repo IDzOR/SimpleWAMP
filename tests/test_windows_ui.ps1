@@ -1508,8 +1508,14 @@ echo json_encode($out);
                     if (!(Test-TitleTheme $hwnd $isDark)) { throw "DWM title bar theme [$tag] is not $theme" }
 
                     # 1. Overview with NoticeBar + Apache conflict card + Settings amber badge (window expanded by 28 logical px).
+                    # At 100% DPI MariaDB just started from a blocked state whose conflict filled the bottom-right strip in state-error-rail;
+                    # the strip must now be cleared (R3f-2) instead of showing the stale MariaDB port-conflict error.
                     $fNotice = Join-Path $OutputDirectory "state-notice-$tag.png"
-                    Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
+                    if ($dpi -eq 100) {
+                        Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -MessageTone 'clear'
+                    } else {
+                        Save-WindowPng $hwnd $fNotice -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28
+                    }
 
                     # 2. Switch to Settings via ChangePort while NoticeBar is still visible, trigger green Applied status.
                     Invoke-Button $hwnd $changePortBtn

@@ -68,6 +68,7 @@ namespace SimpleWamp.App
             settingsPage.ApplyRequested += proposed => SettingsApplyRequested?.Invoke(proposed);
             settingsPage.StatusChanged += SetSettingsStatus;
             settingsPage.EditCorrected += transientMessage.Corrected;
+            settingsPage.PortFieldChanged += transientMessage.OnPortChangedOrReverted;
             aboutPage = new AboutPage(folder, dispatch) { Name = "AboutPage", Visible = false };
 
             pages = new Dictionary<Page, Control>
@@ -132,8 +133,12 @@ namespace SimpleWamp.App
         internal void SyncSettings(LauncherSettings settings, Localizer localizer)
         {
             bool languageChanged = !ReferenceEquals(text, localizer);
+            bool apachePortChanged = serverPorts[0] != settings.ApachePort;
+            bool dbPortChanged = serverPorts[1] != settings.MariaDbPort;
             serverPorts[0] = settings.ApachePort;
             serverPorts[1] = settings.MariaDbPort;
+            if (apachePortChanged) transientMessage.OnPortChangedOrReverted(ServerKind.Apache);
+            if (dbPortChanged) transientMessage.OnPortChangedOrReverted(ServerKind.MariaDb);
             settingsPage.SyncFromSettings(settings, localizer);
             if (languageChanged) ApplyText(localizer);
             else SyncServerCards();
@@ -199,6 +204,8 @@ namespace SimpleWamp.App
 
         internal void SetServer(int index, ServerStatus status, bool canStop, bool enabled, int port, string conflictMessage, bool failed = false)
         {
+            bool hadConflict = !string.IsNullOrEmpty(serverConflicts[index]);
+            bool hasConflict = !string.IsNullOrEmpty(conflictMessage);
             bool conflictChanged = (serverConflicts[index] != conflictMessage);
             serverStatuses[index] = status;
             serverCanStop[index] = canStop;
@@ -206,6 +213,7 @@ namespace SimpleWamp.App
             serverPorts[index] = port;
             serverConflicts[index] = conflictMessage;
             serverFailures[index] = failed;
+            transientMessage.OnServiceStateUpdated(index == 0 ? ServerKind.Apache : ServerKind.MariaDb, status, hadConflict, hasConflict);
             SyncServerCards();
             if (conflictChanged && theme != null) overviewPage.LayoutChildren();
         }
@@ -239,14 +247,17 @@ namespace SimpleWamp.App
         internal void SetGlobalStatus(SettingsStatusKind kind, string message) =>
             transientMessage.SetMessage(kind, message);
 
+        internal void SetPortConflictStatus(ServerKind service, string message) =>
+            transientMessage.SetPortConflict(service, message);
+
         internal void SetApplyStatus(SettingsStatusKind kind, string message, int visit) =>
             transientMessage.SetApplyMessage(kind, message, IsSettingsVisit(visit));
 
-        internal void ShowApplyFailure(LauncherSettings saved, Localizer localizer, string message, int visit, bool committed)
+        internal void ShowApplyFailure(LauncherSettings saved, Localizer localizer, string message, int visit, bool committed, ServerKind? conflictService = null)
         {
             bool sameVisit = IsSettingsVisit(visit);
             bool retained = settingsPage.SyncAfterApplyFailure(saved, localizer, sameVisit, committed, message);
-            transientMessage.SetApplyMessage(retained ? SettingsStatusKind.Invalid : SettingsStatusKind.Error, message, sameVisit);
+            transientMessage.SetApplyMessage(retained ? SettingsStatusKind.Invalid : SettingsStatusKind.Error, message, sameVisit, conflictService);
         }
 
         private void SetSettingsStatus(SettingsStatusKind kind, string message)

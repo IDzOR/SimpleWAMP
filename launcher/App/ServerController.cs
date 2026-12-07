@@ -11,14 +11,16 @@ namespace SimpleWamp.App
 {
     internal sealed class PortConflictException : InvalidOperationException
     {
+        internal ServerKind Service { get; }
         internal int Port { get; }
         internal string OwnerName { get; }
         internal int? Pid { get; }
         internal string ShortMessage { get; }
 
-        internal PortConflictException(int port, string ownerName, int? pid, string fullMessage, string shortMessage)
+        internal PortConflictException(ServerKind service, int port, string ownerName, int? pid, string fullMessage, string shortMessage)
             : base(fullMessage)
         {
+            Service = service;
             Port = port;
             OwnerName = ownerName;
             Pid = pid;
@@ -71,6 +73,7 @@ namespace SimpleWamp.App
             }
         }
 
+        internal ServerKind Kind => kind;
         internal string Name => kind == ServerKind.Apache ? "Apache" : "MariaDB";
         internal void Reconfigure(int newPort, Localizer localizer)
         {
@@ -166,7 +169,7 @@ namespace SimpleWamp.App
                 var shortMessage = text.PortConflictShort(port, exe, pid);
                 latchedConflict = shortMessage;
                 latchedConflictPort = port;
-                throw new PortConflictException(port, exe, pid, text.PortConflict(port, exe, pid), shortMessage);
+                throw new PortConflictException(kind, port, exe, pid, text.PortConflict(port, exe, pid), shortMessage);
             }
             latchedConflict = null;
             UnexpectedExit = false;

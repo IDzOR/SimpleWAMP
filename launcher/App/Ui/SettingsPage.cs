@@ -34,6 +34,7 @@ namespace SimpleWamp.App.Ui
         internal event Action<LauncherSettings> ApplyRequested;
         internal event Action<SettingsStatusKind, string> StatusChanged;
         internal event Action EditCorrected;
+        internal event Action<ServerKind> PortFieldChanged;
 
         internal SettingsPage(string folder, LauncherSettings initial, Localizer localizer)
         {
@@ -362,6 +363,7 @@ namespace SimpleWamp.App.Ui
             {
                 box.State = FieldState.Normal;
                 EditCorrected?.Invoke();
+                PortFieldChanged?.Invoke(isApache ? ServerKind.Apache : ServerKind.MariaDb);
             }
         }
 
@@ -382,6 +384,7 @@ namespace SimpleWamp.App.Ui
             if (port == current)
             {
                 EditCorrected?.Invoke();
+                PortFieldChanged?.Invoke(isApache ? ServerKind.Apache : ServerKind.MariaDb);
                 return;
             }
             syncing = true;
@@ -474,6 +477,8 @@ namespace SimpleWamp.App.Ui
             if (!rejected.Remove(box)) return;
             rejectedHints.SetToolTip(box.Input, null);
             EditCorrected?.Invoke();
+            if (ReferenceEquals(box, apachePortBox)) PortFieldChanged?.Invoke(ServerKind.Apache);
+            else if (ReferenceEquals(box, mariaDbPortBox)) PortFieldChanged?.Invoke(ServerKind.MariaDb);
         }
 
         private void RestoreRejectedField(FieldBox box, string savedValue)

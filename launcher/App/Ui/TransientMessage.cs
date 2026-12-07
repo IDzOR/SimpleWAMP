@@ -49,9 +49,25 @@ namespace SimpleWamp.App.Ui
             RefreshMessage();
         }
 
-        internal void SetApplyMessage(SettingsStatusKind kind, string message, bool sameVisit)
+        internal void SetPortConflict(ServerKind service, string message)
         {
-            if (status.ShowApply(kind, message, sameVisit)) RefreshMessage();
+            status.ShowPortConflict(service, message);
+            RefreshMessage();
+        }
+
+        internal void SetApplyMessage(SettingsStatusKind kind, string message, bool sameVisit, ServerKind? conflictOwner = null)
+        {
+            if (status.ShowApply(kind, message, sameVisit, conflictOwner)) RefreshMessage();
+        }
+
+        internal void OnServiceStateUpdated(ServerKind service, ServerStatus statusValue, bool hadConflict, bool hasConflict)
+        {
+            if (status.OnServiceStateUpdated(service, statusValue, hadConflict, hasConflict)) RefreshMessage();
+        }
+
+        internal void OnPortChangedOrReverted(ServerKind service)
+        {
+            if (status.OnPortChangedOrReverted(service)) RefreshMessage();
         }
 
         internal void PageChanged(bool leavingEditor)

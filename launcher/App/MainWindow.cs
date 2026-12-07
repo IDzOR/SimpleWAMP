@@ -580,7 +580,7 @@ namespace SimpleWamp.App
                 serverFailures[idx] = conflict.ShortMessage;
                 if (!closing)
                 {
-                    if (!propagateConflict) view.SetGlobalStatus(SettingsStatusKind.Error, conflict.ShortMessage);
+                    if (!propagateConflict) view.SetPortConflictStatus(server.Kind, conflict.ShortMessage);
                     RefreshStatus();
                 }
                 if (propagateConflict) throw;
@@ -615,7 +615,7 @@ namespace SimpleWamp.App
                 // Port conflict already recorded inline in MariaDB card by Start(db, propagateConflict: true).
                 if (!closing)
                 {
-                    view.SetGlobalStatus(SettingsStatusKind.Error, conflict.ShortMessage);
+                    view.SetPortConflictStatus(ServerKind.MariaDb, conflict.ShortMessage);
                     RefreshStatus();
                 }
             }
@@ -682,11 +682,28 @@ namespace SimpleWamp.App
                 {
                     string statusMessage = FormatSettingsFailure(result.Failure);
                     log.Write("Settings apply failed: " + Describe(result.Failure));
-                    view.ShowApplyFailure(settings, text, statusMessage, visit, result.Committed);
+                    view.ShowApplyFailure(settings, text, statusMessage, visit, result.Committed, ExtractSingleConflictService(result.Failure));
                     RefreshStatus();
                 }
             }
             catch (OperationCanceledException) when (closing) { }
+        }
+
+        private static ServerKind? ExtractSingleConflictService(Exception failure)
+        {
+            if (failure is PortConflictException conflict) return conflict.Service;
+            if (failure is AggregateException agg)
+            {
+                ServerKind? found = null;
+                foreach (var inner in agg.Flatten().InnerExceptions)
+                {
+                    if (!(inner is PortConflictException innerConflict)) return null;
+                    if (found.HasValue && found.Value != innerConflict.Service) return null;
+                    found = innerConflict.Service;
+                }
+                return found;
+            }
+            return null;
         }
 
         private string FormatSettingsFailure(Exception failure)
