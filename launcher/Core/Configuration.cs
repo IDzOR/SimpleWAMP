@@ -15,6 +15,9 @@ namespace SimpleWamp.Core
         private static readonly Regex PhpIniDirective = new Regex(@"^([ 	]*PHPIniDir[ 	]+[^\r\n]*)",
             RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
+        private static readonly Regex OwnedStagingSuffix = new Regex(@"^\.[0-9a-f]{32}\.tmp(?:\.bak)?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         public static bool NeedsPhpShortPath(string path)
         {
             foreach (char character in path)
@@ -121,6 +124,7 @@ namespace SimpleWamp.Core
             Add("php.ini", "php/php.ini", settings.ApachePort);
             if (save) files.Add(new PendingFile(Path.Combine(folder, "settings", "simplewamp.ini"), settings.Serialize(), fs, sleep));
             WriteFiles(files);
+            if (save) CleanupLeftoverSettingsStagingFiles(Path.Combine(folder, "settings"), fs);
 
             void Add(string template, string destination, int port)
             {
@@ -177,6 +181,28 @@ namespace SimpleWamp.Core
 
         internal static IOException FileError(string path, Exception e) => new IOException(path + ": " + e.Message, e);
 
+        internal static bool IsOwnedStagingArtifact(string fileName, string targetFileName)
+        {
+            if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(targetFileName)) return false;
+            if (!fileName.StartsWith(targetFileName, StringComparison.OrdinalIgnoreCase)) return false;
+            return OwnedStagingSuffix.IsMatch(fileName.Substring(targetFileName.Length));
+        }
+
+        private static void CleanupLeftoverSettingsStagingFiles(string settingsDir, IFileSystem fs)
+        {
+            try
+            {
+                if (!Directory.Exists(settingsDir)) return;
+                foreach (var candidate in Directory.EnumerateFiles(settingsDir, "simplewamp.ini.*.tmp*"))
+                {
+                    if (!IsOwnedStagingArtifact(Path.GetFileName(candidate), "simplewamp.ini")) continue;
+                    try { fs.Delete(candidate); }
+                    catch (Exception e) when (IsIoError(e)) { /* Best-effort post-save cleanup. */ }
+                }
+            }
+            catch (Exception e) when (IsIoError(e)) { /* Best-effort post-save cleanup. */ }
+        }
+
         private sealed class PendingFile
         {
             private readonly string path, content, temp, backup;
@@ -204,28 +230,69 @@ namespace SimpleWamp.Core
             {
                 FileIo.RetryOnSharingViolation(() =>
                 {
-                    hadOriginal = fs.Exists(path);
-                    if (hadOriginal) fs.Replace(temp, path, backup);
-                    else fs.Move(temp, path);
+                    if (fs.Exists(path))
+                    {
+                        hadOriginal = true;
+                        fs.Replace(temp, path, backup);
+                    }
+                    else if (hadOriginal && fs.Exists(backup))
+                    {
+                        // A prior partial Replace already moved the original to backup before failing.
+                        fs.Move(temp, path);
+                    }
+                    else
+                    {
+                        hadOriginal = false;
+                        fs.Move(temp, path);
+                    }
                 }, sleep);
                 committed = true;
             });
 
-            internal void Restore() => AtPath(() =>
+            internal void Restore()
             {
-                if (!committed) return;
-                FileIo.RetryOnSharingViolation(() =>
+                if (!committed)
                 {
-                    if (hadOriginal) fs.Replace(backup, path, null);
-                    else fs.Delete(path);
-                }, sleep);
-                committed = false;
-            });
+                    if (!hadOriginal) return;
+                    bool hasBackup;
+                    try { hasBackup = fs.Exists(backup); }
+                    catch (Exception e) when (IsIoError(e))
+                    {
+                        throw new IOException(path + ": " + e.Message + " (backup kept at " + backup + ")", e);
+                    }
+                    if (!hasBackup) return;
+                }
+
+                try
+                {
+                    FileIo.RetryOnSharingViolation(() =>
+                    {
+                        if (hadOriginal)
+                        {
+                            if (fs.Exists(path)) fs.Replace(backup, path, null);
+                            else fs.Move(backup, path);
+                        }
+                        else if (fs.Exists(path))
+                        {
+                            fs.Delete(path);
+                        }
+                    }, sleep);
+                    committed = false;
+                }
+                catch (Exception e) when (IsIoError(e))
+                {
+                    if (hadOriginal)
+                        throw new IOException(path + ": " + e.Message + " (backup kept at " + backup + ")", e);
+                    throw FileError(path, e);
+                }
+            }
 
             internal void Cleanup(bool success)
             {
                 TryDelete(temp);
-                if (success || !committed) TryDelete(backup); // Keep a backup if rollback itself failed.
+                // Only delete backup after a fully committed save. On failure, successful Restore
+                // already moved/replaced backup back to path; if backup still exists it holds the original.
+                if (success) TryDelete(backup);
             }
 
             private void TryDelete(string file)

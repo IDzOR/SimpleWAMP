@@ -114,7 +114,11 @@ namespace SimpleWamp.Core
             {
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var writer = new StreamWriter(stream, encoding))
+                {
                     writer.Write(content);
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
             }
 
             public void Replace(string sourceFileName, string destinationFileName, string destinationBackupFileName) =>
