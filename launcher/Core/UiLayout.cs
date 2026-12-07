@@ -73,11 +73,38 @@ namespace SimpleWamp.Core
             return maxWidth > 0 ? Math.Min(needed, maxWidth) : needed;
         }
 
-        public const int BaseClientLogicalWidth = 520;
-        // Includes >=8 logical px safety margin above Settings content (265 + 20 strip = 285)
-        // so cumulative Math.Round steps never clip at fractional Windows DPIs (96..288).
-        public const int BaseClientLogicalHeight = 296;
-        public const int TransientMessageLogicalHeight = 20;
+        // Tightened layout constants (~15% smaller paddings/gaps; fonts, control heights, hit targets >= 28px and rail icons unchanged).
+        public const int PagePadXLogical = 10;                 // was 12 (-16.7%)
+        public const int PagePadYLogical = 9;                  // was 10 (-10.0%)
+        public const int SectionGapLogical = 7;                // was 8 (-12.5%, >= 4px)
+        public const int CardPadXLogical = 9;                  // was 10 (-10.0%)
+        public const int CardPadYLogical = 6;                  // was 7 (-14.3%)
+        public const int SettingsHeadingGapLogical = 3;        // was 3 (0%; 2.55 rounds to 3)
+        public const int SettingsRowGapLogical = 4;            // was 5 (-20.0%, >= 4px)
+        public const int SettingsLabelGapLogical = 9;          // was 10 (-10.0%)
+        public const int OverviewQuickLabelGapLogical = 10;    // was 12 (-16.7%)
+        public const int OverviewQuickLabelHeightLogical = 17; // was 18 (-5.6%; 16px label + 1px gap)
+        public const int ServerCardRowHeightLogical = 51;      // was 54 (-14.3% inner vertical padding)
+        public const int ServerCardConflictHeightLogical = 71; // was 74 (51 + 20)
+        public const int AboutIdCardHeightLogical = 65;        // was 68 (-13.6% inner vertical padding)
+        public const int AboutIdCardPadXLogical = 12;          // was 14 (-14.3%)
+        public const int AboutCompCardPadYHalfLogical = 3;     // was 4 (-25.0%)
+        public const int AboutCompCardPadYLogical = 6;         // was 8 (2 * 3 symmetric)
+        public const int AboutCompCardPadXLogical = 10;        // was 12 (-16.7%)
+        public const int RailLogicalWidth = 48;                // was 52 (34 + 2*7; side pad 8->7, -12.5%)
+        public const int RailButtonSizeLogical = 34;           // was 36 (hit target >= 28px preserved)
+        public const int RailTopPadLogical = 7;                // was 8 (-12.5%)
+        public const int RailButtonGapLogical = 5;             // was 6 (-16.7%)
+        public const int RailIconSizeLogical = 16;             // unchanged
+        public const int RailIconGapLogical = 7;               // was 8 (-12.5%)
+        public const int RailBottomPadLogical = 9;             // was 10 (-10.0%)
+
+        // Derived from layout model: horizontal savings = rail(4) + page(4) + settings card pads(4) + col gap(1) = 13px -> 520 - 13 = 507.
+        public const int BaseClientLogicalWidth = 507;
+        // Derived from max content bottom (Settings = 254, About 5 components = 250) + 17px transient message + 10px bottom margin
+        // + 8px fractional-DPI safety margin = 289 so cumulative Math.Round steps never clip at Windows DPIs (96..288).
+        public const int BaseClientLogicalHeight = 289;
+        public const int TransientMessageLogicalHeight = 17;   // was 20 (-15.0%; fits 11px bold text)
         public const int NoticeBarLogicalHeight = 28;
 
         // Returns the required client logical height so showing NoticeBar expands the window
@@ -97,33 +124,34 @@ namespace SimpleWamp.Core
         // Exact vertical content bottoms (in scaled px) matching SettingsPage, OverviewPage and AboutPage.
         public static int ComputeSettingsContentBottom(double scale)
         {
-            int padY = UiScale.Pixels(10, scale);
-            int gap = UiScale.Pixels(8, scale);
-            int cardPadY = UiScale.Pixels(7, scale);
+            int padY = UiScale.Pixels(PagePadYLogical, scale);
+            int gap = UiScale.Pixels(SectionGapLogical, scale);
+            int cardPadY = UiScale.Pixels(CardPadYLogical, scale);
             int labH = UiScale.Pixels(16, scale);
             int ctlH = UiScale.Pixels(26, scale);
-            int rowGap = UiScale.Pixels(5, scale);
-            int smallCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + rowGap + ctlH + cardPadY;
-            int rootCardH = cardPadY + labH + UiScale.Pixels(3, scale) + ctlH + cardPadY;
+            int rowGap = UiScale.Pixels(SettingsRowGapLogical, scale);
+            int headGap = UiScale.Pixels(SettingsHeadingGapLogical, scale);
+            int smallCardH = cardPadY + labH + headGap + ctlH + rowGap + ctlH + cardPadY;
+            int rootCardH = cardPadY + labH + headGap + ctlH + cardPadY;
             return padY + smallCardH + gap + smallCardH + gap + rootCardH;
         }
 
         public static int ComputeOverviewContentBottom(double scale, int conflictCardCount)
         {
             int conflicts = Math.Max(0, Math.Min(2, conflictCardCount));
-            int padY = UiScale.Pixels(10, scale);
-            int gap = UiScale.Pixels(8, scale);
-            int card1 = UiScale.Pixels(conflicts >= 1 ? 74 : 54, scale);
-            int card2 = UiScale.Pixels(conflicts >= 2 ? 74 : 54, scale);
-            return padY + card1 + gap + card2 + UiScale.Pixels(12, scale) + UiScale.Pixels(18, scale) + UiScale.Pixels(56, scale);
+            int padY = UiScale.Pixels(PagePadYLogical, scale);
+            int gap = UiScale.Pixels(SectionGapLogical, scale);
+            int card1 = UiScale.Pixels(conflicts >= 1 ? ServerCardConflictHeightLogical : ServerCardRowHeightLogical, scale);
+            int card2 = UiScale.Pixels(conflicts >= 2 ? ServerCardConflictHeightLogical : ServerCardRowHeightLogical, scale);
+            return padY + card1 + gap + card2 + UiScale.Pixels(OverviewQuickLabelGapLogical, scale) + UiScale.Pixels(OverviewQuickLabelHeightLogical, scale) + UiScale.Pixels(56, scale);
         }
 
         public static int ComputeAboutContentBottom(double scale, int componentCount)
         {
-            int padY = UiScale.Pixels(10, scale);
-            int gap = UiScale.Pixels(8, scale);
-            int idH = UiScale.Pixels(68, scale);
-            int compH = UiScale.Pixels(8, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
+            int padY = UiScale.Pixels(PagePadYLogical, scale);
+            int gap = UiScale.Pixels(SectionGapLogical, scale);
+            int idH = UiScale.Pixels(AboutIdCardHeightLogical, scale);
+            int compH = UiScale.Pixels(AboutCompCardPadYLogical, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
             int btnH = UiScale.Pixels(26, scale);
             return padY + idH + gap + compH + gap + btnH;
         }
@@ -131,10 +159,10 @@ namespace SimpleWamp.Core
         // Actual rendered bottom of AboutPage's footer row, which aligns to the bottom of the page viewport when extra space exists.
         public static int ComputeAboutRenderedContentBottom(double scale, int componentCount, int viewportHeightPx)
         {
-            int padY = UiScale.Pixels(10, scale);
-            int gap = UiScale.Pixels(8, scale);
-            int idH = UiScale.Pixels(68, scale);
-            int compH = UiScale.Pixels(8, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
+            int padY = UiScale.Pixels(PagePadYLogical, scale);
+            int gap = UiScale.Pixels(SectionGapLogical, scale);
+            int idH = UiScale.Pixels(AboutIdCardHeightLogical, scale);
+            int compH = UiScale.Pixels(AboutCompCardPadYLogical, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
             int btnH = UiScale.Pixels(26, scale);
             int compBottom = padY + idH + gap + compH;
             int footY = Math.Max(compBottom + gap, viewportHeightPx - padY - btnH);

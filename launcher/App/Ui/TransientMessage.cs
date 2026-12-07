@@ -87,7 +87,7 @@ namespace SimpleWamp.App.Ui
             if (kind == SettingsStatusKind.None) return;
             Color color = kind == SettingsStatusKind.Invalid || kind == SettingsStatusKind.Error ? theme.Red :
                 kind == SettingsStatusKind.Reverted ? theme.Amber : kind == SettingsStatusKind.Busy ? theme.Muted : theme.Green;
-            int padX = DrawHelpers.Px(12, scale);
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
             var messageBounds = new Rectangle(padX, 0, Math.Max(0, Width - padX * 2), Height);
             TextRenderer.DrawText(g, status.Message, font, messageBounds, color,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

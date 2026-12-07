@@ -488,9 +488,13 @@ namespace SimpleWamp.Tests.Tester
         [Fact]
         public void ConstantsIncludeSafetyMargin()
         {
-            Assert.Equal(296, UiLayout.BaseClientLogicalHeight);
-            Assert.Equal(20, UiLayout.TransientMessageLogicalHeight);
-            Assert.Equal(324, UiLayout.ComputeRequiredClientLogicalHeight(true));
+            int maxBottom = Math.Max(UiLayout.ComputeSettingsContentBottom(1.0), UiLayout.ComputeAboutContentBottom(1.0, 5));
+            Assert.True(UiLayout.BaseClientLogicalHeight >= maxBottom + UiLayout.TransientMessageLogicalHeight + 8);
+            Assert.Equal(UiLayout.BaseClientLogicalHeight + UiLayout.NoticeBarLogicalHeight, UiLayout.ComputeRequiredClientLogicalHeight(true));
+            Assert.True(UiLayout.RailButtonSizeLogical >= 28);
+            Assert.Equal(16, UiLayout.RailIconSizeLogical);
+            Assert.True(UiLayout.SectionGapLogical >= 4);
+            Assert.True(UiLayout.SettingsRowGapLogical >= 4);
         }
 
         [Fact]
@@ -503,7 +507,7 @@ namespace SimpleWamp.Tests.Tester
                 {
                     int client = UiScale.Pixels(UiLayout.ComputeRequiredClientLogicalHeight(notice), s);
                     int vp = UiLayout.ComputePageViewportHeight(client, s, notice);
-                    Assert.Equal(client, vp + UiScale.Pixels(20, s) + (notice ? UiScale.Pixels(28, s) : 0));
+                    Assert.Equal(client, vp + UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, s) + (notice ? UiScale.Pixels(UiLayout.NoticeBarLogicalHeight, s) : 0));
                     foreach (var (name, bottom) in new[] {
                         ("settings", UiLayout.ComputeSettingsContentBottom(s)),
                         ("overview0", UiLayout.ComputeOverviewContentBottom(s, 0)),
@@ -528,7 +532,8 @@ namespace SimpleWamp.Tests.Tester
         {
             int P(double u) => (int)Math.Round(u * s);
             int h = UiScale.Pixels(UiLayout.BaseClientLogicalHeight, s);
-            int btn = P(36), gap = P(6), top = P(8), icon = P(16), ig = P(8), bp = P(10), railW = P(52);
+            int btn = P(UiLayout.RailButtonSizeLogical), gap = P(UiLayout.RailButtonGapLogical), top = P(UiLayout.RailTopPadLogical);
+            int icon = P(UiLayout.RailIconSizeLogical), ig = P(UiLayout.RailIconGapLogical), bp = P(UiLayout.RailBottomPadLogical), railW = P(UiLayout.RailLogicalWidth);
             int buttonsEnd = top + 3 * (btn + gap);
             int dbY = Math.Max(buttonsEnd, h - bp - icon);
             int apY = Math.Max(buttonsEnd, dbY - ig - icon);
@@ -538,9 +543,9 @@ namespace SimpleWamp.Tests.Tester
             int ix = Math.Max(0, (railW - 1 - icon) / 2);
             Assert.True(ix >= 0 && ix + icon < railW);
             string nav = Repo.Read("launcher", "App", "Ui", "NavRail.cs");
-            Assert.Contains("int iconSz = DrawHelpers.Px(16, scale);", nav);
-            Assert.Contains("int iconGap = DrawHelpers.Px(8, scale);", nav);
-            Assert.Contains("int bottomPad = DrawHelpers.Px(10, scale);", nav);
+            Assert.Contains("int iconSz = DrawHelpers.Px(UiLayout.RailIconSizeLogical, scale);", nav);
+            Assert.Contains("int iconGap = DrawHelpers.Px(UiLayout.RailIconGapLogical, scale);", nav);
+            Assert.Contains("int bottomPad = DrawHelpers.Px(UiLayout.RailBottomPadLogical, scale);", nav);
         }
 
         [Fact]

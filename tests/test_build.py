@@ -334,14 +334,14 @@ class WindowsScriptTests(unittest.TestCase):
             r"$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-TransientMessageBand' }, $true); "
             r"if ($null -eq $fn) { throw 'Missing Get-TransientMessageBand' }; "
             r". ([scriptblock]::Create($fn.Extent.Text)); "
-            r"$cases = @(@(296,1.0,0,'settings',270,290), @(324,1.0,28,'settings',270,290), "
-            r"  @(296,1.0,0,'overview0',244,264), @(296,1.0,0,'overview1',254,274), @(324,1.0,28,'overview2',264,284), @(296,1.0,0,'about',271,291)); "
+            r"$cases = @(@(289,1.0,0,'settings',263,280), @(317,1.0,28,'settings',263,280), "
+            r"  @(289,1.0,0,'overview0',236,253), @(289,1.0,0,'overview1',246,263), @(317,1.0,28,'overview2',256,273), @(289,1.0,0,'about',267,284)); "
             r"foreach ($c in $cases) { "
             r"  $b = Get-TransientMessageBand $c[0] $c[1] $c[2] $c[3]; "
             r"  if ($b.Top -ne $c[4] -or $b.Bottom -ne $c[5]) { throw ('Unexpected band for ' + $c[3] + ': ' + $b.Top + '..' + $b.Bottom) }; "
             r"}; "
-            r"$tight = Get-TransientMessageBand 275 1.0 0 'settings'; "
-            r"if ($tight.Top -ne 255 -or $tight.Bottom -ne 275) { throw ('Expected bottom fallback 255..275, got ' + $tight.Top + '..' + $tight.Bottom) }; "
+            r"$tight = Get-TransientMessageBand 265 1.0 0 'settings'; "
+            r"if ($tight.Top -ne 248 -or $tight.Bottom -ne 265) { throw ('Expected bottom fallback 248..265, got ' + $tight.Top + '..' + $tight.Bottom) }; "
             r"Write-Host 'PASS: transient message centering band check'"
         )
         result = subprocess.run(

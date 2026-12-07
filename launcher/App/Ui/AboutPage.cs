@@ -60,16 +60,16 @@ namespace SimpleWamp.App.Ui
         private void LayoutChildren()
         {
             if (theme == null) return;
-            int padX = DrawHelpers.Px(12, scale);
-            int padY = DrawHelpers.Px(10, scale);
-            int gap = DrawHelpers.Px(8, scale);
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
+            int padY = DrawHelpers.Px(UiLayout.PagePadYLogical, scale);
+            int gap = DrawHelpers.Px(UiLayout.SectionGapLogical, scale);
             int innerW = Math.Max(180, Width - padX * 2);
 
-            int idH = DrawHelpers.Px(68, scale);
+            int idH = DrawHelpers.Px(UiLayout.AboutIdCardHeightLogical, scale);
             idCardRect = new Rectangle(padX, padY, innerW, idH);
 
             int rowH = DrawHelpers.Px(26, scale);
-            int compH = DrawHelpers.Px(8, scale) + Math.Max(1, components.Length) * rowH;
+            int compH = DrawHelpers.Px(UiLayout.AboutCompCardPadYLogical, scale) + Math.Max(1, components.Length) * rowH;
             compCardRect = new Rectangle(padX, idCardRect.Bottom + gap, innerW, compH);
 
             int btnH = DrawHelpers.Px(26, scale);
@@ -86,15 +86,15 @@ namespace SimpleWamp.App.Ui
         {
             if (theme == null || text == null || titleFont == null) return;
             int logoSz = DrawHelpers.Px(46, scale);
-            int logoX = idCardRect.X + DrawHelpers.Px(14, scale);
-            int textX = logoX + logoSz + DrawHelpers.Px(14, scale);
-            int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(12, scale));
+            int logoX = idCardRect.X + DrawHelpers.Px(UiLayout.AboutIdCardPadXLogical, scale);
+            int textX = logoX + logoSz + DrawHelpers.Px(UiLayout.AboutIdCardPadXLogical, scale);
+            int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(UiLayout.AboutCompCardPadXLogical, scale));
             string version = typeof(AboutPage).Assembly.GetName().Version?.ToString() ?? "1.0.0.0";
             UiOverflowCheck.Check(overflows, "About.Title", "SimpleWAMP", titleFont, textW);
             UiOverflowCheck.Check(overflows, "About.Version", text.Format("VersionLabel", version), verFont, textW);
             UiOverflowCheck.Check(overflows, "About.Tagline", text.Get("Tagline"), bodyFont, textW);
 
-            int padX = DrawHelpers.Px(12, scale);
+            int padX = DrawHelpers.Px(UiLayout.AboutCompCardPadXLogical, scale);
             int rowW = Math.Max(40, compCardRect.Width - padX * 2);
             for (int i = 0; i < components.Length; i++)
             {
@@ -130,13 +130,13 @@ namespace SimpleWamp.App.Ui
             // Identity card.
             DrawHelpers.FillAndDrawRounded(g, idCardRect, r, theme.Card, theme.Border, bw);
             int logoSz = DrawHelpers.Px(46, scale);
-            int logoX = idCardRect.X + DrawHelpers.Px(14, scale);
+            int logoX = idCardRect.X + DrawHelpers.Px(UiLayout.AboutIdCardPadXLogical, scale);
             int logoY = idCardRect.Y + (idCardRect.Height - logoSz) / 2;
             DrawLogoGlow(g, logoX, logoY, logoSz, r, bw);
             BrandIcons.DrawLogo(g, new RectangleF(logoX, logoY, logoSz, logoSz), lightTheme: !theme.Dark);
 
-            int textX = logoX + logoSz + DrawHelpers.Px(14, scale);
-            int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(12, scale));
+            int textX = logoX + logoSz + DrawHelpers.Px(UiLayout.AboutIdCardPadXLogical, scale);
+            int textW = Math.Max(40, idCardRect.Right - textX - DrawHelpers.Px(UiLayout.AboutCompCardPadXLogical, scale));
             int nameH = DrawHelpers.Px(22, scale);
             int verH = DrawHelpers.Px(16, scale);
             int tagH = DrawHelpers.Px(16, scale);
@@ -151,9 +151,9 @@ namespace SimpleWamp.App.Ui
 
             // Components card.
             DrawHelpers.FillAndDrawRounded(g, compCardRect, r, theme.Card, theme.Border, bw);
-            int padX = DrawHelpers.Px(12, scale);
+            int padX = DrawHelpers.Px(UiLayout.AboutCompCardPadXLogical, scale);
             int rowH = DrawHelpers.Px(26, scale);
-            int rowTop = compCardRect.Y + DrawHelpers.Px(4, scale);
+            int rowTop = compCardRect.Y + DrawHelpers.Px(UiLayout.AboutCompCardPadYHalfLogical, scale);
             for (int i = 0; i < components.Length; i++)
             {
                 int y = rowTop + i * rowH;

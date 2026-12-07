@@ -17,7 +17,7 @@ namespace SimpleWamp.App
         internal const int LogicalHeight = UiLayout.BaseClientLogicalHeight;
         internal const int TransientMessageLogicalHeight = UiLayout.TransientMessageLogicalHeight;
         internal const int NoticeBarLogicalHeight = UiLayout.NoticeBarLogicalHeight;
-        internal const int RailLogicalWidth = 52;
+        internal const int RailLogicalWidth = UiLayout.RailLogicalWidth;
 
         private readonly TransientMessage transientMessage;
         private readonly NoticeBar noticeBar;

@@ -93,9 +93,9 @@ namespace SimpleWamp.App.Ui
             theme = palette;
             scale = uiScale;
             BackColor = theme.Bar;
-            int btnSz = DrawHelpers.Px(36, scale);
-            int gap = DrawHelpers.Px(6, scale);
-            int top = DrawHelpers.Px(8, scale);
+            int btnSz = DrawHelpers.Px(UiLayout.RailButtonSizeLogical, scale);
+            int gap = DrawHelpers.Px(UiLayout.RailButtonGapLogical, scale);
+            int top = DrawHelpers.Px(UiLayout.RailTopPadLogical, scale);
             int x = (Width - btnSz) / 2;
             int index = 0;
             foreach (Page page in new[] { Page.General, Page.Settings, Page.About })
@@ -105,9 +105,9 @@ namespace SimpleWamp.App.Ui
                 b.ApplyStyle(theme, scale);
                 index++;
             }
-            int iconSz = DrawHelpers.Px(16, scale);
-            int iconGap = DrawHelpers.Px(8, scale);
-            int bottomPad = DrawHelpers.Px(10, scale);
+            int iconSz = DrawHelpers.Px(UiLayout.RailIconSizeLogical, scale);
+            int iconGap = DrawHelpers.Px(UiLayout.RailIconGapLogical, scale);
+            int bottomPad = DrawHelpers.Px(UiLayout.RailBottomPadLogical, scale);
             int ix = Math.Max(0, (Width - 1 - iconSz) / 2);
             int dbY = Math.Max(top + 3 * (btnSz + gap), Height - bottomPad - iconSz);
             int apacheY = Math.Max(top + 3 * (btnSz + gap), dbY - iconGap - iconSz);

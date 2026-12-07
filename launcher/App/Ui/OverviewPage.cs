@@ -83,9 +83,9 @@ namespace SimpleWamp.App.Ui
         internal void LayoutChildren()
         {
             if (theme == null) return;
-            int padX = DrawHelpers.Px(12, scale);
-            int padY = DrawHelpers.Px(10, scale);
-            int gap = DrawHelpers.Px(8, scale);
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
+            int padY = DrawHelpers.Px(UiLayout.PagePadYLogical, scale);
+            int gap = DrawHelpers.Px(UiLayout.SectionGapLogical, scale);
             int innerW = Math.Max(100, Width - padX * 2);
 
             int y = padY;
@@ -97,10 +97,10 @@ namespace SimpleWamp.App.Ui
             int h2 = mariaDbCard.DesiredHeight(scale);
             mariaDbCard.Bounds = new Rectangle(padX, y, innerW, h2);
             mariaDbCard.ApplyLayout(theme, scale, text);
-            y += h2 + DrawHelpers.Px(12, scale);
+            y += h2 + DrawHelpers.Px(UiLayout.OverviewQuickLabelGapLogical, scale);
 
             quickLabelY = y;
-            y += DrawHelpers.Px(18, scale);
+            y += DrawHelpers.Px(UiLayout.OverviewQuickLabelHeightLogical, scale);
 
             int tileH = DrawHelpers.Px(56, scale);
             int tileW = (innerW - gap * 3) / 4;
@@ -118,7 +118,7 @@ namespace SimpleWamp.App.Ui
             if (theme == null || text == null || sectionFont == null) return;
             apacheCard.CollectTextOverflows(overflows);
             mariaDbCard.CollectTextOverflows(overflows);
-            int padX = DrawHelpers.Px(12, scale);
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
             UiOverflowCheck.Check(overflows, "Overview.QuickActions", text.Get("QuickActions"), sectionFont, Math.Max(40, Width - padX * 2), noPadding: false);
             foreach (var tile in tiles)
                 tile.CollectTextOverflows(overflows, "Overview.Tile." + tile.Name);
@@ -136,8 +136,8 @@ namespace SimpleWamp.App.Ui
         {
             base.OnPaint(e);
             if (theme == null || text == null || sectionFont == null) return;
-            int padX = DrawHelpers.Px(12, scale);
-            var labelRect = new Rectangle(padX, quickLabelY, Math.Max(40, Width - padX * 2), DrawHelpers.Px(16, scale));
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
+            var labelRect = new Rectangle(padX, quickLabelY, Math.Max(40, Width - padX * 2), DrawHelpers.Px(UiLayout.OverviewQuickLabelHeightLogical, scale));
             TextRenderer.DrawText(e.Graphics, text.Get("QuickActions"), sectionFont, labelRect, theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }

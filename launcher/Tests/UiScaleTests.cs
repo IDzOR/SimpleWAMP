@@ -58,10 +58,10 @@ namespace SimpleWamp.Tests
         }
 
         [Theory]
-        [InlineData(144, false, 24, 54, 780, 444, 804, 498)]
-        [InlineData(96, false, 16, 39, 520, 296, 536, 335)]
-        [InlineData(120, false, 20, 47, 650, 370, 670, 417)]
-        [InlineData(192, true, 32, 70, 1040, 648, 1072, 718)]
+        [InlineData(144, false, 24, 54, 760, 434, 784, 488)]
+        [InlineData(96, false, 16, 39, 507, 289, 523, 328)]
+        [InlineData(120, false, 20, 47, 634, 361, 654, 408)]
+        [InlineData(192, true, 32, 70, 1014, 634, 1046, 704)]
         public void ComputesFixedSizeOnlyFromTargetDpiFrameAndNotice(
             int dpi, bool notice, int frameW, int frameH,
             int expectedClientW, int expectedClientH, int expectedWinW, int expectedWinH)

@@ -54,7 +54,7 @@ namespace SimpleWamp.Core
 
         public static ServerCardHorizontalLayout ComputeHorizontalLayout(
             int cardWidthPx, double scale, int actionWidthPx, int pillMeasuredWidthPx, bool restartVisible,
-            int cardPadXLogical = 10, int bubbleLogical = 28, int restartSizeLogical = 26)
+            int cardPadXLogical = UiLayout.CardPadXLogical, int bubbleLogical = 28, int restartSizeLogical = 26)
         {
             int padX = UiScale.Pixels(cardPadXLogical, scale);
             int bubSz = UiScale.Pixels(bubbleLogical, scale);

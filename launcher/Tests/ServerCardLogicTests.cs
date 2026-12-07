@@ -56,17 +56,17 @@ namespace SimpleWamp.Tests
         }
 
         [Theory]
-        [InlineData(1.0, 520, 80, 72)]   // 100% EN Running + Stop
-        [InlineData(1.0, 520, 80, 56)]   // 100% CS Bezi + Zastavit
-        [InlineData(1.25, 650, 100, 90)]
-        [InlineData(1.5, 780, 120, 108)]
-        [InlineData(1.75, 910, 140, 126)]
-        [InlineData(2.0, 1040, 160, 144)]
-        [InlineData(2.0, 992, 160, 144)] // Clamped 200% runner screen
+        [InlineData(1.0, 507, 80, 72)]   // 100% EN Running + Stop
+        [InlineData(1.0, 507, 80, 56)]   // 100% CS Bezi + Zastavit
+        [InlineData(1.25, 634, 100, 90)]
+        [InlineData(1.5, 760, 120, 108)]
+        [InlineData(1.75, 887, 140, 126)]
+        [InlineData(2.0, 1014, 160, 144)]
+        [InlineData(2.0, 960, 160, 144)] // Clamped 200% runner screen
         public void RunningCardWithRestartButtonHasNoHorizontalOverlap(double scale, int clientW, int actionW, int pillW)
         {
-            int railW = UiScale.Pixels(52, scale);
-            int padX = UiScale.Pixels(12, scale);
+            int railW = UiScale.Pixels(UiLayout.RailLogicalWidth, scale);
+            int padX = UiScale.Pixels(UiLayout.PagePadXLogical, scale);
             int cardW = clientW - railW - padX * 2;
 
             var layout = ServerCardLogic.ComputeHorizontalLayout(cardW, scale, actionW, pillW, restartVisible: true);

@@ -216,16 +216,16 @@ namespace SimpleWamp.App.Ui
             rootBox.ApplyStyle(theme, scale, theme.Card);
             browseButton.ApplyStyle(theme, scale, theme.Card);
 
-            int padX = DrawHelpers.Px(12, scale);
-            int padY = DrawHelpers.Px(10, scale);
-            int gap = DrawHelpers.Px(8, scale);
+            int padX = DrawHelpers.Px(UiLayout.PagePadXLogical, scale);
+            int padY = DrawHelpers.Px(UiLayout.PagePadYLogical, scale);
+            int gap = DrawHelpers.Px(UiLayout.SectionGapLogical, scale);
             int innerW = Math.Max(220, Width - padX * 2);
-            int cardPadX = DrawHelpers.Px(10, scale);
-            int cardPadY = DrawHelpers.Px(7, scale);
+            int cardPadX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
+            int cardPadY = DrawHelpers.Px(UiLayout.CardPadYLogical, scale);
             int labH = DrawHelpers.Px(16, scale);
             int ctlH = DrawHelpers.Px(26, scale);
-            int rowGap = DrawHelpers.Px(5, scale);
-            int labelGap = DrawHelpers.Px(10, scale);
+            int rowGap = DrawHelpers.Px(UiLayout.SettingsRowGapLogical, scale);
+            int labelGap = DrawHelpers.Px(UiLayout.SettingsLabelGapLogical, scale);
 
             // Measure real label and control widths from the active font at the current scale.
             int portMaxLabelW = Math.Max(
@@ -245,19 +245,20 @@ namespace SimpleWamp.App.Ui
             UiLayout.SplitSettingsColumns(innerW, gap, leftMinW, rightMinW, out int leftW, out int rightW);
             int rightX = padX + leftW + gap;
 
-            int smallCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + rowGap + ctlH + cardPadY;
+            int headGap = DrawHelpers.Px(UiLayout.SettingsHeadingGapLogical, scale);
+            int smallCardH = cardPadY + labH + headGap + ctlH + rowGap + ctlH + cardPadY;
             portsCardRect = new Rectangle(padX, padY, leftW, smallCardH);
             lookCardRect = new Rectangle(padX, portsCardRect.Bottom + gap, leftW, smallCardH);
             behavCardRect = new Rectangle(rightX, padY, rightW, lookCardRect.Bottom - padY);
 
-            int rootCardH = cardPadY + labH + DrawHelpers.Px(3, scale) + ctlH + cardPadY;
+            int rootCardH = cardPadY + labH + headGap + ctlH + cardPadY;
             rootCardRect = new Rectangle(padX, lookCardRect.Bottom + gap, innerW, rootCardH);
 
             // Ports controls (stacked).
             int leftInnerW = Math.Max(40, leftW - cardPadX * 2);
             int portLabelW = UiLayout.ComputeLabelColumnWidth(leftInnerW, portMaxLabelW, labelGap, portMinFieldW);
             int portFieldW = Math.Min(DrawHelpers.Px(86, scale), Math.Max(DrawHelpers.Px(44, scale), leftInnerW - portLabelW));
-            int p1Y = portsCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            int p1Y = portsCardRect.Y + cardPadY + labH + headGap;
             apachePortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y, portFieldW, ctlH);
             mariaDbPortBox.Bounds = new Rectangle(portsCardRect.X + cardPadX + portLabelW, p1Y + ctlH + rowGap, portFieldW, ctlH);
 
@@ -265,12 +266,12 @@ namespace SimpleWamp.App.Ui
             int lookLabelW = UiLayout.ComputeLabelColumnWidth(leftInnerW, lookMaxLabelW, labelGap, comboMinW);
             int comboX = lookCardRect.X + cardPadX + lookLabelW;
             int comboW = Math.Max(DrawHelpers.Px(54, scale), lookCardRect.Right - cardPadX - comboX);
-            int l1Y = lookCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            int l1Y = lookCardRect.Y + cardPadY + labH + headGap;
             themeCombo.Bounds = new Rectangle(comboX, l1Y, comboW, ctlH);
             languageCombo.Bounds = new Rectangle(comboX, l1Y + ctlH + rowGap, comboW, ctlH);
 
             // Behavior switches (4 equal rows).
-            int swTop = behavCardRect.Y + cardPadY + labH + DrawHelpers.Px(2, scale);
+            int swTop = behavCardRect.Y + cardPadY + labH + headGap;
             int swAvail = behavCardRect.Bottom - cardPadY - swTop;
             int swH = Math.Max(DrawHelpers.Px(26, scale), swAvail / 4);
             for (int i = 0; i < switches.Length; i++)
@@ -279,7 +280,7 @@ namespace SimpleWamp.App.Ui
             // Document root field + Browse button.
             int browsePrefW = DrawHelpers.Px(92, scale);
             int browseW = UiLayout.ComputeButtonWidth(browsePrefW, browseButton.MeasureTextWidth(), DrawHelpers.Px(20, scale), Math.Max(browsePrefW, rootCardRect.Width / 2));
-            int rY = rootCardRect.Y + cardPadY + labH + DrawHelpers.Px(3, scale);
+            int rY = rootCardRect.Y + cardPadY + labH + headGap;
             int rootW = Math.Max(DrawHelpers.Px(100, scale), rootCardRect.Width - cardPadX * 2 - browseW - DrawHelpers.Px(6, scale));
             rootBox.Bounds = new Rectangle(rootCardRect.X + cardPadX, rY, rootW, ctlH);
             browseButton.Bounds = new Rectangle(rootBox.Right + DrawHelpers.Px(6, scale), rY, browseW, ctlH);
@@ -288,7 +289,7 @@ namespace SimpleWamp.App.Ui
         internal void CollectTextOverflows(List<string> overflows)
         {
             if (theme == null || text == null || labelFont == null || sectionFont == null) return;
-            int cardPadX = DrawHelpers.Px(10, scale);
+            int cardPadX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
             int labelPad = DrawHelpers.Px(4, scale);
             UiOverflowCheck.Check(overflows, "Settings.Heading.Ports", text.Get("Ports"), sectionFont, Math.Max(20, portsCardRect.Width - cardPadX * 2));
             UiOverflowCheck.Check(overflows, "Settings.Heading.Appearance", text.Get("Appearance"), sectionFont, Math.Max(20, lookCardRect.Width - cardPadX * 2));
@@ -562,8 +563,8 @@ namespace SimpleWamp.App.Ui
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float r = DrawHelpers.Px(8, scale);
             float bw = Math.Max(1f, (float)Math.Round(scale));
-            int cardPadX = DrawHelpers.Px(10, scale);
-            int cardPadY = DrawHelpers.Px(7, scale);
+            int cardPadX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
+            int cardPadY = DrawHelpers.Px(UiLayout.CardPadYLogical, scale);
             int labH = DrawHelpers.Px(16, scale);
 
             DrawCard(portsCardRect, text.Get("Ports"));

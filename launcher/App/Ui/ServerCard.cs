@@ -61,7 +61,7 @@ namespace SimpleWamp.App.Ui
 
         internal bool HasConflict => !string.IsNullOrEmpty(conflictMessage) && status == ServerStatus.Stopped;
 
-        internal int DesiredHeight(double uiScale) => DrawHelpers.Px(HasConflict ? 74 : 54, uiScale);
+        internal int DesiredHeight(double uiScale) => DrawHelpers.Px(HasConflict ? UiLayout.ServerCardConflictHeightLogical : UiLayout.ServerCardRowHeightLogical, uiScale);
 
         internal void UpdateState(ServerStatus nextStatus, bool nextCanStop, bool nextEnabled, int nextPort, string nextConflict, Localizer localizer)
         {
@@ -154,8 +154,8 @@ namespace SimpleWamp.App.Ui
 
         private void LayoutChildren()
         {
-            int padX = DrawHelpers.Px(10, scale);
-            int rowH = DrawHelpers.Px(54, scale);
+            int padX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
+            int rowH = DrawHelpers.Px(UiLayout.ServerCardRowHeightLogical, scale);
             int btnH = DrawHelpers.Px(26, scale);
             int baseBtnW = DrawHelpers.Px(HasConflict ? 98 : 80, scale);
             int btnW = UiLayout.ComputeButtonWidth(baseBtnW, actionButton.MeasureTextWidth(), DrawHelpers.Px(18, scale), Math.Max(baseBtnW, Width / 2));
@@ -174,7 +174,7 @@ namespace SimpleWamp.App.Ui
         internal void CollectTextOverflows(System.Collections.Generic.List<string> overflows)
         {
             if (theme == null || text == null || nameFont == null) return;
-            int padX = DrawHelpers.Px(10, scale);
+            int padX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
             int bubSz = DrawHelpers.Px(28, scale);
             string pillText = HasConflict ? text.Get("PortInUse") : text.Get(status.ToString());
             int rightAnchor = (restartButton != null && restartButton.Visible ? restartButton.Left : actionButton.Left) - DrawHelpers.Px(8, scale);
@@ -221,8 +221,8 @@ namespace SimpleWamp.App.Ui
             Color border = HasConflict ? theme.AmberBorder : theme.Border;
             DrawHelpers.FillAndDrawRounded(g, new RectangleF(0, 0, Width, Height), radius, fill, border, Math.Max(1f, (float)Math.Round(scale)));
 
-            int padX = DrawHelpers.Px(10, scale);
-            int rowH = DrawHelpers.Px(54, scale);
+            int padX = DrawHelpers.Px(UiLayout.CardPadXLogical, scale);
+            int rowH = DrawHelpers.Px(UiLayout.ServerCardRowHeightLogical, scale);
             int bubSz = DrawHelpers.Px(28, scale);
             int bubY = (rowH - bubSz) / 2;
             var bubRect = new RectangleF(padX, bubY, bubSz, bubSz);

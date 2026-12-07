@@ -107,8 +107,8 @@ namespace SimpleWamp.Tests
         public void AllThreePagesFitWithoutVerticalClippingWithAndWithoutNoticeBar(double scale, bool noticeVisible)
         {
             int requiredLogicalH = UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible);
-            Assert.Equal(noticeVisible ? 324 : 296, requiredLogicalH);
-            Assert.Equal(20, UiLayout.TransientMessageLogicalHeight);
+            Assert.Equal(UiLayout.BaseClientLogicalHeight + (noticeVisible ? UiLayout.NoticeBarLogicalHeight : 0), requiredLogicalH);
+            Assert.Equal(UiLayout.TransientMessageLogicalHeight, UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, 1.0));
 
             int clientH = UiScale.Pixels(requiredLogicalH, scale);
             int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);
@@ -166,26 +166,26 @@ namespace SimpleWamp.Tests
         [Fact]
         public void TransientMessageVerticallyCentersInFreeStripAt100Percent()
         {
-            int railW = 52;
+            int railW = UiLayout.RailLogicalWidth;
             int contentW = UiLayout.BaseClientLogicalWidth - railW;
             int clientH = UiLayout.BaseClientLogicalHeight;
             int msgH = UiLayout.TransientMessageLogicalHeight;
             int viewport = UiLayout.ComputePageViewportHeight(clientH, 1.0, noticeVisible: false);
 
             var settingsRect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeSettingsContentBottom(1.0), msgH);
-            Assert.Equal((railW, 270, contentW, msgH), (settingsRect.X, settingsRect.Y, settingsRect.Width, settingsRect.Height));
+            Assert.Equal((railW, 263, contentW, msgH), (settingsRect.X, settingsRect.Y, settingsRect.Width, settingsRect.Height));
 
             var overview0Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 0), msgH);
-            Assert.Equal((railW, 244, contentW, msgH), (overview0Rect.X, overview0Rect.Y, overview0Rect.Width, overview0Rect.Height));
+            Assert.Equal((railW, 236, contentW, msgH), (overview0Rect.X, overview0Rect.Y, overview0Rect.Width, overview0Rect.Height));
 
             var overview1Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 1), msgH);
-            Assert.Equal((railW, 254, contentW, msgH), (overview1Rect.X, overview1Rect.Y, overview1Rect.Width, overview1Rect.Height));
+            Assert.Equal((railW, 246, contentW, msgH), (overview1Rect.X, overview1Rect.Y, overview1Rect.Width, overview1Rect.Height));
 
             var overview2Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 2), msgH);
-            Assert.Equal((railW, 264, contentW, msgH), (overview2Rect.X, overview2Rect.Y, overview2Rect.Width, overview2Rect.Height));
+            Assert.Equal((railW, 256, contentW, msgH), (overview2Rect.X, overview2Rect.Y, overview2Rect.Width, overview2Rect.Height));
 
             var aboutRect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeAboutRenderedContentBottom(1.0, 5, viewport), msgH);
-            Assert.Equal((railW, 271, contentW, msgH), (aboutRect.X, aboutRect.Y, aboutRect.Width, aboutRect.Height));
+            Assert.Equal((railW, 267, contentW, msgH), (aboutRect.X, aboutRect.Y, aboutRect.Width, aboutRect.Height));
         }
 
         [Fact]
@@ -194,7 +194,7 @@ namespace SimpleWamp.Tests
             for (int dpi = 96; dpi <= 288; dpi++)
             {
                 double scale = UiScale.Resolve(dpi, testDpiPercent: null, previewScale: 0);
-                int railW = UiScale.Pixels(52, scale);
+                int railW = UiScale.Pixels(UiLayout.RailLogicalWidth, scale);
                 int clientW = UiScale.Pixels(UiLayout.BaseClientLogicalWidth, scale);
                 int contentW = clientW - railW;
                 int msgH = UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, scale);

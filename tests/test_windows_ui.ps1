@@ -265,11 +265,11 @@ public static class RealLauncherWindow
     public static bool VerifyOverviewCardsNotBlank(Bitmap bmp, int clientX, int clientY, int clientW, int clientH,
         double scale, int expectedCardRgb, int expectedPageRgb, out string report)
     {
-        int railW = Px(52, scale);
-        int padX = Px(12, scale);
-        int padY = Px(10, scale);
-        int gap = Px(8, scale);
-        int cardH = Px(54, scale);
+        int railW = Px(48, scale);
+        int padX = Px(10, scale);
+        int padY = Px(9, scale);
+        int gap = Px(7, scale);
+        int cardH = Px(51, scale);
         int cardX = clientX + railW + padX;
         int cardW = Math.Max(100, (clientW - railW) - padX * 2);
         Color expectedCard = Color.FromArgb(expectedCardRgb);
@@ -307,7 +307,7 @@ public static class RealLauncherWindow
             if (nameCounts[i] < minName || portCounts[i] < minPort || ctrlCounts[i] < minCtrl) ok = false;
         }
 
-        int tilesTop = clientY + padY + 2 * cardH + gap + Px(30, scale);
+        int tilesTop = clientY + padY + 2 * cardH + gap + Px(27, scale);
         int tilesBottom = tilesTop + Px(54, scale);
         int tilePixels = CountNonBackground(bmp, cardX, tilesTop, cardX + cardW, tilesBottom, expectedPage);
         if (tilePixels < minTiles) ok = false;
@@ -688,32 +688,32 @@ function Get-TransientMessageBand([int] $ClientHeight, [double] $Scale, [int] $E
     $px = { param([int]$u) [int][Math]::Round($u * $Scale) }
     $noticePx = if ($ExtraLogicalHeight -gt 0) { & $px $ExtraLogicalHeight } else { 0 }
     $stripBottom = [Math]::Max(0, $ClientHeight - $noticePx)
-    $msgH = [Math]::Min((& $px 20), $stripBottom)
-    $viewport = [Math]::Max(0, $stripBottom - (& $px 20))
-    $padY = & $px 10
-    $gap = & $px 8
+    $msgH = [Math]::Min((& $px 17), $stripBottom)
+    $viewport = [Math]::Max(0, $stripBottom - (& $px 17))
+    $padY = & $px 9
+    $gap = & $px 7
     switch ($PageKind) {
         'settings' {
-            $cardPadY = & $px 7
+            $cardPadY = & $px 6
             $labH = & $px 16
             $ctlH = & $px 26
-            $rowGap = & $px 5
+            $rowGap = & $px 4
             $smallH = $cardPadY + $labH + (& $px 3) + $ctlH + $rowGap + $ctlH + $cardPadY
             $rootH = $cardPadY + $labH + (& $px 3) + $ctlH + $cardPadY
             $contentBottom = $padY + $smallH + $gap + $smallH + $gap + $rootH
         }
         'overview0' {
-            $contentBottom = $padY + (& $px 54) + $gap + (& $px 54) + (& $px 12) + (& $px 18) + (& $px 56)
+            $contentBottom = $padY + (& $px 51) + $gap + (& $px 51) + (& $px 10) + (& $px 17) + (& $px 56)
         }
         'overview1' {
-            $contentBottom = $padY + (& $px 74) + $gap + (& $px 54) + (& $px 12) + (& $px 18) + (& $px 56)
+            $contentBottom = $padY + (& $px 71) + $gap + (& $px 51) + (& $px 10) + (& $px 17) + (& $px 56)
         }
         'overview2' {
-            $contentBottom = $padY + (& $px 74) + $gap + (& $px 74) + (& $px 12) + (& $px 18) + (& $px 56)
+            $contentBottom = $padY + (& $px 71) + $gap + (& $px 71) + (& $px 10) + (& $px 17) + (& $px 56)
         }
         'about' {
-            $idH = & $px 68
-            $compH = (& $px 8) + [Math]::Max(1, $AboutComponents) * (& $px 26)
+            $idH = & $px 65
+            $compH = (& $px 6) + [Math]::Max(1, $AboutComponents) * (& $px 26)
             $btnH = & $px 26
             $compBottom = $padY + $idH + $gap + $compH
             $footY = [Math]::Max($compBottom + $gap, $viewport - $padY - $btnH)
@@ -739,8 +739,8 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         throw "Expected a visible, non-minimized real window (HWND $Hwnd, DPI $dpi)"
     }
     $scale = $TestDpi / 100.0
-    $expectedH = [int][Math]::Round((296 + $ExtraLogicalHeight) * $scale)
-    $expectedW = [int][Math]::Round(520 * $scale)
+    $expectedH = [int][Math]::Round((289 + $ExtraLogicalHeight) * $scale)
+    $expectedW = [int][Math]::Round(507 * $scale)
     $style = [RealLauncherWindow]::GetWindowLong($Hwnd, -16) # GWL_STYLE
     if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {
         throw 'Expected no WS_THICKFRAME or WS_MAXIMIZEBOX, and WS_MINIMIZEBOX set'
@@ -814,12 +814,12 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         }
         $railTone = if ($CheckRailTone) { $CheckRailTone } elseif ($CheckErrorRail) { 'red' } else { '' }
         if ($railTone) {
-            $railLeft = $clientX + [int][Math]::Round(8 * $scale)
-            $railRight = $clientX + [int][Math]::Round(44 * $scale)
-            $dbTop = $clientY + $client.Bottom - [int][Math]::Round(28 * $scale)
-            $dbBottom = $clientY + $client.Bottom - [int][Math]::Round(8 * $scale)
-            $apacheTop = $clientY + $client.Bottom - [int][Math]::Round(52 * $scale)
-            $apacheBottom = $clientY + $client.Bottom - [int][Math]::Round(32 * $scale)
+            $railLeft = $clientX + [int][Math]::Round(7 * $scale)
+            $railRight = $clientX + [int][Math]::Round(41 * $scale)
+            $dbTop = $clientY + $client.Bottom - [int][Math]::Round(27 * $scale)
+            $dbBottom = $clientY + $client.Bottom - [int][Math]::Round(7 * $scale)
+            $apacheTop = $clientY + $client.Bottom - [int][Math]::Round(50 * $scale)
+            $apacheBottom = $clientY + $client.Bottom - [int][Math]::Round(30 * $scale)
             $apacheHits = 0
             $dbHits = 0
             for ($x = $railLeft; $x -lt $railRight; $x++) {
@@ -842,7 +842,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             $band = Get-TransientMessageBand $client.Bottom $scale $ExtraLogicalHeight $MessagePage
             $msgTop = $clientY + $band.Top
             $msgBottom = $clientY + $band.Bottom
-            $msgLeft = $clientX + [int][Math]::Round(52 * $scale) + [int][Math]::Round(($client.Right - 52 * $scale) * 0.25)
+            $msgLeft = $clientX + [int][Math]::Round(48 * $scale) + [int][Math]::Round(($client.Right - 48 * $scale) * 0.25)
             $msgRight = $clientX + $client.Right - [int][Math]::Round(6 * $scale)
             for ($y = $msgTop; $y -lt $msgBottom; $y++) {
                 for ($x = $msgLeft; $x -lt $msgRight; $x++) {
@@ -862,8 +862,8 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         }
         if ($CheckAboutLogo) {
             $logoSz = [int][Math]::Round(46 * $scale)
-            $logoX = $clientX + [int][Math]::Round((52 + 12 + 14) * $scale)
-            $logoY = $clientY + [int][Math]::Round((10 + 11) * $scale)
+            $logoX = $clientX + [int][Math]::Round((48 + 10 + 12) * $scale)
+            $logoY = $clientY + [int][Math]::Round((9 + 9) * $scale)
             $cx = $logoX + [int][Math]::Round($logoSz * 0.52)
             $cy = $logoY + [int][Math]::Round($logoSz * 0.52)
             $rSum = 0; $gSum = 0; $bSum = 0; $n = 0
