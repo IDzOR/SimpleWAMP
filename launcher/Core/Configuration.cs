@@ -103,27 +103,30 @@ namespace SimpleWamp.Core
         }
 
         public static void Generate(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
-            string phpFolder = null) => WriteConfigs(folder, settings, false, ansi, fallback, phpFolder);
+            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
+            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, fileSystem, sleep);
 
         public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
-            string phpFolder = null) => WriteConfigs(folder, settings, true, ansi, fallback, phpFolder);
+            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
+            WriteConfigs(folder, settings, true, ansi, fallback, phpFolder, fileSystem, sleep);
 
         private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback,
-            string phpFolder)
+            string phpFolder, IFileSystem fileSystem, Action<int> sleep)
         {
+            var fs = fileSystem ?? FileIo.Default;
             folder = Path.GetFullPath(folder);
             var files = new List<PendingFile>();
             Add("httpd.conf", "apache2/conf/httpd.conf", settings.ApachePort);
             Add("my.ini", "mysql/my.ini", settings.MariaDbPort);
             Add("php.ini", "php/php.ini", settings.ApachePort);
-            if (save) files.Add(new PendingFile(Path.Combine(folder, "settings", "simplewamp.ini"), settings.Serialize()));
+            if (save) files.Add(new PendingFile(Path.Combine(folder, "settings", "simplewamp.ini"), settings.Serialize(), fs, sleep));
             WriteFiles(files);
 
             void Add(string template, string destination, int port)
             {
                 var path = Path.Combine(folder, "settings", template);
                 byte[] bytes;
-                try { bytes = File.ReadAllBytes(path); }
+                try { bytes = FileIo.ReadAllBytesShared(path, fs, sleep); }
                 catch (Exception e) when (IsIoError(e)) { throw FileError(path, e); }
                 string text;
                 try { text = Utf8.GetString(bytes).TrimStart('\uFEFF'); }
@@ -143,7 +146,7 @@ namespace SimpleWamp.Core
                     output = string.Concat(parts);
                 }
                 else output = Render(text, folder, settings, port, template == "php.ini" ? phpFolder ?? folder : folder);
-                files.Add(new PendingFile(Path.Combine(folder, destination), output));
+                files.Add(new PendingFile(Path.Combine(folder, destination), output, fs, sleep));
             }
         }
 
@@ -177,36 +180,45 @@ namespace SimpleWamp.Core
         private sealed class PendingFile
         {
             private readonly string path, content, temp, backup;
+            private readonly IFileSystem fs;
+            private readonly Action<int> sleep;
             private bool committed, hadOriginal;
 
-            internal PendingFile(string path, string content)
+            internal PendingFile(string path, string content, IFileSystem fs, Action<int> sleep)
             {
                 this.path = path;
                 this.content = content;
+                this.fs = fs;
+                this.sleep = sleep;
                 temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 backup = temp + ".bak";
             }
 
             internal void Stage() => AtPath(() =>
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
-                using (var writer = new StreamWriter(stream, Utf8)) writer.Write(content);
+                fs.CreateDirectory(Path.GetDirectoryName(path));
+                FileIo.RetryOnSharingViolation(() => fs.WriteNew(temp, content, Utf8), sleep);
             });
 
             internal void Commit() => AtPath(() =>
             {
-                hadOriginal = File.Exists(path);
-                if (hadOriginal) File.Replace(temp, path, backup);
-                else File.Move(temp, path);
+                FileIo.RetryOnSharingViolation(() =>
+                {
+                    hadOriginal = fs.Exists(path);
+                    if (hadOriginal) fs.Replace(temp, path, backup);
+                    else fs.Move(temp, path);
+                }, sleep);
                 committed = true;
             });
 
             internal void Restore() => AtPath(() =>
             {
                 if (!committed) return;
-                if (hadOriginal) File.Replace(backup, path, null);
-                else File.Delete(path);
+                FileIo.RetryOnSharingViolation(() =>
+                {
+                    if (hadOriginal) fs.Replace(backup, path, null);
+                    else fs.Delete(path);
+                }, sleep);
                 committed = false;
             });
 
@@ -216,9 +228,12 @@ namespace SimpleWamp.Core
                 if (success || !committed) TryDelete(backup); // Keep a backup if rollback itself failed.
             }
 
-            private static void TryDelete(string file)
+            private void TryDelete(string file)
             {
-                try { File.Delete(file); }
+                try
+                {
+                    if (fs.Exists(file)) fs.Delete(file);
+                }
                 catch (Exception e) when (IsIoError(e)) { /* Do not hide the original error. */ }
             }
 

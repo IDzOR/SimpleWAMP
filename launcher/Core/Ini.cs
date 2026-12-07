@@ -38,7 +38,10 @@ namespace SimpleWamp.Core
             return ini;
         }
 
-        public static Ini Read(string path) => Parse(File.ReadAllText(path, Configuration.Utf8));
+        public static Ini Read(string path) => Read(path, null, null);
+
+        public static Ini Read(string path, IFileSystem fileSystem, Action<int> sleep = null) =>
+            Parse(FileIo.ReadAllTextShared(path, Configuration.Utf8, fileSystem, sleep));
 
         public string Get(string section, string key) =>
             sections.TryGetValue(section, out var keys) && keys.TryGetValue(key, out var value) ? value : null;

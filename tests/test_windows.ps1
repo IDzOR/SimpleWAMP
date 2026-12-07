@@ -119,6 +119,15 @@ function New-Ports([int] $Count) {
     }
 }
 
+function Read-IniShared([string] $Path) {
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $reader = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8, $true)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $fs.Dispose() }
+}
+
 function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized) {
     $ini = Join-Path $Folder 'settings/simplewamp.ini'
     $lines = @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort", '[launcher]', 'language=en', 'close_to_tray=1')
@@ -278,8 +287,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         $response = Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/r3-ci-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 10
         $reply = $response.Content | ConvertFrom-Json
         Write-Host ("PHP via Apache [{0}, cwd {1}]: {2}" -f $Label, $cwd, ($reply | ConvertTo-Json -Compress))
-        $expectedDir = (Select-String -LiteralPath (Join-Path $Folder 'php/php.ini') -Pattern '^extension_dir\s*=\s*"([^"]+)"' |
-            Select-Object -First 1).Matches[0].Groups[1].Value
+        $expectedDir = [regex]::Match((Read-IniShared (Join-Path $Folder 'php/php.ini')), '(?m)^extension_dir\s*=\s*"([^"]+)"').Groups[1].Value
         $effectiveRoot = if ($phpAlias) { $phpAlias } else { $Folder }
         $expectedAliasIni = (Join-Path $effectiveRoot 'php/php.ini').Replace('\', '/')
         $expectedRealIni = (Join-Path $Folder 'php/php.ini').Replace('\', '/')
@@ -591,9 +599,9 @@ public static class SimpleWampCiWindow
     $legacy = "[apache]`nport=$($ports[0])`n[mysql]`nport=$($ports[1])`n[algemeen]`nlang=English`n"
     [IO.File]::WriteAllText($legacyIni, $legacy, [Text.UTF8Encoding]::new($false))
     Invoke-SelfTest $self 'first'
-    $imported = [IO.File]::ReadAllLines($currentIni)
+    $imported = @((Read-IniShared $currentIni) -split "`r?`n")
     if ("apache_port=$($ports[0])" -notin $imported -or "mariadb_port=$($ports[1])" -notin $imported -or
-        [IO.File]::ReadAllText($legacyIni) -cne $legacy) {
+        (Read-IniShared $legacyIni) -cne $legacy) {
         throw 'First self-test did not persist the imported ports and preserve the original INI'
     }
     $selfLog = Join-Path $self 'logs/simplewamp.log'

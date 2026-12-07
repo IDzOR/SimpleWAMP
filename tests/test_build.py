@@ -4,6 +4,7 @@ import io
 from importlib import import_module
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -502,6 +503,56 @@ class WindowsScriptTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: fixed client width tracking-limit clamp check', result.stdout)
+
+    def test_windows_scripts_read_ini_with_shared_readwrite_delete(self):
+        for name in ('test_windows_ui.ps1', 'test_windows.ps1', 'test_windows_smoke.ps1'):
+            text = (ROOT / 'tests' / name).read_text(encoding='utf-8')
+            self.assertTrue(text.isascii(), f'tests/{name} must stay pure ASCII')
+            for line in text.splitlines():
+                if re.search(r'(Select-String|Get-Content|ReadAllText|ReadAllLines|ReadLines).*\$(ini|currentIni|legacyIni|matrixIni|stateIni)\b', line):
+                    self.fail(f'Direct non-shared INI read in tests/{name}: {line.strip()}')
+                if re.search(r'(Select-String|Get-Content|ReadAllText|ReadAllLines|ReadLines).*simplewamp\.ini', line):
+                    self.fail(f'Direct non-shared simplewamp.ini read in tests/{name}: {line.strip()}')
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        ps_driver = (
+            r"$ErrorActionPreference = 'Stop'; "
+            r"foreach ($script in @('./tests/test_windows_ui.ps1', './tests/test_windows.ps1')) { "
+            r"  $tokens = $errors = $null; "
+            r"  $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors); "
+            r"  if ($errors) { throw ($errors | Out-String) }; "
+            r"  $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-IniShared' }, $true); "
+            r"  if ($null -eq $fn) { throw ('Missing Read-IniShared in ' + $script) }; "
+            r"  if ($fn.Extent.Text -notmatch 'FileShare]::ReadWrite.*FileShare]::Delete') { throw ('Read-IniShared missing ReadWrite|Delete in ' + $script) }; "
+            r"  . ([scriptblock]::Create($fn.Extent.Text)); "
+            r"  if ($script -like '*test_windows_ui.ps1') { "
+            r"    $tfn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-IniPatternShared' }, $true); "
+            r"    if ($null -eq $tfn) { throw 'Missing Test-IniPatternShared' }; "
+            r"    . ([scriptblock]::Create($tfn.Extent.Text)); "
+            r"  }; "
+            r"}; "
+            r"$tmp = [IO.Path]::GetTempFileName(); "
+            r"try { "
+            r"  [IO.File]::WriteAllText($tmp, ('[servers]' + [char]13 + [char]10 + 'apache_port=8080' + [char]13 + [char]10 + '[launcher]' + [char]10 + 'language=cs' + [char]10)); "
+            r"  $rw = [IO.File]::Open($tmp, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); "
+            r"  try { "
+            r"    $txt = Read-IniShared $tmp; "
+            r"    if ($txt -notmatch 'language=cs') { throw 'Read-IniShared missed content' }; "
+            r"    if (!(Test-IniPatternShared $tmp '^apache_port=8080$')) { throw 'Test-IniPatternShared missed CRLF match' }; "
+            r"    if (!(Test-IniPatternShared $tmp '^language=cs$')) { throw 'Test-IniPatternShared missed LF match' }; "
+            r"    if (Test-IniPatternShared $tmp '^language=en$') { throw 'Test-IniPatternShared false positive' }; "
+            r"  } finally { $rw.Dispose() }; "
+            r"  if (Test-IniPatternShared ($tmp + '.missing') '^language=cs$') { throw 'Missing file must return false' }; "
+            r"} finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }; "
+            r"Write-Host 'PASS: shared INI readers verified'"
+        )
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS: shared INI readers verified', result.stdout)
 
 
 class WindowsRootHardeningTests(unittest.TestCase):

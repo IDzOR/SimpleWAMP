@@ -31,24 +31,26 @@ namespace SimpleWamp.Core
         };
 
         public static LauncherSettings LoadOrImport(string folder, Encoding legacyEncoding = null, string uiLanguage = null,
-            Action<string> fallback = null)
+            Action<string> fallback = null, IFileSystem fileSystem = null, Action<int> sleep = null)
         {
+            var fs = fileSystem ?? FileIo.Default;
             var current = Path.Combine(folder, "settings", "simplewamp.ini");
-            if (File.Exists(current)) return ReadCurrent(current, legacyEncoding ?? Encoding.Default, fallback);
+            if (fs.Exists(current)) return ReadCurrent(current, legacyEncoding ?? Encoding.Default, fallback, fs, sleep);
             var legacy = Path.Combine(folder, "settings", "usbwebserver.ini");
             var settings = new LauncherSettings { Language = DefaultLanguage(uiLanguage) };
-            if (File.Exists(legacy)) ImportLegacy(settings, legacy, legacyEncoding);
-            WriteNew(current, settings);
+            if (fs.Exists(legacy)) ImportLegacy(settings, legacy, legacyEncoding, fs, sleep);
+            WriteNew(current, settings, fs, sleep);
             return settings;
         }
 
-        private static LauncherSettings ReadCurrent(string path, Encoding ansi, Action<string> fallback)
+        private static LauncherSettings ReadCurrent(string path, Encoding ansi, Action<string> fallback,
+            IFileSystem fs, Action<int> sleep)
         {
             Ini source;
-            try { source = Ini.Read(path); }
+            try { source = Ini.Read(path, fs, sleep); }
             catch (DecoderFallbackException)
             {
-                source = Ini.Parse(File.ReadAllText(path, ansi));
+                source = Ini.Parse(FileIo.ReadAllTextShared(path, ansi, fs, sleep));
                 fallback?.Invoke(path);
             }
             return FromCurrent(source);
@@ -64,13 +66,14 @@ namespace SimpleWamp.Core
             return apachePort == 0 || mariaDbPort == 0 ? "PortRange" : apachePort == mariaDbPort ? "DistinctPorts" : null;
         }
 
-        private static void ImportLegacy(LauncherSettings settings, string legacy, Encoding legacyEncoding)
+        private static void ImportLegacy(LauncherSettings settings, string legacy, Encoding legacyEncoding,
+            IFileSystem fs, Action<int> sleep)
         {
             Ini source;
-            try { source = Ini.Read(legacy); }
+            try { source = Ini.Read(legacy, fs, sleep); }
             catch (DecoderFallbackException) when (legacyEncoding != null)
             {
-                source = Ini.Parse(File.ReadAllText(legacy, legacyEncoding));
+                source = Ini.Parse(FileIo.ReadAllTextShared(legacy, legacyEncoding, fs, sleep));
             }
             string General(string key) => source.Get("algemeen", key);
             var language = General("lang");
@@ -90,14 +93,12 @@ namespace SimpleWamp.Core
             settings.StartMinimized = Flag(General("hide"), settings.StartMinimized);
         }
 
-        private static void WriteNew(string path, LauncherSettings settings)
+        private static void WriteNew(string path, LauncherSettings settings, IFileSystem fs, Action<int> sleep)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
-                using (var writer = new StreamWriter(stream, Configuration.Utf8))
-                    writer.Write(settings.Serialize());
+                fs.CreateDirectory(Path.GetDirectoryName(path));
+                FileIo.RetryOnSharingViolation(() => fs.WriteNew(path, settings.Serialize(), Configuration.Utf8), sleep);
             }
             catch (Exception e) when (Configuration.IsIoError(e))
             {

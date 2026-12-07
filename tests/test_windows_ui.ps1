@@ -357,6 +357,28 @@ function Write-StateIni(
     [IO.File]::WriteAllText($Path, ($lines -join "`n"))
 }
 
+function Read-IniShared([string] $Path) {
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $reader = [IO.StreamReader]::new($fs, [Text.Encoding]::UTF8, $true)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $fs.Dispose() }
+}
+
+function Test-IniPatternShared([string] $Path, [string] $Pattern) {
+    if (!(Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $text = Read-IniShared $Path
+    } catch [IO.IOException] {
+        return $false
+    }
+    foreach ($line in ($text -split "`r?`n")) {
+        if ($line -match $Pattern) { return $true }
+    }
+    return $false
+}
+
 function Start-PortBlocker([int] $Port) {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
     $listener.ExclusiveAddressUse = $true
@@ -1242,24 +1264,24 @@ echo json_encode($out);
         Save-WindowPng $hwnd $afterToggle
         Assert-SettingsCropsUnchanged $toggleCrops $beforeToggle $afterToggle
         Wait-Until 'auto-apply to persist close_to_tray=0' {
-            Select-String -LiteralPath $ini -Pattern '^close_to_tray=0$' -Quiet
+            Test-IniPatternShared $ini '^close_to_tray=0$'
         }
         Set-SettingCombo $hwnd 'System' 2
         Wait-Until 'theme=dark persisted and DWM updated' {
-            (Select-String -LiteralPath $ini -Pattern '^theme=dark$' -Quiet) -and (Test-TitleTheme $hwnd $true)
+            (Test-IniPatternShared $ini '^theme=dark$') -and (Test-TitleTheme $hwnd $true)
         }
         Set-SettingCombo $hwnd 'Dark' 0
         Wait-Until 'theme=system persisted and DWM restored' {
-            (Select-String -LiteralPath $ini -Pattern '^theme=system$' -Quiet) -and (Test-TitleTheme $hwnd $false)
+            (Test-IniPatternShared $ini '^theme=system$') -and (Test-TitleTheme $hwnd $false)
         }
         Set-SettingCombo $hwnd 'English' 1
         Wait-Until 'language=cs persisted and Czech nav visible' {
-            (Select-String -LiteralPath $ini -Pattern '^language=cs$' -Quiet) -and
+            (Test-IniPatternShared $ini '^language=cs$') -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, ('P' + [string][char]0x0159 + 'ehled'), $true) -ne [IntPtr]::Zero)
         }
         Set-SettingCombo $hwnd ([string][char]0x010C + 'e' + [string][char]0x0161 + 'tina') 0
         Wait-Until 'language=en restored and English nav visible' {
-            (Select-String -LiteralPath $ini -Pattern '^language=en$' -Quiet) -and
+            (Test-IniPatternShared $ini '^language=en$') -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Overview', $true) -ne [IntPtr]::Zero)
         }
         $afterLook = @(Get-ServerStartLines $log)
@@ -1272,7 +1294,7 @@ echo json_encode($out);
         $reloadsBefore = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
         Set-SettingField $hwnd 'MariaDbPort' ([string] $dbPort2)
         Wait-Until 'MariaDB port change applied and both services ready' {
-            (Select-String -LiteralPath $ini -Pattern "^mariadb_port=$dbPort2$" -Quiet) -and
+            (Test-IniPatternShared $ini "^mariadb_port=$dbPort2$") -and
             (Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2" -Quiet) -and
             (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBefore + 1)) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
@@ -1293,12 +1315,12 @@ echo json_encode($out);
 
         # F-01: Invalid DocumentRoot (empty and package folder) must be rejected without writing INI or reloading Apache.
         $reloadsBeforeBadRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
-        $iniBeforeBadRoot = [IO.File]::ReadAllText($ini)
+        $iniBeforeBadRoot = Read-IniShared $ini
         Set-SettingField $hwnd 'DocumentRoot' ''
         Start-Sleep -Milliseconds 400
         Set-SettingField $hwnd 'DocumentRoot' '{path}'
         Start-Sleep -Milliseconds 400
-        if ([IO.File]::ReadAllText($ini) -cne $iniBeforeBadRoot) {
+        if ((Read-IniShared $ini) -cne $iniBeforeBadRoot) {
             throw 'Invalid DocumentRoot unexpectedly modified simplewamp.ini'
         }
         if (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -ne $reloadsBeforeBadRoot) {
@@ -1311,7 +1333,7 @@ echo json_encode($out);
         $reloadsBeforeRoot = @(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count
         Set-SettingField $hwnd 'DocumentRoot' '{path}/altroot'
         Wait-Until 'DocumentRoot change persisted and Apache reloaded' {
-            (Select-String -LiteralPath $ini -Pattern '^root_directory=\{path\}/altroot$' -Quiet) -and
+            (Test-IniPatternShared $ini '^root_directory=\{path\}/altroot$') -and
             (@(Select-String -LiteralPath $log -Pattern ' Apache: signaled ap\d+_restart').Count -eq ($reloadsBeforeRoot + 1)) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
         } 60
@@ -1336,7 +1358,7 @@ echo json_encode($out);
         Save-WindowPng $hwnd $duringRestart -MessageTone 'muted'
         Assert-SettingsCropsUnchanged $restartCrops $beforeRestart $duringRestart
         Wait-Until 'Apache port change applied and serving on new port' {
-            (Select-String -LiteralPath $ini -Pattern "^apache_port=$apachePort2$" -Quiet) -and
+            (Test-IniPatternShared $ini "^apache_port=$apachePort2$") -and
             (Select-String -LiteralPath $log -SimpleMatch "Apache: ready on 127.0.0.1:$apachePort2" -Quiet) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Close to tray', $true) -ne [IntPtr]::Zero)
         } 60
