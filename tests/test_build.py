@@ -257,12 +257,18 @@ class WindowsScriptTests(unittest.TestCase):
                 r"$expected = @(Get-ExpectedRealWindowPngs); "
                 r"$langDrops = @($expected | Where-Object { $_ -like 'dropdown-lang-*' }); "
                 r"if ($langDrops.Count -ne 8) { throw ('Expected 8 language dropdown PNGs, got ' + $langDrops.Count) }; "
+                r"$restartOvers = @($expected | Where-Object { $_ -like 'overview-restart-*' }); "
+                r"if ($restartOvers.Count -ne 8) { throw ('Expected 8 overview-restart PNGs, got ' + $restartOvers.Count) }; "
                 f"$dir = '{temp}'; "
                 r"foreach ($name in $expected) { [IO.File]::WriteAllBytes((Join-Path $dir $name), [byte[]]@(1)) }; "
                 r"Assert-RealWindowPngInventory $dir; "
                 r"Remove-Item (Join-Path $dir 'dropdown-lang-dark-150-cs.png') -Force; "
                 r"$threw = $false; try { Assert-RealWindowPngInventory $dir } catch { $threw = $true }; "
                 r"if (!$threw) { throw 'Inventory should fail when a language dropdown PNG is missing' }; "
+                r"[IO.File]::WriteAllBytes((Join-Path $dir 'dropdown-lang-dark-150-cs.png'), [byte[]]@(1)); "
+                r"Remove-Item (Join-Path $dir 'overview-restart-dark-150-cs.png') -Force; "
+                r"$threw = $false; try { Assert-RealWindowPngInventory $dir } catch { $threw = $true }; "
+                r"if (!$threw) { throw 'Inventory should fail when an overview-restart PNG is missing' }; "
                 r"foreach ($rgb in @(@(56,183,98), @(60,203,106), @(86,210,126), @(81,209,122))) { "
                 r"  if (!(Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'green')) { throw ('Expected green for ' + ($rgb -join ',')) }; "
                 r"  if (Test-RailIconTonePixel $rgb[0] $rgb[1] $rgb[2] 'red') { throw ('Unexpected red for ' + ($rgb -join ',')) }; "
@@ -281,7 +287,7 @@ class WindowsScriptTests(unittest.TestCase):
                 cwd=ROOT, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('PASS: inventory (157) and rail icon tone checks', result.stdout)
+            self.assertIn('PASS: inventory (165) and rail icon tone checks', result.stdout)
 
     def test_about_logo_face_check_accepts_midtone_light_and_rejects_dark_and_overly_light(self):
         pwsh = shutil.which('pwsh')

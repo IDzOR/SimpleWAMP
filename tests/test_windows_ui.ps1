@@ -459,9 +459,11 @@ function Get-UiLabel([string] $Lang, [string] $Key) {
         'About'       { if ($cs) { 'O programu' } else { 'About' } }
         'CloseToTray' { if ($cs) { 'Zav' + [char]0x00ED + 'rat do traye' } else { 'Close to tray' } }
         'ChangePort'  { if ($cs) { 'Zm' + [char]0x011B + 'nit port' } else { 'Change port' } }
-        'Dismiss'     { if ($cs) { 'Zav' + [char]0x0159 + [char]0x00ED + 't' } else { 'Dismiss' } }
-        'Start'       { if ($cs) { 'Spustit' } else { 'Start' } }
-        'Czech'       { [string][char]0x010C + 'e' + [char]0x0161 + 'tina' }
+        'Dismiss'        { if ($cs) { 'Zav' + [char]0x0159 + [char]0x00ED + 't' } else { 'Dismiss' } }
+        'Start'          { if ($cs) { 'Spustit' } else { 'Start' } }
+        'RestartApache'  { if ($cs) { 'Restartovat Apache' } else { 'Restart Apache' } }
+        'RestartMariaDb' { if ($cs) { 'Restartovat MariaDB' } else { 'Restart MariaDB' } }
+        'Czech'          { [string][char]0x010C + 'e' + [char]0x0161 + 'tina' }
         default       { throw "Unknown UI label key: $Key" }
     }
 }
@@ -894,6 +896,9 @@ function Get-ExpectedRealWindowPngs {
                 if ($dpi -in $langDropdownDpis) {
                     "dropdown-lang-$tag.png"
                 }
+                if ($dpi -in $stateDpis) {
+                    "overview-restart-$tag.png"
+                }
             }
             "state-error-rail-$theme-100-$lang.png"
             foreach ($dpi in $stateDpis) {
@@ -916,7 +921,7 @@ function Assert-RealWindowPngInventory([string] $Directory) {
     if ($missing.Count -or $unexpected.Count -or $actual.Count -ne $wanted.Count) {
         throw "Expected $($wanted.Count) real-window PNGs, got $($actual.Count). Missing: [$($missing -join ', ')]. Unexpected: [$($unexpected -join ', ')]."
     }
-    $breakdown = foreach ($group in 'first-start','Settings','About','dropdown','after-apply','state') {
+    $breakdown = foreach ($group in 'first-start','overview-restart','Settings','About','dropdown','after-apply','state') {
         $count = @($wanted | Where-Object { $_ -like "$group-*" }).Count
         $label = if ($group -eq 'state') { 'states' } else { $group }
         "$count $label"
@@ -964,8 +969,18 @@ try {
                     if (!(Select-String -LiteralPath $matrixLog -SimpleMatch "First render scale: $scaleText" -Quiet)) {
                         throw "Launcher log did not record expected First render scale: $scaleText [$tag]"
                     }
+                    $restartApacheBtn = Get-UiLabel $lang 'RestartApache'
+                    $restartMariaDbBtn = Get-UiLabel $lang 'RestartMariaDb'
+                    Wait-Until "both restart buttons visible [$tag]" {
+                        ([RealLauncherWindow]::FindVisibleButton($hwnd, $restartApacheBtn, $true) -ne [IntPtr]::Zero) -and
+                        ([RealLauncherWindow]::FindVisibleButton($hwnd, $restartMariaDbBtn, $true) -ne [IntPtr]::Zero)
+                    } 15
                     $outFile = Join-Path $OutputDirectory "first-start-$tag.png"
                     Save-WindowPng $hwnd $outFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards -CheckRailTone 'green'
+                    if ($dpi -in $stateDpis) {
+                        $restartOverviewFile = Join-Path $OutputDirectory "overview-restart-$tag.png"
+                        Save-WindowPng $hwnd $restartOverviewFile -TestDpi $dpi -IsDark $isDark -CheckOverviewCards -CheckRailTone 'green'
+                    }
 
                     $settingsNav = Get-UiLabel $lang 'Settings'
                     $closeSwitch = Get-UiLabel $lang 'CloseToTray'
@@ -1186,6 +1201,29 @@ echo json_encode($out);
         Wait-Until 'the Overview page to be visible' { [RealLauncherWindow]::FindVisibleButton($hwnd, 'Open localhost', $false) -ne [IntPtr]::Zero }
         $afterFile = Join-Path $OutputDirectory $afterApplyPng
         Save-WindowPng $hwnd $afterFile -TestDpi 100 -IsDark $false -CheckOverviewCards
+
+        # R3e-2: MariaDB restart button performs graceful stop+start without restarting Apache.
+        $apacheEventsBeforeDbRestart = @(Get-ServerStartLines $log | Where-Object { $_ -match ' Apache:' }).Count
+        $dbStartsBeforeBtn = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
+        $dbReadyBeforeBtn = @(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count
+        Wait-Until 'both restart buttons enabled on Overview' {
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart Apache', $true) -ne [IntPtr]::Zero) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero)
+        } 15
+        Invoke-Button $hwnd 'Restart MariaDB'
+        Wait-Until 'MariaDB restart button to finish graceful stop+start' {
+            (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ge ($dbStartsBeforeBtn + 1)) -and
+            (@(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count -ge ($dbReadyBeforeBtn + 1)) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero)
+        } 60
+        if (@(Get-ServerStartLines $log | Where-Object { $_ -match ' Apache:' }).Count -ne $apacheEventsBeforeDbRestart) {
+            throw 'Restart MariaDB button unexpectedly restarted Apache'
+        }
+        $probeAfterDbRestart = Get-HttpText "http://127.0.0.1:$apachePort2/r3b-db-default.php" | ConvertFrom-Json
+        if ($probeAfterDbRestart.error -or !$probeAfterDbRestart.version) {
+            throw "MariaDB did not answer mysqli after Restart MariaDB button: $($probeAfterDbRestart.error)"
+        }
+        Write-Host 'PASS R3e-2: Restart MariaDB button restarted MariaDB cleanly without touching Apache'
 
         # Runtime System theme change via ImmersiveColorSet.
         $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)

@@ -39,6 +39,7 @@ namespace SimpleWamp.App
         private Localizer text;
         private ChildProcess process;
         private ServerPhase phase;
+        private bool restarting;
         private readonly ServerState state = new ServerState();
         private int cachedConflictPort, cachedConflictPid;
         private string cachedConflictExe;
@@ -120,7 +121,14 @@ namespace SimpleWamp.App
         private bool Ready => ParentAlive && Ports.ListeningOwner(port, job.Owns).HasValue &&
             (kind == ServerKind.MariaDb || Ports.Probe(port));
 
-        internal ServerStatus Status() => state.Current(phase, ParentAlive);
+        internal ServerStatus Status() => restarting ? ServerStatus.Restarting : state.Current(phase, ParentAlive);
+
+        internal async Task RunRestartAsync(Func<Task> stopAndStart)
+        {
+            restarting = true;
+            try { await stopAndStart(); }
+            finally { restarting = false; }
+        }
 
         internal void SampleStatus()
         {

@@ -12,6 +12,7 @@ namespace SimpleWamp.App.Ui
     {
         private readonly UiIcon serviceIcon;
         private readonly string serviceName;
+        private readonly string restartLabelKey;
         private readonly FlatButton actionButton;
         private readonly FlatButton restartButton;
         private readonly ToolTip tip = new ToolTip { InitialDelay = 250, AutoPopDelay = 6000 };
@@ -28,9 +29,10 @@ namespace SimpleWamp.App.Ui
         internal event Action ChangePortClicked;
         internal event Action RestartClicked;
 
-        internal ServerCard(string serviceName, UiIcon icon, bool supportsRestart)
+        internal ServerCard(ServerKind kind, UiIcon icon, bool supportsRestart)
         {
-            this.serviceName = serviceName;
+            serviceName = ServerCardLogic.ServiceName(kind);
+            restartLabelKey = ServerCardLogic.RestartLabelKey(kind);
             serviceIcon = icon;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
@@ -127,10 +129,10 @@ namespace SimpleWamp.App.Ui
 
             if (restartButton != null)
             {
-                bool showRestart = !HasConflict && status == ServerStatus.Running;
+                bool showRestart = ServerCardLogic.CanShowRestartButton(true, status, HasConflict);
                 restartButton.Visible = showRestart;
-                restartButton.Enabled = enabled && showRestart;
-                var label = text.Get("RestartApache");
+                restartButton.Enabled = ServerCardLogic.CanEnableRestartButton(true, status, HasConflict, enabled);
+                var label = text.Get(restartLabelKey);
                 restartButton.Text = label;
                 restartButton.AccessibleName = label;
                 tip.SetToolTip(restartButton, label);
@@ -188,6 +190,17 @@ namespace SimpleWamp.App.Ui
             {
                 string portText = text.Format("PortLabel", port.ToString(CultureInfo.InvariantCulture));
                 UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Port", portText, subFont, textW, noPadding: false);
+            }
+            if (restartButton != null && restartButton.Visible)
+            {
+                if (pillX + actualPillW > restartButton.Left)
+                    overflows.Add("Text overflow: ServerCard." + serviceName + ".Pill overlaps Restart button");
+                if (restartButton.Right > actionButton.Left)
+                    overflows.Add("Text overflow: ServerCard." + serviceName + ".Restart overlaps Action button");
+            }
+            else if (pillX + actualPillW > actionButton.Left)
+            {
+                overflows.Add("Text overflow: ServerCard." + serviceName + ".Pill overlaps Action button");
             }
             actionButton.CollectTextOverflows(overflows, "ServerCard." + serviceName + ".Action");
         }

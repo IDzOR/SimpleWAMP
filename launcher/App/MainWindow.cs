@@ -546,6 +546,7 @@ namespace SimpleWamp.App
                     case "ToggleApache": BeginOperation(() => ToggleAsync(apache)); break;
                     case "RestartApache": BeginOperation(() => apache.RestartApacheAsync(closingToken.Token)); break;
                     case "ToggleDb": BeginOperation(() => ToggleAsync(db)); break;
+                    case "RestartMariaDb": BeginOperation(RestartMariaDbAsync); break;
                     case "StartAll": BeginOperation(StartBothAsync); break;
                     case "StopAll": BeginOperation(() => Both(() => StopCheckedAsync(apache), () => StopCheckedAsync(db))); break;
                     case "OpenLocalhost": OpenWithShell(Localhost); break;
@@ -593,6 +594,50 @@ namespace SimpleWamp.App
             }
         }
         private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
+
+        private async Task RestartMariaDbAsync()
+        {
+            if (db.Status() != ServerStatus.Running) return;
+            string restartingMessage = text.Format("RestartingService", "MariaDB");
+            view.SetGlobalStatus(SettingsStatusKind.Busy, restartingMessage);
+            view.Update();
+            log.Write("MariaDB: restarting");
+            try
+            {
+                await db.RunRestartAsync(async () =>
+                {
+                    RefreshStatus();
+                    await StopCheckedAsync(db);
+                    closingToken.Token.ThrowIfCancellationRequested();
+                    await Start(db, propagateConflict: true);
+                });
+                if (!closing)
+                {
+                    view.SetGlobalStatus(SettingsStatusKind.Applied, text.Get("Applied"));
+                    RefreshStatus();
+                }
+            }
+            catch (PortConflictException conflict)
+            {
+                // Port conflict already recorded inline in MariaDB card by Start(db, propagateConflict: true).
+                if (!closing)
+                {
+                    view.SetGlobalStatus(SettingsStatusKind.Error, conflict.ShortMessage);
+                    RefreshStatus();
+                }
+            }
+            catch (OperationCanceledException) when (closing) { throw; }
+            catch (Exception failure)
+            {
+                serverFailures[1] = Describe(failure);
+                if (!closing)
+                {
+                    view.SetGlobalStatus(SettingsStatusKind.Error, Describe(failure));
+                    RefreshStatus();
+                }
+                throw;
+            }
+        }
 
         private async Task StopCheckedAsync(ServerController server)
         {

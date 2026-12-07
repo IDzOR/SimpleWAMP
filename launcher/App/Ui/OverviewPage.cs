@@ -24,12 +24,13 @@ namespace SimpleWamp.App.Ui
         internal OverviewPage(Action<string> dispatch, Action<int> openConflictPort)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            apacheCard = new ServerCard("Apache", UiIcon.Feather, supportsRestart: true);
-            mariaDbCard = new ServerCard("MariaDB", UiIcon.Database, supportsRestart: false);
-            apacheCard.PrimaryActionClicked += () => dispatch("ToggleApache");
-            apacheCard.RestartClicked += () => dispatch("RestartApache");
+            apacheCard = new ServerCard(ServerKind.Apache, UiIcon.Feather, supportsRestart: true);
+            mariaDbCard = new ServerCard(ServerKind.MariaDb, UiIcon.Database, supportsRestart: true);
+            apacheCard.PrimaryActionClicked += () => dispatch(ServerCardLogic.PrimaryCommand(ServerKind.Apache));
+            apacheCard.RestartClicked += () => dispatch(ServerCardLogic.RestartCommand(ServerKind.Apache));
             apacheCard.ChangePortClicked += () => openConflictPort(0);
-            mariaDbCard.PrimaryActionClicked += () => dispatch("ToggleDb");
+            mariaDbCard.PrimaryActionClicked += () => dispatch(ServerCardLogic.PrimaryCommand(ServerKind.MariaDb));
+            mariaDbCard.RestartClicked += () => dispatch(ServerCardLogic.RestartCommand(ServerKind.MariaDb));
             mariaDbCard.ChangePortClicked += () => openConflictPort(1);
             Controls.Add(apacheCard);
             Controls.Add(mariaDbCard);
