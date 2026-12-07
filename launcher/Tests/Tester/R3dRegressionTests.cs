@@ -548,7 +548,7 @@ namespace SimpleWamp.Tests.Tester
         {
             string lv = Repo.Read("launcher", "App", "LauncherView.cs");
             Assert.Contains("noticeBar.Bounds = new Rectangle(railW, h - noticeH, contentW, noticeH);", lv);
-            Assert.Contains("transientMessage.Bounds = new Rectangle(railW, bodyH, contentW, msgH);", lv);
+            Assert.Contains("UiLayout.ComputeTransientMessageBounds(railW, contentW, h, noticeH, ActivePageContentBottom(), msgH);", lv);
             Assert.Contains("navRail.Bounds = new Rectangle(0, 0, railW, h);", lv);
         }
     }

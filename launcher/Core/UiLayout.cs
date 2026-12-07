@@ -2,6 +2,24 @@ using System;
 
 namespace SimpleWamp.Core
 {
+    public readonly struct PixelRect
+    {
+        public int X { get; }
+        public int Y { get; }
+        public int Width { get; }
+        public int Height { get; }
+        public int Right => X + Width;
+        public int Bottom => Y + Height;
+
+        public PixelRect(int x, int y, int width, int height)
+        {
+            X = x;
+            Y = y;
+            Width = width;
+            Height = height;
+        }
+    }
+
     // Pure layout geometry helpers shared by WinForms views and verified by headless unit tests.
     public static class UiLayout
     {
@@ -108,6 +126,37 @@ namespace SimpleWamp.Core
             int compH = UiScale.Pixels(8, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
             int btnH = UiScale.Pixels(26, scale);
             return padY + idH + gap + compH + gap + btnH;
+        }
+
+        // Actual rendered bottom of AboutPage's footer row, which aligns to the bottom of the page viewport when extra space exists.
+        public static int ComputeAboutRenderedContentBottom(double scale, int componentCount, int viewportHeightPx)
+        {
+            int padY = UiScale.Pixels(10, scale);
+            int gap = UiScale.Pixels(8, scale);
+            int idH = UiScale.Pixels(68, scale);
+            int compH = UiScale.Pixels(8, scale) + Math.Max(1, componentCount) * UiScale.Pixels(26, scale);
+            int btnH = UiScale.Pixels(26, scale);
+            int compBottom = padY + idH + gap + compH;
+            int footY = Math.Max(compBottom + gap, viewportHeightPx - padY - btnH);
+            return footY + btnH;
+        }
+
+        // Vertically centers the transient status message inside the free strip between contentBottomPx
+        // and (clientHeightPx - noticeHeightPx). Falls back to bottom-aligned if the strip is shorter than messageHeightPx.
+        public static PixelRect ComputeTransientMessageBounds(
+            int railWidthPx, int contentWidthPx, int clientHeightPx, int noticeHeightPx, int contentBottomPx, int messageHeightPx)
+        {
+            int safeRail = Math.Max(0, railWidthPx);
+            int safeContentW = Math.Max(0, contentWidthPx);
+            int safeNotice = Math.Max(0, noticeHeightPx);
+            int stripBottom = Math.Max(0, clientHeightPx - safeNotice);
+            int safeMsgH = Math.Max(0, Math.Min(messageHeightPx, stripBottom));
+            int stripTop = Math.Max(0, Math.Min(contentBottomPx, stripBottom));
+            int stripH = stripBottom - stripTop;
+            int y = stripH >= safeMsgH
+                ? stripTop + (stripH - safeMsgH) / 2
+                : Math.Max(0, stripBottom - safeMsgH);
+            return new PixelRect(safeRail, y, safeContentW, safeMsgH);
         }
 
         public static bool IsVerticallyClipped(int contentBottom, int viewportHeight)

@@ -31,6 +31,8 @@ namespace SimpleWamp.App.Ui
         private readonly ToolTip rejectedHints = new ToolTip();
         private Rectangle portsCardRect, lookCardRect, behavCardRect, rootCardRect;
 
+        internal int ContentBottom => rootCardRect.Bottom;
+
         internal event Action<LauncherSettings> ApplyRequested;
         internal event Action<SettingsStatusKind, string> StatusChanged;
         internal event Action EditCorrected;

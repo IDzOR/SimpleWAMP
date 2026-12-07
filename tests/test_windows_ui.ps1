@@ -681,7 +681,50 @@ function Assert-AboutLogoFace([double] $RAvg, [double] $GAvg, [double] $BAvg, [b
     }
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
+function Get-TransientMessageBand([int] $ClientHeight, [double] $Scale, [int] $ExtraLogicalHeight, [string] $PageKind = 'settings', [int] $AboutComponents = 5) {
+    $px = { param([int]$u) [int][Math]::Round($u * $Scale) }
+    $noticePx = if ($ExtraLogicalHeight -gt 0) { & $px $ExtraLogicalHeight } else { 0 }
+    $stripBottom = [Math]::Max(0, $ClientHeight - $noticePx)
+    $msgH = [Math]::Min((& $px 20), $stripBottom)
+    $viewport = [Math]::Max(0, $stripBottom - (& $px 20))
+    $padY = & $px 10
+    $gap = & $px 8
+    switch ($PageKind) {
+        'settings' {
+            $cardPadY = & $px 7
+            $labH = & $px 16
+            $ctlH = & $px 26
+            $rowGap = & $px 5
+            $smallH = $cardPadY + $labH + (& $px 3) + $ctlH + $rowGap + $ctlH + $cardPadY
+            $rootH = $cardPadY + $labH + (& $px 3) + $ctlH + $cardPadY
+            $contentBottom = $padY + $smallH + $gap + $smallH + $gap + $rootH
+        }
+        'overview0' {
+            $contentBottom = $padY + (& $px 54) + $gap + (& $px 54) + (& $px 12) + (& $px 18) + (& $px 56)
+        }
+        'overview1' {
+            $contentBottom = $padY + (& $px 74) + $gap + (& $px 54) + (& $px 12) + (& $px 18) + (& $px 56)
+        }
+        'overview2' {
+            $contentBottom = $padY + (& $px 74) + $gap + (& $px 74) + (& $px 12) + (& $px 18) + (& $px 56)
+        }
+        'about' {
+            $idH = & $px 68
+            $compH = (& $px 8) + [Math]::Max(1, $AboutComponents) * (& $px 26)
+            $btnH = & $px 26
+            $compBottom = $padY + $idH + $gap + $compH
+            $footY = [Math]::Max($compBottom + $gap, $viewport - $padY - $btnH)
+            $contentBottom = $footY + $btnH
+        }
+        default { throw "Unknown transient message page kind: $PageKind" }
+    }
+    $stripTop = [Math]::Max(0, [Math]::Min($contentBottom, $stripBottom))
+    $stripH = $stripBottom - $stripTop
+    $y = if ($stripH -ge $msgH) { $stripTop + [int][Math]::Floor(($stripH - $msgH) / 2) } else { [Math]::Max(0, $stripBottom - $msgH) }
+    return @{ Top = $y; Bottom = $y + $msgH; StripTop = $stripTop; StripBottom = $stripBottom }
+}
+
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [string] $MessagePage = 'settings', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -793,9 +836,9 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         if ($MessageTone) {
             $statusPixels = 0
             $mutedRgb = if ($IsDark) { 0xA9B2C0 } else { 0x5B6577 }
-            $noticePx = [int][Math]::Round($ExtraLogicalHeight * $scale)
-            $msgBottom = $clientY + $client.Bottom - $noticePx
-            $msgTop = $msgBottom - [int][Math]::Round(20 * $scale)
+            $band = Get-TransientMessageBand $client.Bottom $scale $ExtraLogicalHeight $MessagePage
+            $msgTop = $clientY + $band.Top
+            $msgBottom = $clientY + $band.Bottom
             $msgLeft = $clientX + [int][Math]::Round(52 * $scale) + [int][Math]::Round(($client.Right - 52 * $scale) * 0.25)
             $msgRight = $clientX + $client.Right - [int][Math]::Round(6 * $scale)
             for ($y = $msgTop; $y -lt $msgBottom; $y++) {
@@ -1308,7 +1351,7 @@ echo json_encode($out);
                         } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-error-rail" -DiagOutputDir $OutputDirectory
                         if (@(Get-ServerStartLines $stateLog).Count -ne 0) { throw "A server started despite both blockers [$tag]" }
                         $fErrorRail = Join-Path $OutputDirectory "state-error-rail-$tag.png"
-                        Save-WindowPng $proc.MainWindowHandle $fErrorRail -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorRail -MessageTone 'red'
+                        Save-WindowPng $proc.MainWindowHandle $fErrorRail -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorRail -MessageTone 'red' -MessagePage 'overview2'
                         Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
                         Invoke-Button $proc.MainWindowHandle $startBtn # Only MariaDB's port is free.
                     }
@@ -1389,7 +1432,7 @@ echo json_encode($out);
                     Invoke-Button $hwnd $overviewNav
                     if ([RealLauncherWindow]::ReadEditText($rootEdit) -ne $savedRoot) { throw "Saved root not restored on navigation [$tag]" }
                     $fRevertedRoot = Join-Path $OutputDirectory "state-reverted-root-$tag.png"
-                    Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
+                    Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber' -MessagePage 'overview1'
 
                     # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
                     Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null

@@ -164,6 +164,89 @@ namespace SimpleWamp.Tests
         }
 
         [Fact]
+        public void TransientMessageVerticallyCentersInFreeStripAt100Percent()
+        {
+            int railW = 52;
+            int contentW = UiLayout.BaseClientLogicalWidth - railW;
+            int clientH = UiLayout.BaseClientLogicalHeight;
+            int msgH = UiLayout.TransientMessageLogicalHeight;
+            int viewport = UiLayout.ComputePageViewportHeight(clientH, 1.0, noticeVisible: false);
+
+            var settingsRect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeSettingsContentBottom(1.0), msgH);
+            Assert.Equal((railW, 270, contentW, msgH), (settingsRect.X, settingsRect.Y, settingsRect.Width, settingsRect.Height));
+
+            var overview0Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 0), msgH);
+            Assert.Equal((railW, 244, contentW, msgH), (overview0Rect.X, overview0Rect.Y, overview0Rect.Width, overview0Rect.Height));
+
+            var overview1Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 1), msgH);
+            Assert.Equal((railW, 254, contentW, msgH), (overview1Rect.X, overview1Rect.Y, overview1Rect.Width, overview1Rect.Height));
+
+            var overview2Rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeOverviewContentBottom(1.0, 2), msgH);
+            Assert.Equal((railW, 264, contentW, msgH), (overview2Rect.X, overview2Rect.Y, overview2Rect.Width, overview2Rect.Height));
+
+            var aboutRect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, 0, UiLayout.ComputeAboutRenderedContentBottom(1.0, 5, viewport), msgH);
+            Assert.Equal((railW, 271, contentW, msgH), (aboutRect.X, aboutRect.Y, aboutRect.Width, aboutRect.Height));
+        }
+
+        [Fact]
+        public void TransientMessageCentersAcrossAllPagesNoticeStatesAndEveryIntegerDpi()
+        {
+            for (int dpi = 96; dpi <= 288; dpi++)
+            {
+                double scale = UiScale.Resolve(dpi, testDpiPercent: null, previewScale: 0);
+                int railW = UiScale.Pixels(52, scale);
+                int clientW = UiScale.Pixels(UiLayout.BaseClientLogicalWidth, scale);
+                int contentW = clientW - railW;
+                int msgH = UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, scale);
+                int minTextH = UiScale.Pixels(15, scale);
+                Assert.True(msgH >= minTextH, $"Message height {msgH} too small for 11px text at DPI {dpi}");
+
+                foreach (bool noticeVisible in new[] { false, true })
+                {
+                    int clientH = UiScale.Pixels(UiLayout.ComputeRequiredClientLogicalHeight(noticeVisible), scale);
+                    int noticeH = noticeVisible ? UiScale.Pixels(UiLayout.NoticeBarLogicalHeight, scale) : 0;
+                    int stripBottom = clientH - noticeH;
+                    int viewport = UiLayout.ComputePageViewportHeight(clientH, scale, noticeVisible);
+
+                    int[] bottoms =
+                    {
+                        UiLayout.ComputeSettingsContentBottom(scale),
+                        UiLayout.ComputeOverviewContentBottom(scale, 0),
+                        UiLayout.ComputeOverviewContentBottom(scale, 1),
+                        UiLayout.ComputeOverviewContentBottom(scale, 2),
+                        UiLayout.ComputeAboutRenderedContentBottom(scale, 5, viewport)
+                    };
+
+                    foreach (int contentBottom in bottoms)
+                    {
+                        var rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, clientH, noticeH, contentBottom, msgH);
+                        Assert.Equal(railW, rect.X);
+                        Assert.Equal(contentW, rect.Width);
+                        Assert.Equal(msgH, rect.Height);
+                        Assert.True(rect.Y >= contentBottom, $"Message overlaps content ({rect.Y} < {contentBottom}) at DPI {dpi}, notice={noticeVisible}");
+                        Assert.True(rect.Bottom <= stripBottom, $"Message clips below strip ({rect.Bottom} > {stripBottom}) at DPI {dpi}, notice={noticeVisible}");
+                        int topGap = rect.Y - contentBottom;
+                        int bottomGap = stripBottom - rect.Bottom;
+                        Assert.True(System.Math.Abs(topGap - bottomGap) <= 1,
+                            $"Message not centered (topGap={topGap}, bottomGap={bottomGap}) at DPI {dpi}, notice={noticeVisible}");
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(296, 0, 285, 20, 276, 20)]   // Strip (11px) < msgH (20px): fall back to bottom-aligned
+        [InlineData(324, 28, 285, 20, 276, 20)]  // Same with NoticeBar visible
+        [InlineData(296, 0, 296, 20, 276, 20)]   // Zero free strip: fall back to bottom-aligned
+        public void TransientMessageFallsBackToBottomAlignedWhenStripIsSmallerThanMessageHeight(
+            int clientH, int noticeH, int contentBottom, int msgH, int expectedY, int expectedH)
+        {
+            var rect = UiLayout.ComputeTransientMessageBounds(52, 468, clientH, noticeH, contentBottom, msgH);
+            Assert.Equal((52, expectedY, 468, expectedH), (rect.X, rect.Y, rect.Width, rect.Height));
+            Assert.Equal(clientH - noticeH, rect.Bottom);
+        }
+
+        [Fact]
         public void VerticalClipMessageFormatting()
         {
             Assert.True(UiLayout.IsVerticallyClipped(289, 274));

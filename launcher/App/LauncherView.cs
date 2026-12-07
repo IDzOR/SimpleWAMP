@@ -181,9 +181,6 @@ namespace SimpleWamp.App
                 noticeBar.ApplyLayout(theme, scale);
             }
 
-            transientMessage.Bounds = new Rectangle(railW, bodyH, contentW, msgH);
-            transientMessage.ApplyStyle(theme, scale);
-
             var pageBounds = new Rectangle(railW, 0, contentW, bodyH);
             overviewPage.Bounds = pageBounds;
             settingsPage.Bounds = pageBounds;
@@ -192,7 +189,35 @@ namespace SimpleWamp.App
             overviewPage.ApplyLayout(theme, scale, text);
             settingsPage.ApplyLayout(theme, scale, text);
             aboutPage.ApplyLayout(theme, scale, text);
+            PositionTransientMessage(railW, contentW, h, noticeH, msgH);
             Invalidate(true);
+        }
+
+        private int ActivePageContentBottom()
+        {
+            if (CurrentPage == Page.Settings) return settingsPage.ContentBottom;
+            if (CurrentPage == Page.About) return aboutPage.ContentBottom;
+            return overviewPage.ContentBottom;
+        }
+
+        private void PositionTransientMessage()
+        {
+            if (theme == null) return;
+            int msgH = DrawHelpers.Px(TransientMessageLogicalHeight, scale);
+            int railW = DrawHelpers.Px(RailLogicalWidth, scale);
+            int w = Math.Max(railW + 100, Width);
+            int h = Math.Max(msgH + 100, Height);
+            int contentW = Math.Max(100, w - railW);
+            int noticeH = noticeBar.DesiredHeight(scale);
+            PositionTransientMessage(railW, contentW, h, noticeH, msgH);
+        }
+
+        private void PositionTransientMessage(int railW, int contentW, int h, int noticeH, int msgH)
+        {
+            var rect = UiLayout.ComputeTransientMessageBounds(railW, contentW, h, noticeH, ActivePageContentBottom(), msgH);
+            transientMessage.Bounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+            transientMessage.ApplyStyle(theme, scale);
+            transientMessage.BringToFront();
         }
 
         internal void SetServer(int index, ServerStatus status, bool canStop, bool enabled, int port, string conflictMessage, bool failed = false)
@@ -205,7 +230,11 @@ namespace SimpleWamp.App
             serverConflicts[index] = conflictMessage;
             serverFailures[index] = failed;
             SyncServerCards();
-            if (conflictChanged && theme != null) overviewPage.LayoutChildren();
+            if (conflictChanged && theme != null)
+            {
+                overviewPage.LayoutChildren();
+                PositionTransientMessage();
+            }
         }
 
         private void SyncServerCards()

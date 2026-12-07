@@ -20,6 +20,8 @@ namespace SimpleWamp.App.Ui
         private Localizer text;
         private Rectangle idCardRect, compCardRect, footerRect;
         private Bitmap logoGlowBitmap;
+
+        internal int ContentBottom => footerRect.Bottom;
         private int logoGlowSize, logoGlowPadding;
         private bool logoGlowDark;
 
