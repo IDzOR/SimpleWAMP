@@ -107,10 +107,68 @@ namespace SimpleWamp.Tests
             Assert.Contains("db.RunRestartAsync", method);
             Assert.Contains("StopCheckedAsync(db)", method);
             Assert.Contains("Start(db, propagateConflict: true)", method);
-            Assert.Contains("RestartingService", method);
-            Assert.Contains("Applied", method);
+            Assert.DoesNotContain("RestartingService", method);
+            Assert.DoesNotContain("SetGlobalStatus(SettingsStatusKind.Busy", method);
+            Assert.DoesNotContain("SetGlobalStatus(SettingsStatusKind.Applied", method);
             Assert.Contains("catch (PortConflictException", method);
             Assert.DoesNotContain("apache", method, StringComparison.OrdinalIgnoreCase);
+
+            // Apache Overview restart behaves identically: direct server restart with no bottom-right transient status.
+            Assert.Contains("case \"RestartApache\": BeginOperation(() => apache.RestartApacheAsync(closingToken.Token)); break;", mainWindow);
+            // Settings auto-apply still resolves its restart message through the shared pure policy.
+            Assert.Contains("ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.SettingsApply, notice, owner.text)", mainWindow);
+        }
+
+        [Theory]
+        [InlineData("en", SettingsRestartNotice.Apache)]
+        [InlineData("en", SettingsRestartNotice.MariaDb)]
+        [InlineData("en", SettingsRestartNotice.Both)]
+        [InlineData("cs", SettingsRestartNotice.Apache)]
+        [InlineData("cs", SettingsRestartNotice.MariaDb)]
+        [InlineData("cs", SettingsRestartNotice.Both)]
+        public void OverviewRestartNeverProducesTransientMessage(string lang, SettingsRestartNotice notice)
+        {
+            var text = Localizer.Load(AppContext.BaseDirectory, lang);
+            var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.Overview, notice, text);
+            Assert.False(status.ShowMessage);
+            Assert.Equal(SettingsStatusKind.None, status.Kind);
+            Assert.Equal(string.Empty, status.Message);
+
+            var line = new StatusLine(() => TimeSpan.Zero);
+            if (status.ShowMessage) line.Show(status.Kind, status.Message);
+            Assert.Equal(SettingsStatusKind.None, line.Kind);
+            Assert.Empty(line.Message);
+        }
+
+        [Theory]
+        [InlineData("en", SettingsRestartNotice.Apache, "Restarting Apache…")]
+        [InlineData("en", SettingsRestartNotice.MariaDb, "Restarting MariaDB…")]
+        [InlineData("en", SettingsRestartNotice.Both, "Restarting servers…")]
+        [InlineData("cs", SettingsRestartNotice.Apache, "Restartuji Apache…")]
+        [InlineData("cs", SettingsRestartNotice.MariaDb, "Restartuji MariaDB…")]
+        [InlineData("cs", SettingsRestartNotice.Both, "Restartuji servery…")]
+        public void SettingsApplyRestartProducesBusyTransientMessage(string lang, SettingsRestartNotice notice, string expected)
+        {
+            var text = Localizer.Load(AppContext.BaseDirectory, lang);
+            var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.SettingsApply, notice, text);
+            Assert.True(status.ShowMessage);
+            Assert.Equal(SettingsStatusKind.Busy, status.Kind);
+            Assert.Equal(expected, status.Message);
+
+            var line = new StatusLine(() => TimeSpan.Zero);
+            Assert.True(line.ShowApply(status.Kind, status.Message, sameVisit: true));
+            Assert.Equal(SettingsStatusKind.Busy, line.Kind);
+            Assert.Equal(expected, line.Message);
+        }
+
+        [Fact]
+        public void SettingsApplyWithNoRestartProducesNoTransientMessage()
+        {
+            var text = Localizer.Load(AppContext.BaseDirectory, "cs");
+            var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.SettingsApply, SettingsRestartNotice.None, text);
+            Assert.False(status.ShowMessage);
+            Assert.Equal(SettingsStatusKind.None, status.Kind);
+            Assert.Equal(string.Empty, status.Message);
         }
     }
 }

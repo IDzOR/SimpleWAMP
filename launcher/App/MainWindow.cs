@@ -598,9 +598,6 @@ namespace SimpleWamp.App
         private async Task RestartMariaDbAsync()
         {
             if (db.Status() != ServerStatus.Running) return;
-            string restartingMessage = text.Format("RestartingService", "MariaDB");
-            view.SetGlobalStatus(SettingsStatusKind.Busy, restartingMessage);
-            view.Update();
             log.Write("MariaDB: restarting");
             try
             {
@@ -611,11 +608,7 @@ namespace SimpleWamp.App
                     closingToken.Token.ThrowIfCancellationRequested();
                     await Start(db, propagateConflict: true);
                 });
-                if (!closing)
-                {
-                    view.SetGlobalStatus(SettingsStatusKind.Applied, text.Get("Applied"));
-                    RefreshStatus();
-                }
+                if (!closing) RefreshStatus();
             }
             catch (PortConflictException conflict)
             {
@@ -747,15 +740,12 @@ namespace SimpleWamp.App
 
             public void OnRestarting(SettingsRestartNotice notice)
             {
-                string message = notice == SettingsRestartNotice.Both ? owner.text.Get("RestartingBoth")
-                    : notice == SettingsRestartNotice.Apache ? owner.text.Format("RestartingService", "Apache")
-                    : notice == SettingsRestartNotice.MariaDb ? owner.text.Format("RestartingService", "MariaDB")
-                    : string.Empty;
-                if (message.Length > 0)
+                var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.SettingsApply, notice, owner.text);
+                if (status.ShowMessage)
                 {
-                    owner.view.SetApplyStatus(SettingsStatusKind.Busy, message, visit);
+                    owner.view.SetApplyStatus(status.Kind, status.Message, visit);
                     owner.view.Update();
-                    owner.log?.Write("Settings restarting: " + message);
+                    owner.log?.Write("Settings restarting: " + status.Message);
                 }
             }
         }

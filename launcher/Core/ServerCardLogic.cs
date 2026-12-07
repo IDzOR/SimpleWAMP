@@ -31,9 +31,43 @@ namespace SimpleWamp.Core
         }
     }
 
+    public enum RestartOrigin { Overview, SettingsApply }
+
+    public readonly struct RestartTransientStatus
+    {
+        public bool ShowMessage { get; }
+        public SettingsStatusKind Kind { get; }
+        public string Message { get; }
+
+        public RestartTransientStatus(bool showMessage, SettingsStatusKind kind, string message)
+        {
+            ShowMessage = showMessage;
+            Kind = kind;
+            Message = message ?? string.Empty;
+        }
+    }
+
     // Pure state-table, command-dispatch, and horizontal-alignment logic for Overview server cards.
     public static class ServerCardLogic
     {
+        // Overview restarts report progress via card status pill, rail icon, and tray state (never the bottom-right strip).
+        // Settings auto-apply restarts show the transient Busy message on the Settings page.
+        public static RestartTransientStatus ResolveRestartTransientStatus(
+            RestartOrigin origin, SettingsRestartNotice notice, Localizer text)
+        {
+            if (origin != RestartOrigin.SettingsApply || notice == SettingsRestartNotice.None || text == null)
+                return new RestartTransientStatus(false, SettingsStatusKind.None, string.Empty);
+
+            string message = notice == SettingsRestartNotice.Both ? text.Get("RestartingBoth")
+                : notice == SettingsRestartNotice.Apache ? text.Format("RestartingService", "Apache")
+                : notice == SettingsRestartNotice.MariaDb ? text.Format("RestartingService", "MariaDB")
+                : string.Empty;
+
+            return message.Length > 0
+                ? new RestartTransientStatus(true, SettingsStatusKind.Busy, message)
+                : new RestartTransientStatus(false, SettingsStatusKind.None, string.Empty);
+        }
+
         public static string ServiceName(ServerKind kind) => kind == ServerKind.Apache ? "Apache" : "MariaDB";
 
         public static string PrimaryCommand(ServerKind kind) => kind == ServerKind.Apache ? "ToggleApache" : "ToggleDb";

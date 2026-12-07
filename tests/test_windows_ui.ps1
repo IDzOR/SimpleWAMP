@@ -1310,7 +1310,13 @@ echo json_encode($out);
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart Apache', $true) -ne [IntPtr]::Zero) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero)
         } 15
+        $dbRestartsBeforeBtn = @($logLinesBeforeDbRestart | Where-Object { $_ -match ' MariaDB: restarting\s*$' }).Count
         Invoke-Button $hwnd 'Restart MariaDB'
+        Wait-Until 'MariaDB restart button to begin restarting' {
+            @(Select-String -LiteralPath $log -Pattern ' MariaDB: restarting\s*$').Count -ge ($dbRestartsBeforeBtn + 1)
+        } 15 25
+        # R3f-2: Overview restart must not paint any transient message in the bottom-right strip (during or after restart).
+        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-during.png') -TestDpi 100 -IsDark $false -MessageTone 'clear' -MessagePage 'overview0'
         Wait-Until 'MariaDB restart button to finish graceful stop+start and return to Running' {
             (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ge ($dbStartsBeforeBtn + 1)) -and
             (@(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count -ge ($dbReadyBeforeBtn + 1)) -and
@@ -1318,6 +1324,7 @@ echo json_encode($out);
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Stop', $true) -ne [IntPtr]::Zero)
         } 60
+        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-after.png') -TestDpi 100 -IsDark $false -MessageTone 'clear' -MessagePage 'overview0'
         $restartInfo = Assert-MariaDbRestartLog $logLinesBeforeDbRestart @(Get-Content -LiteralPath $log) $dbPort2
         if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
             throw 'Apache stopped serving altroot after Restart MariaDB button'
