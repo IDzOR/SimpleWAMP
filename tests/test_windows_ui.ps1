@@ -694,6 +694,33 @@ function Get-TransientMessageBand([int] $ClientHeight, [double] $Scale, [int] $E
     return @{ Top = $y; Bottom = $y + $msgH; StripBottom = $stripBottom; BottomMarginPx = $bottomMargin }
 }
 
+function Get-ExpectedFixedClientWidth([int] $ModelWidth, [int] $FrameWidth, [int] $TrackingLimitWidth) {
+    if ($FrameWidth -lt 0) {
+        throw "Invalid negative non-client frame width: $FrameWidth"
+    }
+    $modelOuter = $ModelWidth + $FrameWidth
+    if ($TrackingLimitWidth -gt 0 -and $modelOuter -gt $TrackingLimitWidth) {
+        $clampedW = [Math]::Min($modelOuter, $TrackingLimitWidth) - $FrameWidth
+        if ($clampedW -le 0) {
+            throw "Invalid clamped client width $clampedW (tracking limit $TrackingLimitWidth, frame $FrameWidth)"
+        }
+        return @{ Width = $clampedW; Clamped = $true; ModelOuter = $modelOuter }
+    }
+    return @{ Width = $ModelWidth; Clamped = $false; ModelOuter = $modelOuter }
+}
+
+function Assert-FixedClientSize([int] $ActualClientWidth, [int] $ActualClientHeight, [int] $FrameWidth, [int] $ModelWidth, [int] $ModelHeight, [int] $TestDpi, [int] $TrackingLimitWidth, [int] $WorkAreaWidth = 0) {
+    $resolved = Get-ExpectedFixedClientWidth $ModelWidth $FrameWidth $TrackingLimitWidth
+    $expectedW = $resolved.Width
+    if ($resolved.Clamped) {
+        $actualOuter = $ActualClientWidth + $FrameWidth
+        Write-Host "Fixed client width clamped by runner screen: $ModelWidth -> $expectedW px (model outer $($resolved.ModelOuter), tracking limit $TrackingLimitWidth, work area $WorkAreaWidth, frame $FrameWidth, actual outer width $actualOuter)"
+    }
+    if ($ActualClientWidth -ne $expectedW -or $ActualClientHeight -ne $ModelHeight) {
+        throw "Expected fixed client ${expectedW}x${ModelHeight}, got ${ActualClientWidth}x${ActualClientHeight} for test DPI $TestDpi"
+    }
+}
+
 function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
@@ -712,26 +739,13 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
     if (($style -band 0x00050000) -ne 0 -or ($style -band 0x00020000) -eq 0) {
         throw 'Expected no WS_THICKFRAME or WS_MAXIMIZEBOX, and WS_MINIMIZEBOX set'
     }
-    if ($TestDpi -eq 200) {
-        # Use the measured non-client frame (including invisible borders) rather than estimating it at the simulated DPI.
-        $outerWidth = $rect.Right - $rect.Left
-        $frameWidth = $outerWidth - $client.Right
-        $workWidth = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
-        if ($expectedW + $frameWidth -gt $workWidth) {
-            $limitWidth = $workWidth
-            # WinForms Form.SetBoundsCore can clamp to the OS tracking limit instead of the work area.
-            $trackWidth = [System.Windows.Forms.SystemInformation]::MaxWindowTrackSize.Width
-            if ($outerWidth -eq $trackWidth -and $trackWidth -lt ($expectedW + $frameWidth)) {
-                $limitWidth = $trackWidth
-            }
-            $clampedW = $limitWidth - $frameWidth
-            Write-Host "Fixed client width clamped by runner screen: $expectedW -> $clampedW px (work area $workWidth, tracking limit $trackWidth, frame $frameWidth, actual outer width $outerWidth)"
-            $expectedW = $clampedW
-        }
-    }
-    if ($client.Right -ne $expectedW -or $client.Bottom -ne $expectedH) {
-        throw "Expected fixed client ${expectedW}x${expectedH}, got $($client.Right)x$($client.Bottom) for test DPI $TestDpi"
-    }
+    # Use the measured non-client frame (including invisible borders) rather than estimating it at the simulated DPI.
+    # WinForms Form.SetBoundsCore clamps only when the model outer width exceeds the OS tracking limit (SM_CXMAXTRACK).
+    $outerWidth = $rect.Right - $rect.Left
+    $frameWidth = $outerWidth - $client.Right
+    $trackWidth = [System.Windows.Forms.SystemInformation]::MaxWindowTrackSize.Width
+    $workWidth = if ($null -ne [System.Windows.Forms.Screen]::PrimaryScreen) { [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width } else { 0 }
+    Assert-FixedClientSize $client.Right $client.Bottom $frameWidth $expectedW $expectedH $TestDpi $trackWidth $workWidth
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
         $graphics = [Drawing.Graphics]::FromImage($bitmap)

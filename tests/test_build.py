@@ -412,6 +412,68 @@ class WindowsScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: MariaDB restart log check', result.stdout)
 
+    def test_fixed_client_width_clamps_only_above_os_tracking_limit(self):
+        ui_script = (ROOT / 'tests/test_windows_ui.ps1').read_text(encoding='utf-8')
+        self.assertTrue(ui_script.isascii(), 'tests/test_windows_ui.ps1 must stay pure ASCII')
+        self.assertIn('Assert-FixedClientSize $client.Right $client.Bottom $frameWidth $expectedW $expectedH $TestDpi $trackWidth $workWidth', ui_script)
+        self.assertNotIn('$expectedW + $frameWidth -gt $workWidth', ui_script)
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        ps_driver = (
+            r"$ErrorActionPreference = 'Stop'; "
+            r"$tokens = $errors = $null; "
+            r"$ast = [System.Management.Automation.Language.Parser]::ParseFile('./tests/test_windows_ui.ps1', [ref]$tokens, [ref]$errors); "
+            r"if ($errors) { throw ($errors | Out-String) }; "
+            r"foreach ($name in @('Get-ExpectedFixedClientWidth', 'Assert-FixedClientSize')) { "
+            r"  $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true); "
+            r"  if ($null -eq $fn) { throw ('Missing function ' + $name) }; "
+            r"  . ([scriptblock]::Create($fn.Extent.Text)); "
+            r"}; "
+            r"function Assert-Throws([scriptblock]$Body, [string]$Pattern) { "
+            r"  $threw = $false; "
+            r"  try { & $Body 6>$null } catch { $threw = $true; if ($_.Exception.Message -notmatch $Pattern) { throw ('Unexpected error: ' + $_.Exception.Message) } }; "
+            r"  if (!$threw) { throw ('Expected failure matching: ' + $Pattern) }; "
+            r"}; "
+            # Case 1: R3f 200% model 1014, frame 16 -> model outer 1030 <= tracking 1044 (even though > work area 1024) -> exact 1014, no clamp log.
+            r"$fit = Get-ExpectedFixedClientWidth 1014 16 1044; "
+            r"if ($fit.Width -ne 1014 -or $fit.Clamped -or $fit.ModelOuter -ne 1030) { throw ('Unexpected fit result: ' + ($fit | ConvertTo-Json -Compress)) }; "
+            r"$fitLog = @(Assert-FixedClientSize 1014 578 16 1014 578 200 1044 1024 6>&1 | ForEach-Object { $_.ToString() }); "
+            r"if ($fitLog.Count -ne 0) { throw ('Unexpected clamp log when model fits: ' + ($fitLog -join '; ')) }; "
+            r"$fitNoticeLog = @(Assert-FixedClientSize 1014 634 16 1014 634 200 1044 1024 6>&1 | ForEach-Object { $_.ToString() }); "
+            r"if ($fitNoticeLog.Count -ne 0) { throw ('Unexpected clamp log for NoticeBar when model fits: ' + ($fitNoticeLog -join '; ')) }; "
+            # Boundary: model 1028 + frame 16 = 1044 == tracking 1044 -> exact 1028, not clamped.
+            r"$edge = Get-ExpectedFixedClientWidth 1028 16 1044; "
+            r"if ($edge.Width -ne 1028 -or $edge.Clamped -or $edge.ModelOuter -ne 1044) { throw ('Unexpected boundary result: ' + ($edge | ConvertTo-Json -Compress)) }; "
+            r"$edgeLog = @(Assert-FixedClientSize 1028 578 16 1028 578 200 1044 1024 6>&1 | ForEach-Object { $_.ToString() }); "
+            r"if ($edgeLog.Count -ne 0) { throw ('Unexpected clamp log at exact tracking boundary: ' + ($edgeLog -join '; ')) }; "
+            # Case 2: model 1040, frame 16 -> model outer 1056 > tracking 1044 -> expect 1028, logs clamp.
+            r"$clamped = Get-ExpectedFixedClientWidth 1040 16 1044; "
+            r"if ($clamped.Width -ne 1028 -or !$clamped.Clamped -or $clamped.ModelOuter -ne 1056) { throw ('Unexpected clamped result: ' + ($clamped | ConvertTo-Json -Compress)) }; "
+            r"$clampLog = @(Assert-FixedClientSize 1028 578 16 1040 578 200 1044 1024 6>&1 | ForEach-Object { $_.ToString() }); "
+            r"if (($clampLog -join ' ') -notmatch 'clamped by runner screen: 1040 -> 1028 px') { throw ('Missing clamp log: ' + ($clampLog -join '; ')) }; "
+            # Mutants when model fits (1014): any width or height deviation MUST fail.
+            r"Assert-Throws { Assert-FixedClientSize 1008 578 16 1014 578 200 1044 1024 } 'Expected fixed client 1014x578, got 1008x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1013 578 16 1014 578 200 1044 1024 } 'Expected fixed client 1014x578, got 1013x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1015 578 16 1014 578 200 1044 1024 } 'Expected fixed client 1014x578, got 1015x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1014 577 16 1014 578 200 1044 1024 } 'Expected fixed client 1014x578, got 1014x577'; "
+            r"Assert-Throws { Assert-FixedClientSize 1014 633 16 1014 634 200 1044 1024 } 'Expected fixed client 1014x634, got 1014x633'; "
+            # Mutants when model is clamped (1040 -> 1028): wrong width or wrong height MUST fail.
+            r"Assert-Throws { Assert-FixedClientSize 1008 578 16 1040 578 200 1044 1024 } 'Expected fixed client 1028x578, got 1008x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1027 578 16 1040 578 200 1044 1024 } 'Expected fixed client 1028x578, got 1027x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1029 578 16 1040 578 200 1044 1024 } 'Expected fixed client 1028x578, got 1029x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1040 578 16 1040 578 200 1044 1024 } 'Expected fixed client 1028x578, got 1040x578'; "
+            r"Assert-Throws { Assert-FixedClientSize 1028 577 16 1040 578 200 1044 1024 } 'Expected fixed client 1028x578, got 1028x577'; "
+            r"Assert-Throws { Get-ExpectedFixedClientWidth 1014 -1 1044 } 'Invalid negative non-client frame width'; "
+            r"Write-Host 'PASS: fixed client width tracking-limit clamp check'"
+        )
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS: fixed client width tracking-limit clamp check', result.stdout)
+
 
 class WindowsRootHardeningTests(unittest.TestCase):
     def run_hardening(self, invalid_label=None, invalid_result=None):
