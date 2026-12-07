@@ -32,6 +32,7 @@ namespace SimpleWamp.Core
     }
 
     public enum RestartOrigin { Overview, SettingsApply }
+    public enum RestartFailureKind { Generic, PortConflict }
 
     public readonly struct RestartTransientStatus
     {
@@ -66,6 +67,26 @@ namespace SimpleWamp.Core
             return message.Length > 0
                 ? new RestartTransientStatus(true, SettingsStatusKind.Busy, message)
                 : new RestartTransientStatus(false, SettingsStatusKind.None, string.Empty);
+        }
+
+        // Restart failure status policy:
+        // - Overview generic restart failures report only through the modal error dialog (no duplicate bottom-right message), matching Apache and MariaDB.
+        // - Overview port conflicts are non-modal and surface in the bottom-right strip alongside the inline card.
+        // - Settings auto-apply failures surface in the bottom-right strip.
+        public static RestartTransientStatus ResolveRestartTransientStatus(
+            RestartOrigin origin, RestartFailureKind failureKind, string errorMessage)
+        {
+            if (string.IsNullOrEmpty(errorMessage))
+                return new RestartTransientStatus(false, SettingsStatusKind.None, string.Empty);
+
+            if (origin == RestartOrigin.Overview)
+            {
+                return failureKind == RestartFailureKind.PortConflict
+                    ? new RestartTransientStatus(true, SettingsStatusKind.Error, errorMessage)
+                    : new RestartTransientStatus(false, SettingsStatusKind.None, string.Empty);
+            }
+
+            return new RestartTransientStatus(true, SettingsStatusKind.Error, errorMessage);
         }
 
         public static string ServiceName(ServerKind kind) => kind == ServerKind.Apache ? "Apache" : "MariaDB";

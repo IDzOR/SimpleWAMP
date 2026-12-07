@@ -110,6 +110,9 @@ namespace SimpleWamp.Tests
             Assert.DoesNotContain("RestartingService", method);
             Assert.DoesNotContain("SetGlobalStatus(SettingsStatusKind.Busy", method);
             Assert.DoesNotContain("SetGlobalStatus(SettingsStatusKind.Applied", method);
+            Assert.DoesNotContain("SetGlobalStatus(SettingsStatusKind.Error", method);
+            Assert.Contains("ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.Overview, RestartFailureKind.PortConflict", method);
+            Assert.Contains("ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.Overview, RestartFailureKind.Generic", method);
             Assert.Contains("catch (PortConflictException", method);
             Assert.DoesNotContain("apache", method, StringComparison.OrdinalIgnoreCase);
 
@@ -169,6 +172,49 @@ namespace SimpleWamp.Tests
             Assert.False(status.ShowMessage);
             Assert.Equal(SettingsStatusKind.None, status.Kind);
             Assert.Equal(string.Empty, status.Message);
+        }
+
+        [Fact]
+        public void OverviewRestartGenericFailureProducesNoBottomStripMessageMatchingApache()
+        {
+            var status = ServerCardLogic.ResolveRestartTransientStatus(
+                RestartOrigin.Overview, RestartFailureKind.Generic, "MariaDB did not start cleanly.");
+            Assert.False(status.ShowMessage);
+            Assert.Equal(SettingsStatusKind.None, status.Kind);
+            Assert.Equal(string.Empty, status.Message);
+
+            var line = new StatusLine(() => TimeSpan.Zero);
+            if (status.ShowMessage) line.Show(status.Kind, status.Message);
+            Assert.Equal(SettingsStatusKind.None, line.Kind);
+            Assert.Empty(line.Message);
+        }
+
+        [Fact]
+        public void OverviewRestartPortConflictAndSettingsApplyFailuresProduceErrorMessage()
+        {
+            const string conflictMsg = "Port 3307 is used by pwsh.exe (PID 1234)";
+            var overviewConflict = ServerCardLogic.ResolveRestartTransientStatus(
+                RestartOrigin.Overview, RestartFailureKind.PortConflict, conflictMsg);
+            Assert.True(overviewConflict.ShowMessage);
+            Assert.Equal(SettingsStatusKind.Error, overviewConflict.Kind);
+            Assert.Equal(conflictMsg, overviewConflict.Message);
+
+            var settingsGeneric = ServerCardLogic.ResolveRestartTransientStatus(
+                RestartOrigin.SettingsApply, RestartFailureKind.Generic, "MariaDB failed");
+            Assert.True(settingsGeneric.ShowMessage);
+            Assert.Equal(SettingsStatusKind.Error, settingsGeneric.Kind);
+            Assert.Equal("MariaDB failed", settingsGeneric.Message);
+
+            var settingsConflict = ServerCardLogic.ResolveRestartTransientStatus(
+                RestartOrigin.SettingsApply, RestartFailureKind.PortConflict, conflictMsg);
+            Assert.True(settingsConflict.ShowMessage);
+            Assert.Equal(SettingsStatusKind.Error, settingsConflict.Kind);
+            Assert.Equal(conflictMsg, settingsConflict.Message);
+
+            var empty = ServerCardLogic.ResolveRestartTransientStatus(
+                RestartOrigin.SettingsApply, RestartFailureKind.Generic, string.Empty);
+            Assert.False(empty.ShowMessage);
+            Assert.Equal(SettingsStatusKind.None, empty.Kind);
         }
     }
 }

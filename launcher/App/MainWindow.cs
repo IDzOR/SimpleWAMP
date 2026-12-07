@@ -615,17 +615,20 @@ namespace SimpleWamp.App
                 // Port conflict already recorded inline in MariaDB card by Start(db, propagateConflict: true).
                 if (!closing)
                 {
-                    view.SetPortConflictStatus(ServerKind.MariaDb, conflict.ShortMessage);
+                    var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.Overview, RestartFailureKind.PortConflict, conflict.ShortMessage);
+                    if (status.ShowMessage) view.SetPortConflictStatus(ServerKind.MariaDb, status.Message);
                     RefreshStatus();
                 }
             }
             catch (OperationCanceledException) when (closing) { throw; }
             catch (Exception failure)
             {
-                serverFailures[1] = Describe(failure);
+                string described = Describe(failure);
+                serverFailures[1] = described;
                 if (!closing)
                 {
-                    view.SetGlobalStatus(SettingsStatusKind.Error, Describe(failure));
+                    var status = ServerCardLogic.ResolveRestartTransientStatus(RestartOrigin.Overview, RestartFailureKind.Generic, described);
+                    if (status.ShowMessage) view.SetGlobalStatus(status.Kind, status.Message);
                     RefreshStatus();
                 }
                 throw;
