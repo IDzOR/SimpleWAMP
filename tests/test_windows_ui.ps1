@@ -669,12 +669,12 @@ function Get-RelativeLuminance([double] $R, [double] $G, [double] $B) {
 function Assert-AboutLogoFace([double] $RAvg, [double] $GAvg, [double] $BAvg, [bool] $IsDark, [string] $FileName) {
     $lum = Get-RelativeLuminance $RAvg $GAvg $BAvg
     if ($IsDark) {
-        if ($RAvg -gt 80 -or $GAvg -gt 90 -or $BAvg -gt 125 -or $lum -gt 0.08) {
+        if ($RAvg -gt 45 -or $GAvg -gt 48 -or $BAvg -gt 80 -or $lum -gt 0.032) {
             throw "Dark About logo face unexpectedly light (avg RGB $([int]$RAvg),$([int]$GAvg),$([int]$BAvg), lum $([Math]::Round($lum, 3))) in $FileName"
         }
     } else {
-        if ($RAvg -lt 65 -or $RAvg -gt 135 -or $GAvg -lt 75 -or $GAvg -gt 140 -or $BAvg -lt 115 -or $BAvg -gt 185 -or $lum -lt 0.08 -or $lum -gt 0.26) {
-            throw "Light About logo face outside mid-tone slate-blue range (avg RGB $([int]$RAvg),$([int]$GAvg),$([int]$BAvg), lum $([Math]::Round($lum, 3))) in $FileName"
+        if ($RAvg -lt 18 -or $RAvg -gt 68 -or $GAvg -lt 46 -or $GAvg -gt 82 -or $BAvg -lt 80 -or $BAvg -gt 118 -or $lum -lt 0.032 -or $lum -gt 0.085) {
+            throw "Light About logo face outside expected range around #193B5B/#344365/#35234F (avg RGB $([int]$RAvg),$([int]$GAvg),$([int]$BAvg), lum $([Math]::Round($lum, 3))) in $FileName"
         }
     }
 }
@@ -816,7 +816,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             $logoSz = [int][Math]::Round(46 * $scale)
             $logoX = $clientX + [int][Math]::Round((52 + 12 + 14) * $scale)
             $logoY = $clientY + [int][Math]::Round((10 + 11) * $scale)
-            $cx = $logoX + [int][Math]::Round($logoSz * 0.62)
+            $cx = $logoX + [int][Math]::Round($logoSz * 0.52)
             $cy = $logoY + [int][Math]::Round($logoSz * 0.52)
             $rSum = 0; $gSum = 0; $bSum = 0; $n = 0
             for ($dy = -1; $dy -le 1; $dy++) {

@@ -119,37 +119,32 @@ namespace SimpleWamp.Tests
             var darkLogo = BrandArtwork.Parse(svgText);
             var lightLogo = darkLogo.WithLightThemeFaces();
 
-            var origFace = darkLogo.GetGradient(BrandArtwork.FaceGradientId);
-            var prevLightLogo = darkLogo.WithReplacedGradient(BrandArtwork.FaceGradientId,
-                new BrandLinearGradient(origFace.Id, origFace.X1, origFace.Y1, origFace.X2, origFace.Y2,
-                    new[]
-                    {
-                        new BrandGradientStop(0f, 0x8FA9DC),
-                        new BrandGradientStop(0.5f, 0x9EB0E4),
-                        new BrandGradientStop(1f, 0xB6B2EC)
-                    }));
-
             var darkRaster = BrandRasterizer.Rasterize(darkLogo, 256, samples: 3);
             var lightRaster = BrandRasterizer.Rasterize(lightLogo, 256, samples: 3);
-            var prevLightRaster = BrandRasterizer.Rasterize(prevLightLogo, 256, samples: 3);
 
-            Assert.Equal(0x54729C, BrandArtwork.LightFaceStartRgb);
-            Assert.Equal(0x5B6990, BrandArtwork.LightFaceMidRgb);
-            Assert.Equal(0x766A9E, BrandArtwork.LightFaceEndRgb);
+            Assert.Equal(0x193B5B, BrandArtwork.LightFaceStartRgb);
+            Assert.Equal(0x344365, BrandArtwork.LightFaceMidRgb);
+            Assert.Equal(0x35234F, BrandArtwork.LightFaceEndRgb);
 
-            // Dark slab face interiors (left, center, right on middle slab + centers of top/bottom slabs).
-            // Light variant must sit strictly between the original dark face and the earlier overly-light variant.
-            var facePoints = new[] { (35, 133), (128, 65), (128, 133), (128, 202), (215, 133) };
-            foreach (var (x, y) in facePoints)
+            var origFace = darkLogo.GetGradient(BrandArtwork.FaceGradientId);
+            var lightFace = lightLogo.GetGradient(BrandArtwork.FaceGradientId);
+            Assert.Equal(new[] { 0x193B5B, 0x17223C, 0x35234F }, new[] { origFace.Stops[0].Rgb, origFace.Stops[1].Rgb, origFace.Stops[2].Rgb });
+            Assert.Equal(new[] { BrandArtwork.LightFaceStartRgb, BrandArtwork.LightFaceMidRgb, BrandArtwork.LightFaceEndRgb },
+                new[] { lightFace.Stops[0].Rgb, lightFace.Stops[1].Rgb, lightFace.Stops[2].Rgb });
+            Assert.True(Luminance(BrandArtwork.LightFaceMidRgb) > Luminance(0x17223C),
+                "Expected light face middle stop (#344365) to be brighter than original dark middle (#17223C)");
+
+            // Middle slab centers of all three slabs must be brighter than the original dark #17223C middle.
+            var midFacePoints = new[] { (128, 65), (128, 133), (128, 202) };
+            foreach (var (x, y) in midFacePoints)
             {
                 Assert.Equal(255, darkRaster.GetAlpha(x, y));
                 Assert.Equal(255, lightRaster.GetAlpha(x, y));
                 double darkLum = Luminance(darkRaster.GetRgb(x, y));
                 double lightLum = Luminance(lightRaster.GetRgb(x, y));
-                double prevLightLum = Luminance(prevLightRaster.GetRgb(x, y));
-                Assert.True(darkLum < 0.08, $"Expected dark face at ({x},{y}) luminance < 0.08, got {darkLum:F3}");
-                Assert.True(lightLum > darkLum + 0.05 && lightLum < prevLightLum - 0.05,
-                    $"Expected light face at ({x},{y}) luminance strictly between dark ({darkLum:F3} + 0.05) and previous light ({prevLightLum:F3} - 0.05), got {lightLum:F3}");
+                Assert.True(darkLum < 0.03, $"Expected dark middle at ({x},{y}) luminance < 0.03, got {darkLum:F3}");
+                Assert.True(lightLum > darkLum + 0.03,
+                    $"Expected light middle at ({x},{y}) luminance > dark ({darkLum:F3} + 0.03), got {lightLum:F3}");
             }
             AssertRgbNear(BrandArtwork.LightFaceStartRgb, lightRaster.GetRgb(30, 133), 6, "light face left");
             AssertRgbNear(BrandArtwork.LightFaceMidRgb, lightRaster.GetRgb(128, 133), 3, "light face mid");

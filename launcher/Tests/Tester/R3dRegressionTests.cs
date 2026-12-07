@@ -386,22 +386,16 @@ namespace SimpleWamp.Tests.Tester
         }
 
         [Fact]
-        public void EveryChangedPixelWasDarkBeforeAndMidLightAfter()
+        public void EveryChangedPixelWasDarkBeforeAndLighterWithExpectedStopsAfter()
         {
             var dark = Big();
             var light = dark.WithLightThemeFaces();
-            var origFace = dark.GetGradient(BrandArtwork.FaceGradientId);
-            var prevLight = dark.WithReplacedGradient(BrandArtwork.FaceGradientId,
-                new BrandLinearGradient(origFace.Id, origFace.X1, origFace.Y1, origFace.X2, origFace.Y2,
-                    new[]
-                    {
-                        new BrandGradientStop(0f, 0x8FA9DC),
-                        new BrandGradientStop(0.5f, 0x9EB0E4),
-                        new BrandGradientStop(1f, 0xB6B2EC)
-                    }));
+            Assert.Equal(0x193B5B, BrandArtwork.LightFaceStartRgb);
+            Assert.Equal(0x344365, BrandArtwork.LightFaceMidRgb);
+            Assert.Equal(0x35234F, BrandArtwork.LightFaceEndRgb);
+            Assert.True(R3dTestHelpers.Lum(BrandArtwork.LightFaceMidRgb) > R3dTestHelpers.Lum(0x17223C));
             var rd = BrandRasterizer.Rasterize(dark, 256, 3);
             var rl = BrandRasterizer.Rasterize(light, 256, 3);
-            var rPrev = BrandRasterizer.Rasterize(prevLight, 256, 3);
             int changed = 0, fringe = 0;
             for (int y = 0; y < 256; y++)
                 for (int x = 0; x < 256; x++)
@@ -411,12 +405,13 @@ namespace SimpleWamp.Tests.Tester
                     double darkLum = R3dTestHelpers.Lum(rd.GetRgb(x, y));
                     if (darkLum >= 0.05) { fringe++; continue; }
                     double lightLum = R3dTestHelpers.Lum(rl.GetRgb(x, y));
-                    double prevLum = R3dTestHelpers.Lum(rPrev.GetRgb(x, y));
-                    Assert.True(lightLum > darkLum + 0.05 && lightLum < prevLum - 0.05,
-                        $"Expected pixel ({x},{y}) lum {lightLum:F3} strictly between dark {darkLum:F3}+0.05 and prev {prevLum:F3}-0.05");
-                    Assert.InRange(lightLum, 0.10, 0.25);
+                    Assert.True(lightLum > darkLum,
+                        $"Expected changed face pixel ({x},{y}) lum {lightLum:F3} > dark {darkLum:F3}");
+                    Assert.InRange(lightLum, 0.02, 0.07);
                 }
+            Assert.True(changed > 10000, "changed face pixels: " + changed);
             Assert.True(fringe * 20 < changed, $"fringe {fringe} of {changed}");
+            Assert.True(R3dTestHelpers.Lum(rl.GetRgb(128, 133)) > R3dTestHelpers.Lum(rd.GetRgb(128, 133)) + 0.03);
         }
 
         [Fact]
