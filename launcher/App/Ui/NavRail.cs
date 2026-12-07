@@ -11,6 +11,7 @@ namespace SimpleWamp.App.Ui
     {
         private readonly Dictionary<Page, FlatButton> buttons = new Dictionary<Page, FlatButton>();
         private readonly RailStatusIndicator[] statusIcons;
+        private readonly RailStatusRepaintTracker repaintTracker = new RailStatusRepaintTracker(2);
         private readonly ToolTip tip = new ToolTip { InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 5000 };
         private UiTheme theme;
         private double scale = 1.0;
@@ -26,8 +27,8 @@ namespace SimpleWamp.App.Ui
             AddItem(Page.About, UiIcon.Info);
             statusIcons = new[]
             {
-                new RailStatusIndicator(UiIcon.Feather) { Name = "RailStatusApache" },
-                new RailStatusIndicator(UiIcon.Database) { Name = "RailStatusMariaDb" }
+                new RailStatusIndicator(UiIcon.Feather, () => repaintTracker.MarkPainted(0)) { Name = "RailStatusApache" },
+                new RailStatusIndicator(UiIcon.Database, () => repaintTracker.MarkPainted(1)) { Name = "RailStatusMariaDb" }
             };
             Controls.Add(statusIcons[0]);
             Controls.Add(statusIcons[1]);
@@ -86,6 +87,25 @@ namespace SimpleWamp.App.Ui
         {
             if (index < 0 || index >= statusIcons.Length) return;
             statusIcons[index].UpdateState(state, accessibleName);
+            if (repaintTracker.SetStatus(index, state))
+                InvalidateStatusIcons(repaintNow: true);
+        }
+
+        private void InvalidateStatusIcons(bool repaintNow)
+        {
+            for (int i = 0; i < statusIcons.Length; i++)
+            {
+                var icon = statusIcons[i];
+                icon.Invalidate();
+                if (icon.Width > 0 && icon.Height > 0) Invalidate(icon.Bounds);
+            }
+            if (!repaintNow || !IsHandleCreated || !Visible) return;
+            Update();
+            for (int i = 0; i < statusIcons.Length; i++)
+            {
+                if (statusIcons[i].IsHandleCreated && statusIcons[i].Visible)
+                    statusIcons[i].Update();
+            }
         }
 
         internal void ApplyLayout(UiTheme palette, double uiScale)
@@ -115,7 +135,25 @@ namespace SimpleWamp.App.Ui
             statusIcons[1].Bounds = new Rectangle(ix, dbY, iconSz, iconSz);
             statusIcons[0].ApplyStyle(theme, scale);
             statusIcons[1].ApplyStyle(theme, scale);
-            Invalidate();
+            repaintTracker.InvalidateForLayoutOrStyle();
+            Invalidate(true);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            repaintTracker.InvalidateForHandleCreated();
+            InvalidateStatusIcons(repaintNow: false);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible)
+            {
+                repaintTracker.InvalidateForLayoutOrStyle();
+                InvalidateStatusIcons(repaintNow: false);
+            }
         }
 
         protected override void OnResize(EventArgs eventargs)
@@ -128,6 +166,14 @@ namespace SimpleWamp.App.Ui
         {
             base.OnPaint(e);
             if (theme == null) return;
+            // Paint both status icons directly onto the double-buffered rail surface as well so parent repaints
+            // can never erase a WS_EX_TRANSPARENT child indicator while its sibling paints first.
+            for (int i = 0; i < statusIcons.Length; i++)
+            {
+                var bounds = statusIcons[i].Bounds;
+                if (bounds.Width > 0 && bounds.Height > 0)
+                    statusIcons[i].PaintInto(e.Graphics, bounds);
+            }
             using (var pen = new Pen(theme.Border, 1f))
                 e.Graphics.DrawLine(pen, Width - 1, 0, Width - 1, Height);
         }
@@ -146,12 +192,14 @@ namespace SimpleWamp.App.Ui
             private const int HtTransparent = -1;
 
             private readonly UiIcon icon;
+            private readonly Action onPainted;
             private UiTheme theme;
             private RailIconState state = RailIconState.Stopped;
 
-            internal RailStatusIndicator(UiIcon icon)
+            internal RailStatusIndicator(UiIcon icon, Action onPainted)
             {
                 this.icon = icon;
+                this.onPainted = onPainted;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
                 SetStyle(ControlStyles.Selectable, false);
@@ -180,9 +228,15 @@ namespace SimpleWamp.App.Ui
                 base.WndProc(ref m);
             }
 
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                Invalidate();
+            }
+
             internal void ApplyStyle(UiTheme palette, double uiScale)
             {
-                if (ReferenceEquals(theme, palette)) return;
+                if (palette == null) return;
                 theme = palette;
                 BackColor = theme.Bar;
                 Invalidate();
@@ -197,16 +251,23 @@ namespace SimpleWamp.App.Ui
                 if (changed) Invalidate();
             }
 
+            internal void PaintInto(Graphics g, Rectangle bounds)
+            {
+                if (theme == null || bounds.Width <= 0 || bounds.Height <= 0) return;
+                using (var bg = new SolidBrush(theme.Bar))
+                    g.FillRectangle(bg, bounds);
+                Color color = RailStatus.ColorRgb(state) is int rgb
+                    ? Color.FromArgb(unchecked((int)0xFF000000) | rgb)
+                    : theme.Gray;
+                SvgIcons.Draw(g, icon, new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height), color, strokeInViewBox: 1.85f);
+                onPainted?.Invoke();
+            }
+
             protected override void OnPaintBackground(PaintEventArgs e) { }
             protected override void OnPaint(PaintEventArgs e)
             {
                 if (theme == null) { base.OnPaintBackground(e); return; }
-                using (var bg = new SolidBrush(theme.Bar))
-                    e.Graphics.FillRectangle(bg, ClientRectangle);
-                Color color = RailStatus.ColorRgb(state) is int rgb
-                    ? Color.FromArgb(unchecked((int)0xFF000000) | rgb)
-                    : theme.Gray;
-                SvgIcons.Draw(e.Graphics, icon, new RectangleF(0, 0, Width, Height), color, strokeInViewBox: 1.85f);
+                PaintInto(e.Graphics, ClientRectangle);
             }
         }
     }

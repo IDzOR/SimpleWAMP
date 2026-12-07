@@ -660,7 +660,67 @@ function Test-TitleTheme([IntPtr] $Hwnd, [bool] $Dark) {
 function Test-RailIconTonePixel([int] $R, [int] $G, [int] $B, [string] $Tone) {
     if ($Tone -eq 'red') { return (($R - $G) -gt 50 -and [Math]::Abs($G - $B) -lt 24) }
     if ($Tone -eq 'green') { return (($G - $R) -gt 50 -and ($G - $B) -gt 40) }
+    if ($Tone -eq 'amber') { return (($R - $G) -gt 25 -and ($G - $B) -gt 45 -and ($R - $B) -gt 80) }
     throw "Unsupported rail icon tone: $Tone"
+}
+
+# Derives the Apache and MariaDB rail status icon rectangles from UiLayout/NavRail constants
+# (RailLogicalWidth=48, RailButtonSize=34, RailButtonGap=5, RailTopPad=7, RailIconSize=16, RailIconGap=7, RailBottomPad=9).
+function Get-RailStatusIconRects([int] $ClientX, [int] $ClientY, [int] $ClientHeight, [double] $Scale) {
+    $px = { param([int]$u) [int][Math]::Round($u * $Scale) }
+    $railW = & $px 48
+    $btnSz = & $px 34
+    $btnGap = & $px 5
+    $topPad = & $px 7
+    $iconSz = & $px 16
+    $iconGap = & $px 7
+    $bottomPad = & $px 9
+    $buttonsEnd = $topPad + 3 * ($btnSz + $btnGap)
+    $ix = [Math]::Max(0, [int][Math]::Floor(($railW - 1 - $iconSz) / 2))
+    $dbY = [Math]::Max($buttonsEnd, $ClientHeight - $bottomPad - $iconSz)
+    $apacheY = [Math]::Max($buttonsEnd, $dbY - $iconGap - $iconSz)
+    $pad = [Math]::Max(1, [int][Math]::Round(2 * $Scale))
+    $x0 = $ClientX + [Math]::Max(0, $ix - $pad)
+    $x1 = $ClientX + [Math]::Min($railW - 1, $ix + $iconSz + $pad)
+    return @{
+        Apache = @{
+            Left   = $x0
+            Right  = $x1
+            Top    = $ClientY + [Math]::Max(0, $apacheY - $pad)
+            Bottom = $ClientY + [Math]::Min($ClientHeight, $apacheY + $iconSz + $pad)
+        }
+        Db = @{
+            Left   = $x0
+            Right  = $x1
+            Top    = $ClientY + [Math]::Max(0, $dbY - $pad)
+            Bottom = $ClientY + [Math]::Min($ClientHeight, $dbY + $iconSz + $pad)
+        }
+    }
+}
+
+function Measure-RailIconHits([Drawing.Bitmap] $Bitmap, [int] $ClientX, [int] $ClientY, [int] $ClientHeight, [double] $Scale, [string] $Tone) {
+    $rects = Get-RailStatusIconRects $ClientX $ClientY $ClientHeight $Scale
+    $apacheHits = 0
+    $dbHits = 0
+    for ($x = $rects.Apache.Left; $x -lt $rects.Apache.Right; $x++) {
+        for ($y = $rects.Apache.Top; $y -lt $rects.Apache.Bottom; $y++) {
+            $c = $Bitmap.GetPixel($x, $y)
+            if (Test-RailIconTonePixel $c.R $c.G $c.B $Tone) { $apacheHits++ }
+        }
+    }
+    for ($x = $rects.Db.Left; $x -lt $rects.Db.Right; $x++) {
+        for ($y = $rects.Db.Top; $y -lt $rects.Db.Bottom; $y++) {
+            $c = $Bitmap.GetPixel($x, $y)
+            if (Test-RailIconTonePixel $c.R $c.G $c.B $Tone) { $dbHits++ }
+        }
+    }
+    return @{ Apache = $apacheHits; Db = $dbHits; Rects = $rects }
+}
+
+function Test-RailSampleStable([hashtable] $Previous, [hashtable] $Current, [int] $MinHits = 8) {
+    if ($null -eq $Previous -or $null -eq $Current) { return $false }
+    return ($Current.Apache -ge $MinHits) -and ($Current.Db -ge $MinHits) -and
+        ($Previous.Apache -eq $Current.Apache) -and ($Previous.Db -eq $Current.Db)
 }
 
 function Get-RelativeLuminance([double] $R, [double] $G, [double] $B) {
@@ -746,13 +806,29 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
     $trackWidth = [System.Windows.Forms.SystemInformation]::MaxWindowTrackSize.Width
     $workWidth = if ($null -ne [System.Windows.Forms.Screen]::PrimaryScreen) { [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width } else { 0 }
     Assert-FixedClientSize $client.Right $client.Bottom $frameWidth $expectedW $expectedH $TestDpi $trackWidth $workWidth
+    $railTone = if ($CheckRailTone) { $CheckRailTone } elseif ($CheckErrorRail) { 'red' } else { '' }
+    $clientX = $origin.X - $rect.Left
+    $clientY = $origin.Y - $rect.Top
     $bitmap = [Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
     try {
-        $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        $hdc = $graphics.GetHdc()
-        try {
-            if (![RealLauncherWindow]::PrintWindow($Hwnd, $hdc, 2)) { throw 'PrintWindow(PW_RENDERFULLCONTENT) failed' }
-        } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+        $railSample = $null
+        $railPolls = 0
+        $railWatch = [Diagnostics.Stopwatch]::StartNew()
+        $prevRail = $null
+        while ($true) {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            $hdc = $graphics.GetHdc()
+            try {
+                if (![RealLauncherWindow]::PrintWindow($Hwnd, $hdc, 2)) { throw 'PrintWindow(PW_RENDERFULLCONTENT) failed' }
+            } finally { $graphics.ReleaseHdc($hdc); $graphics.Dispose() }
+            if (!$railTone) { break }
+            $railPolls++
+            $railSample = Measure-RailIconHits $bitmap $clientX $clientY $client.Bottom $scale $railTone
+            if (Test-RailSampleStable $prevRail $railSample 8) { break }
+            if ($railWatch.ElapsedMilliseconds -ge 2500) { break }
+            $prevRail = $railSample
+            Start-Sleep -Milliseconds 80
+        }
         $colors = [Collections.Generic.HashSet[int]]::new()
         for ($x = 40; $x -lt $bitmap.Width - 40; $x += 7) {
             for ($y = 50; $y -lt $bitmap.Height - 40; $y += 7) {
@@ -760,8 +836,6 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
         }
         if ($colors.Count -lt 3) { throw 'PrintWindow returned a blank launcher client area' }
-        $clientX = $origin.X - $rect.Left
-        $clientY = $origin.Y - $rect.Top
         $barRgb = if ($IsDark) { 0x21252C } else { 0xFFFFFF }
         $pageRgb = if ($IsDark) { 0x262A32 } else { 0xF1F4F8 }
         $railX = $clientX + [int][Math]::Round(4 * $scale)
@@ -793,28 +867,13 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
             if ($redBorder -lt 8) { throw "Rejected edit has no red border in $FileName ($redBorder pixels)" }
         }
-        $railTone = if ($CheckRailTone) { $CheckRailTone } elseif ($CheckErrorRail) { 'red' } else { '' }
+        $railInfo = ''
         if ($railTone) {
-            $railLeft = $clientX + [int][Math]::Round(7 * $scale)
-            $railRight = $clientX + [int][Math]::Round(41 * $scale)
-            $dbTop = $clientY + $client.Bottom - [int][Math]::Round(27 * $scale)
-            $dbBottom = $clientY + $client.Bottom - [int][Math]::Round(7 * $scale)
-            $apacheTop = $clientY + $client.Bottom - [int][Math]::Round(50 * $scale)
-            $apacheBottom = $clientY + $client.Bottom - [int][Math]::Round(30 * $scale)
-            $apacheHits = 0
-            $dbHits = 0
-            for ($x = $railLeft; $x -lt $railRight; $x++) {
-                for ($y = $apacheTop; $y -lt $apacheBottom; $y++) {
-                    $c = $bitmap.GetPixel($x, $y)
-                    if (Test-RailIconTonePixel $c.R $c.G $c.B $railTone) { $apacheHits++ }
-                }
-                for ($y = $dbTop; $y -lt $dbBottom; $y++) {
-                    $c = $bitmap.GetPixel($x, $y)
-                    if (Test-RailIconTonePixel $c.R $c.G $c.B $railTone) { $dbHits++ }
-                }
-            }
+            $apacheHits = $railSample.Apache
+            $dbHits = $railSample.Db
+            $railInfo = " | rail[$railTone]: apache=$apacheHits, db=$dbHits (polls=$railPolls)"
             if ($apacheHits -lt 8 -or $dbHits -lt 8) {
-                throw "$railTone rail status icons not painted in $FileName (apache=$apacheHits, db=$dbHits)"
+                throw "$railTone rail status icons not painted in $FileName (apache=$apacheHits, db=$dbHits, polls=$railPolls)"
             }
         }
         if ($MessageTone) {
@@ -881,7 +940,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             $cardInfo = " | cards: $report"
             if (!$cardsOk) { throw "Blank or misthemed server cards detected in $FileName`: $report" }
         }
-        Write-Host "Captured $FileName (osDpi=$dpi, testDpi=$TestDpi, win=$($bitmap.Width)x$($bitmap.Height), client=$($client.Right)x$($client.Bottom), HWND $Hwnd$cardInfo)"
+        Write-Host "Captured $FileName (osDpi=$dpi, testDpi=$TestDpi, win=$($bitmap.Width)x$($bitmap.Height), client=$($client.Right)x$($client.Bottom), HWND $Hwnd$cardInfo$railInfo)"
     } finally { $bitmap.Dispose() }
 }
 

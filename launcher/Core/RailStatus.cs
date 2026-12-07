@@ -64,4 +64,61 @@ namespace SimpleWamp.Core
             return name + ": " + label;
         }
     }
+
+    // Tracks the visual state of the bottom rail service icons and coordinates repaints so neither icon
+    // can be left stale or erased across status transitions, handle creation, or layout/DPI/theme updates.
+    public sealed class RailStatusRepaintTracker
+    {
+        private readonly RailIconState[] states;
+        private readonly bool[] pendingRepaint;
+        private readonly int[] repaintCounts;
+
+        public RailStatusRepaintTracker(int iconCount = 2)
+        {
+            if (iconCount <= 0) throw new ArgumentOutOfRangeException(nameof(iconCount));
+            states = new RailIconState[iconCount];
+            pendingRepaint = new bool[iconCount];
+            repaintCounts = new int[iconCount];
+            for (int i = 0; i < iconCount; i++)
+            {
+                states[i] = RailIconState.Stopped;
+                pendingRepaint[i] = true;
+            }
+        }
+
+        public int IconCount => states.Length;
+        public RailIconState GetState(int index) => states[index];
+        public bool NeedsRepaint(int index) => pendingRepaint[index];
+        public int GetRepaintCount(int index) => repaintCounts[index];
+
+        // Updates one icon's state. When the state changes, marks ALL rail icons for repaint so
+        // parent/sibling WS_EX_TRANSPARENT painting can never erase or defer another icon.
+        public bool SetStatus(int index, RailIconState nextState)
+        {
+            if (index < 0 || index >= states.Length) return false;
+            if (states[index] == nextState) return false;
+            states[index] = nextState;
+            MarkAllForRepaint();
+            return true;
+        }
+
+        // Layout, DPI, resize, NoticeBar height, theme, or handle-creation changes always repaint every icon.
+        public void InvalidateForLayoutOrStyle() => MarkAllForRepaint();
+        public void InvalidateForHandleCreated() => MarkAllForRepaint();
+
+        public void MarkPainted(int index)
+        {
+            if (index < 0 || index >= pendingRepaint.Length) return;
+            pendingRepaint[index] = false;
+        }
+
+        private void MarkAllForRepaint()
+        {
+            for (int i = 0; i < states.Length; i++)
+            {
+                pendingRepaint[i] = true;
+                repaintCounts[i]++;
+            }
+        }
+    }
 }

@@ -101,5 +101,96 @@ namespace SimpleWamp.Tests
             Assert.Contains("UiIcon.Feather", navRail);
             Assert.Contains("UiIcon.Database", navRail);
         }
+
+        [Fact]
+        public void RepaintTrackerReportsRepaintForBothIconsAcrossFakeStatusSequence()
+        {
+            var tracker = new RailStatusRepaintTracker(2);
+            Assert.True(tracker.NeedsRepaint(0));
+            Assert.True(tracker.NeedsRepaint(1));
+            tracker.MarkPainted(0);
+            tracker.MarkPainted(1);
+            Assert.False(tracker.NeedsRepaint(0));
+            Assert.False(tracker.NeedsRepaint(1));
+
+            // Re-pushing the initial Stopped state must not spam redundant repaints.
+            Assert.False(tracker.SetStatus(0, RailIconState.Stopped));
+            Assert.Equal(0, tracker.GetRepaintCount(0));
+            Assert.Equal(0, tracker.GetRepaintCount(1));
+
+            var sequence = new[]
+            {
+                (index: 0, state: RailIconState.Warning),
+                (index: 1, state: RailIconState.Warning),
+                (index: 0, state: RailIconState.Error),
+                (index: 1, state: RailIconState.Error),
+                (index: 0, state: RailIconState.Transition),
+                (index: 0, state: RailIconState.Running),
+                (index: 1, state: RailIconState.Transition),
+                (index: 1, state: RailIconState.Running),
+                (index: 1, state: RailIconState.Stopped),
+                (index: 0, state: RailIconState.Stopped)
+            };
+
+            int expectedRepaints = 0;
+            foreach (var step in sequence)
+            {
+                Assert.True(tracker.SetStatus(step.index, step.state));
+                expectedRepaints++;
+                Assert.Equal(step.state, tracker.GetState(step.index));
+                Assert.True(tracker.NeedsRepaint(step.index));
+                Assert.True(tracker.NeedsRepaint(1 - step.index));
+                Assert.Equal(expectedRepaints, tracker.GetRepaintCount(0));
+                Assert.Equal(expectedRepaints, tracker.GetRepaintCount(1));
+
+                tracker.MarkPainted(0);
+                tracker.MarkPainted(1);
+                Assert.False(tracker.SetStatus(step.index, step.state));
+                Assert.Equal(expectedRepaints, tracker.GetRepaintCount(0));
+                Assert.Equal(expectedRepaints, tracker.GetRepaintCount(1));
+            }
+        }
+
+        [Fact]
+        public void RepaintTrackerRepaintsBothIconsOnHandleCreationAndLayoutOrStyleChanges()
+        {
+            var tracker = new RailStatusRepaintTracker(2);
+            // State changes before handle creation / first paint.
+            Assert.True(tracker.SetStatus(0, RailIconState.Warning));
+            Assert.True(tracker.SetStatus(1, RailIconState.Warning));
+            tracker.MarkPainted(0);
+            tracker.MarkPainted(1);
+
+            int beforeHandle0 = tracker.GetRepaintCount(0);
+            int beforeHandle1 = tracker.GetRepaintCount(1);
+            tracker.InvalidateForHandleCreated();
+            Assert.True(tracker.NeedsRepaint(0));
+            Assert.True(tracker.NeedsRepaint(1));
+            Assert.Equal(beforeHandle0 + 1, tracker.GetRepaintCount(0));
+            Assert.Equal(beforeHandle1 + 1, tracker.GetRepaintCount(1));
+            tracker.MarkPainted(0);
+            tracker.MarkPainted(1);
+
+            // Layout / NoticeBar height / DPI / theme update must repaint both icons even when theme object is unchanged.
+            tracker.InvalidateForLayoutOrStyle();
+            Assert.True(tracker.NeedsRepaint(0));
+            Assert.True(tracker.NeedsRepaint(1));
+            Assert.Equal(beforeHandle0 + 2, tracker.GetRepaintCount(0));
+            Assert.Equal(beforeHandle1 + 2, tracker.GetRepaintCount(1));
+        }
+
+        [Fact]
+        public void NavRailRepaintsBothIconsOnStatusLayoutAndParentPaint()
+        {
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+            string navRail = File.ReadAllText(Path.Combine(repoRoot, "launcher", "App", "Ui", "NavRail.cs"));
+            Assert.Contains("new RailStatusRepaintTracker(2)", navRail, StringComparison.Ordinal);
+            Assert.Contains("repaintTracker.SetStatus(index, state)", navRail, StringComparison.Ordinal);
+            Assert.Contains("InvalidateStatusIcons(repaintNow: true)", navRail, StringComparison.Ordinal);
+            Assert.Contains("repaintTracker.InvalidateForLayoutOrStyle()", navRail, StringComparison.Ordinal);
+            Assert.Contains("Invalidate(true);", navRail, StringComparison.Ordinal);
+            Assert.Contains("statusIcons[i].PaintInto(e.Graphics, bounds);", navRail, StringComparison.Ordinal);
+            Assert.DoesNotContain("if (ReferenceEquals(theme, palette)) return;", navRail, StringComparison.Ordinal);
+        }
     }
 }
