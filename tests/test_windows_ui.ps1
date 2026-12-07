@@ -684,50 +684,17 @@ function Assert-AboutLogoFace([double] $RAvg, [double] $GAvg, [double] $BAvg, [b
     }
 }
 
-function Get-TransientMessageBand([int] $ClientHeight, [double] $Scale, [int] $ExtraLogicalHeight, [string] $PageKind = 'settings', [int] $AboutComponents = 5) {
+function Get-TransientMessageBand([int] $ClientHeight, [double] $Scale, [int] $ExtraLogicalHeight) {
     $px = { param([int]$u) [int][Math]::Round($u * $Scale) }
     $noticePx = if ($ExtraLogicalHeight -gt 0) { & $px $ExtraLogicalHeight } else { 0 }
     $stripBottom = [Math]::Max(0, $ClientHeight - $noticePx)
-    $msgH = [Math]::Min((& $px 17), $stripBottom)
-    $viewport = [Math]::Max(0, $stripBottom - (& $px 17))
-    $padY = & $px 9
-    $gap = & $px 7
-    switch ($PageKind) {
-        'settings' {
-            $cardPadY = & $px 6
-            $labH = & $px 16
-            $ctlH = & $px 26
-            $rowGap = & $px 4
-            $smallH = $cardPadY + $labH + (& $px 3) + $ctlH + $rowGap + $ctlH + $cardPadY
-            $rootH = $cardPadY + $labH + (& $px 3) + $ctlH + $cardPadY
-            $contentBottom = $padY + $smallH + $gap + $smallH + $gap + $rootH
-        }
-        'overview0' {
-            $contentBottom = $padY + (& $px 51) + $gap + (& $px 51) + (& $px 10) + (& $px 17) + (& $px 56)
-        }
-        'overview1' {
-            $contentBottom = $padY + (& $px 71) + $gap + (& $px 51) + (& $px 10) + (& $px 17) + (& $px 56)
-        }
-        'overview2' {
-            $contentBottom = $padY + (& $px 71) + $gap + (& $px 71) + (& $px 10) + (& $px 17) + (& $px 56)
-        }
-        'about' {
-            $idH = & $px 65
-            $compH = (& $px 6) + [Math]::Max(1, $AboutComponents) * (& $px 26)
-            $btnH = & $px 26
-            $compBottom = $padY + $idH + $gap + $compH
-            $footY = [Math]::Max($compBottom + $gap, $viewport - $padY - $btnH)
-            $contentBottom = $footY + $btnH
-        }
-        default { throw "Unknown transient message page kind: $PageKind" }
-    }
-    $stripTop = [Math]::Max(0, [Math]::Min($contentBottom, $stripBottom))
-    $stripH = $stripBottom - $stripTop
-    $y = if ($stripH -ge $msgH) { $stripTop + [int][Math]::Floor(($stripH - $msgH) / 2) } else { [Math]::Max(0, $stripBottom - $msgH) }
-    return @{ Top = $y; Bottom = $y + $msgH; StripTop = $stripTop; StripBottom = $stripBottom }
+    $bottomMargin = [Math]::Min((& $px 10), $stripBottom)
+    $msgH = [Math]::Min((& $px 17), [Math]::Max(0, $stripBottom - $bottomMargin))
+    $y = [Math]::Max(0, $stripBottom - $bottomMargin - $msgH)
+    return @{ Top = $y; Bottom = $y + $msgH; StripBottom = $stripBottom; BottomMarginPx = $bottomMargin }
 }
 
-function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [string] $MessagePage = 'settings', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
+function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100, [bool] $IsDark = $false, [int] $ExtraLogicalHeight = 0, [switch] $CheckOverviewCards, [string] $MessageTone = '', [switch] $CheckErrorRail, [string] $CheckRailTone = '', [switch] $CheckAboutLogo, [IntPtr] $RejectedEdit = [IntPtr]::Zero) {
     $rect = New-Object RealLauncherWindow+Rect
     $client = New-Object RealLauncherWindow+Rect
     $origin = New-Object RealLauncherWindow+NativePoint
@@ -839,7 +806,7 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
         if ($MessageTone) {
             $statusPixels = 0
             $mutedRgb = if ($IsDark) { 0xA9B2C0 } else { 0x5B6577 }
-            $band = Get-TransientMessageBand $client.Bottom $scale $ExtraLogicalHeight $MessagePage
+            $band = Get-TransientMessageBand $client.Bottom $scale $ExtraLogicalHeight
             $msgTop = $clientY + $band.Top
             $msgBottom = $clientY + $band.Bottom
             $msgLeft = $clientX + [int][Math]::Round(48 * $scale) + [int][Math]::Round(($client.Right - 48 * $scale) * 0.25)
@@ -858,6 +825,17 @@ function Save-WindowPng([IntPtr] $Hwnd, [string] $FileName, [int] $TestDpi = 100
             }
             if (($MessageTone -eq 'clear' -and $statusPixels -ne 0) -or ($MessageTone -ne 'clear' -and $statusPixels -lt 8)) {
                 throw "Unexpected bottom status pixels ($statusPixels for '$MessageTone') in $FileName"
+            }
+            # R3f-3: Bottom margin below the bottom-anchored transient message must remain clean page background.
+            $marginBottom = $clientY + $band.StripBottom
+            $marginPixels = 0
+            for ($y = $msgBottom; $y -lt $marginBottom; $y++) {
+                for ($x = $msgLeft; $x -lt $msgRight; $x++) {
+                    if (($bitmap.GetPixel($x, $y).ToArgb() -band 0xFFFFFF) -ne $pageRgb) { $marginPixels++ }
+                }
+            }
+            if ($marginPixels -ne 0) {
+                throw "Expected clean bottom margin below transient message ($marginPixels non-background pixels) in $FileName"
             }
         }
         if ($CheckAboutLogo) {
@@ -1316,7 +1294,7 @@ echo json_encode($out);
             @(Select-String -LiteralPath $log -Pattern ' MariaDB: restarting\s*$').Count -ge ($dbRestartsBeforeBtn + 1)
         } 15 25
         # R3f-2: Overview restart must not paint any transient message in the bottom-right strip (during or after restart).
-        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-during.png') -TestDpi 100 -IsDark $false -MessageTone 'clear' -MessagePage 'overview0'
+        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-during.png') -TestDpi 100 -IsDark $false -MessageTone 'clear'
         Wait-Until 'MariaDB restart button to finish graceful stop+start and return to Running' {
             (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ge ($dbStartsBeforeBtn + 1)) -and
             (@(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count -ge ($dbReadyBeforeBtn + 1)) -and
@@ -1324,7 +1302,7 @@ echo json_encode($out);
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Stop', $true) -ne [IntPtr]::Zero)
         } 60
-        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-after.png') -TestDpi 100 -IsDark $false -MessageTone 'clear' -MessagePage 'overview0'
+        Save-WindowPng $hwnd (Join-Path $WorkDirectory 'r3f-overview-restart-after.png') -TestDpi 100 -IsDark $false -MessageTone 'clear'
         $restartInfo = Assert-MariaDbRestartLog $logLinesBeforeDbRestart @(Get-Content -LiteralPath $log) $dbPort2
         if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
             throw 'Apache stopped serving altroot after Restart MariaDB button'
@@ -1418,7 +1396,7 @@ echo json_encode($out);
                         } -Seconds 60 -LogPath $stateLog -WatchPorts @($ap1, $db1) -DiagTag "$tag-error-rail" -DiagOutputDir $OutputDirectory
                         if (@(Get-ServerStartLines $stateLog).Count -ne 0) { throw "A server started despite both blockers [$tag]" }
                         $fErrorRail = Join-Path $OutputDirectory "state-error-rail-$tag.png"
-                        Save-WindowPng $proc.MainWindowHandle $fErrorRail -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorRail -MessageTone 'red' -MessagePage 'overview2'
+                        Save-WindowPng $proc.MainWindowHandle $fErrorRail -TestDpi $dpi -IsDark $isDark -ExtraLogicalHeight 28 -CheckErrorRail -MessageTone 'red'
                         Stop-PortBlocker $script:stateListener2; $script:stateListener2 = $null
                         Invoke-Button $proc.MainWindowHandle $startBtn # Only MariaDB's port is free.
                     }
@@ -1499,7 +1477,7 @@ echo json_encode($out);
                     Invoke-Button $hwnd $overviewNav
                     if ([RealLauncherWindow]::ReadEditText($rootEdit) -ne $savedRoot) { throw "Saved root not restored on navigation [$tag]" }
                     $fRevertedRoot = Join-Path $OutputDirectory "state-reverted-root-$tag.png"
-                    Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber' -MessagePage 'overview1'
+                    Save-WindowPng $hwnd $fRevertedRoot -TestDpi $dpi -IsDark $isDark -MessageTone 'amber'
 
                     # 7. Free port, start Apache, then auto-apply Apache to an occupied port -> red error (never Applied!).
                     Stop-PortBlocker $script:stateListener1; $script:stateListener1 = $null

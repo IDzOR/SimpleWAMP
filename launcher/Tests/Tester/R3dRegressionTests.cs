@@ -489,7 +489,8 @@ namespace SimpleWamp.Tests.Tester
         public void ConstantsIncludeSafetyMargin()
         {
             int maxBottom = Math.Max(UiLayout.ComputeSettingsContentBottom(1.0), UiLayout.ComputeAboutContentBottom(1.0, 5));
-            Assert.True(UiLayout.BaseClientLogicalHeight >= maxBottom + UiLayout.TransientMessageLogicalHeight + 8);
+            Assert.Equal(10, UiLayout.TransientMessageBottomMarginLogical);
+            Assert.True(UiLayout.BaseClientLogicalHeight >= maxBottom + UiLayout.TransientMessageLogicalHeight + UiLayout.TransientMessageBottomMarginLogical + 8);
             Assert.Equal(UiLayout.BaseClientLogicalHeight + UiLayout.NoticeBarLogicalHeight, UiLayout.ComputeRequiredClientLogicalHeight(true));
             Assert.True(UiLayout.RailButtonSizeLogical >= 28);
             Assert.Equal(16, UiLayout.RailIconSizeLogical);
@@ -507,7 +508,7 @@ namespace SimpleWamp.Tests.Tester
                 {
                     int client = UiScale.Pixels(UiLayout.ComputeRequiredClientLogicalHeight(notice), s);
                     int vp = UiLayout.ComputePageViewportHeight(client, s, notice);
-                    Assert.Equal(client, vp + UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, s) + (notice ? UiScale.Pixels(UiLayout.NoticeBarLogicalHeight, s) : 0));
+                    Assert.Equal(client, vp + UiScale.Pixels(UiLayout.TransientMessageLogicalHeight, s) + UiScale.Pixels(UiLayout.TransientMessageBottomMarginLogical, s) + (notice ? UiScale.Pixels(UiLayout.NoticeBarLogicalHeight, s) : 0));
                     foreach (var (name, bottom) in new[] {
                         ("settings", UiLayout.ComputeSettingsContentBottom(s)),
                         ("overview0", UiLayout.ComputeOverviewContentBottom(s, 0)),
@@ -553,7 +554,7 @@ namespace SimpleWamp.Tests.Tester
         {
             string lv = Repo.Read("launcher", "App", "LauncherView.cs");
             Assert.Contains("noticeBar.Bounds = new Rectangle(railW, h - noticeH, contentW, noticeH);", lv);
-            Assert.Contains("UiLayout.ComputeTransientMessageBounds(railW, contentW, h, noticeH, ActivePageContentBottom(), msgH);", lv);
+            Assert.Contains("UiLayout.ComputeTransientMessageBounds(railW, contentW, h, noticeH, msgH, bottomMargin);", lv);
             Assert.Contains("navRail.Bounds = new Rectangle(0, 0, railW, h);", lv);
         }
     }

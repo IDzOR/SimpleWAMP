@@ -20,7 +20,6 @@ namespace SimpleWamp.App.Ui
         internal ServerCard ApacheCard => apacheCard;
         internal ServerCard MariaDbCard => mariaDbCard;
         internal Control LogsButton => tiles[3];
-        internal int ContentBottom => tiles.Length > 0 ? tiles[0].Bottom : 0;
 
         internal OverviewPage(Action<string> dispatch, Action<int> openConflictPort)
         {

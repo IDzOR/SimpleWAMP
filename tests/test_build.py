@@ -322,7 +322,7 @@ class WindowsScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: about logo face luminance check', result.stdout)
 
-    def test_transient_message_band_centers_in_free_strip_and_falls_back_when_tight(self):
+    def test_transient_message_band_anchors_bottom_with_10px_margin_and_clamps_tight(self):
         pwsh = shutil.which('pwsh')
         if pwsh is None:
             self.skipTest('pwsh not available')
@@ -334,22 +334,25 @@ class WindowsScriptTests(unittest.TestCase):
             r"$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-TransientMessageBand' }, $true); "
             r"if ($null -eq $fn) { throw 'Missing Get-TransientMessageBand' }; "
             r". ([scriptblock]::Create($fn.Extent.Text)); "
-            r"$cases = @(@(289,1.0,0,'settings',263,280), @(317,1.0,28,'settings',263,280), "
-            r"  @(289,1.0,0,'overview0',236,253), @(289,1.0,0,'overview1',246,263), @(317,1.0,28,'overview2',256,273), @(289,1.0,0,'about',267,284)); "
+            r"$cases = @(@(289,1.0,0,262,279,289,10), @(317,1.0,28,262,279,289,10), "
+            r"  @(434,1.5,0,393,419,434,15), @(476,1.5,28,393,419,434,15), "
+            r"  @(578,2.0,0,524,558,578,20), @(634,2.0,28,524,558,578,20)); "
             r"foreach ($c in $cases) { "
-            r"  $b = Get-TransientMessageBand $c[0] $c[1] $c[2] $c[3]; "
-            r"  if ($b.Top -ne $c[4] -or $b.Bottom -ne $c[5]) { throw ('Unexpected band for ' + $c[3] + ': ' + $b.Top + '..' + $b.Bottom) }; "
+            r"  $b = Get-TransientMessageBand $c[0] $c[1] $c[2]; "
+            r"  if ($b.Top -ne $c[3] -or $b.Bottom -ne $c[4] -or $b.StripBottom -ne $c[5] -or $b.BottomMarginPx -ne $c[6]) { "
+            r"    throw ('Unexpected bottom band at scale ' + $c[1] + ': ' + $b.Top + '..' + $b.Bottom + ' (margin ' + $b.BottomMarginPx + ')') }; "
             r"}; "
-            r"$tight = Get-TransientMessageBand 265 1.0 0 'settings'; "
-            r"if ($tight.Top -ne 248 -or $tight.Bottom -ne 265) { throw ('Expected bottom fallback 248..265, got ' + $tight.Top + '..' + $tight.Bottom) }; "
-            r"Write-Host 'PASS: transient message centering band check'"
+            r"$tight = Get-TransientMessageBand 20 1.0 0; "
+            r"if ($tight.Top -ne 0 -or $tight.Bottom -ne 10 -or $tight.BottomMarginPx -ne 10) { "
+            r"  throw ('Expected tight clamp 0..10 (margin 10), got ' + $tight.Top + '..' + $tight.Bottom) }; "
+            r"Write-Host 'PASS: transient message bottom-anchored band check'"
         )
         result = subprocess.run(
             [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
             cwd=ROOT, capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('PASS: transient message centering band check', result.stdout)
+        self.assertIn('PASS: transient message bottom-anchored band check', result.stdout)
 
     def test_mariadb_restart_log_check_and_altroot_probe(self):
         ui_script = (ROOT / 'tests/test_windows_ui.ps1').read_text(encoding='utf-8')

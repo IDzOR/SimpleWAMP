@@ -105,6 +105,7 @@ namespace SimpleWamp.Core
         // + 8px fractional-DPI safety margin = 289 so cumulative Math.Round steps never clip at Windows DPIs (96..288).
         public const int BaseClientLogicalHeight = 289;
         public const int TransientMessageLogicalHeight = 17;   // was 20 (-15.0%; fits 11px bold text)
+        public const int TransientMessageBottomMarginLogical = 10; // was 0 before R3e-3; keeps bottom-anchored text off the window edge
         public const int NoticeBarLogicalHeight = 28;
 
         // Returns the required client logical height so showing NoticeBar expands the window
@@ -117,8 +118,9 @@ namespace SimpleWamp.Core
         public static int ComputePageViewportHeight(int clientHeightPx, double scale, bool noticeVisible)
         {
             int messageH = UiScale.Pixels(TransientMessageLogicalHeight, scale);
+            int bottomMargin = UiScale.Pixels(TransientMessageBottomMarginLogical, scale);
             int noticeH = noticeVisible ? UiScale.Pixels(NoticeBarLogicalHeight, scale) : 0;
-            return Math.Max(0, clientHeightPx - messageH - noticeH);
+            return Math.Max(0, clientHeightPx - messageH - bottomMargin - noticeH);
         }
 
         // Exact vertical content bottoms (in scaled px) matching SettingsPage, OverviewPage and AboutPage.
@@ -169,21 +171,18 @@ namespace SimpleWamp.Core
             return footY + btnH;
         }
 
-        // Vertically centers the transient status message inside the free strip between contentBottomPx
-        // and (clientHeightPx - noticeHeightPx). Falls back to bottom-aligned if the strip is shorter than messageHeightPx.
+        // Anchors the transient status message to the bottom of the content area (above any NoticeBar)
+        // with bottomMarginPx below it so the text does not stick to the window edge.
         public static PixelRect ComputeTransientMessageBounds(
-            int railWidthPx, int contentWidthPx, int clientHeightPx, int noticeHeightPx, int contentBottomPx, int messageHeightPx)
+            int railWidthPx, int contentWidthPx, int clientHeightPx, int noticeHeightPx, int messageHeightPx, int bottomMarginPx)
         {
             int safeRail = Math.Max(0, railWidthPx);
             int safeContentW = Math.Max(0, contentWidthPx);
             int safeNotice = Math.Max(0, noticeHeightPx);
             int stripBottom = Math.Max(0, clientHeightPx - safeNotice);
-            int safeMsgH = Math.Max(0, Math.Min(messageHeightPx, stripBottom));
-            int stripTop = Math.Max(0, Math.Min(contentBottomPx, stripBottom));
-            int stripH = stripBottom - stripTop;
-            int y = stripH >= safeMsgH
-                ? stripTop + (stripH - safeMsgH) / 2
-                : Math.Max(0, stripBottom - safeMsgH);
+            int safeMargin = Math.Max(0, Math.Min(bottomMarginPx, stripBottom));
+            int safeMsgH = Math.Max(0, Math.Min(messageHeightPx, stripBottom - safeMargin));
+            int y = Math.Max(0, stripBottom - safeMargin - safeMsgH);
             return new PixelRect(safeRail, y, safeContentW, safeMsgH);
         }
 
