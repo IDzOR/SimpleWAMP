@@ -489,6 +489,9 @@ function Get-HttpText([string] $Url) {
     $req.ReadWriteTimeout = 8000
     $resp = $req.GetResponse()
     try {
+        if ([int] $resp.StatusCode -ne 200) {
+            throw "Expected HTTP 200 from $Url, got $([int] $resp.StatusCode)"
+        }
         $reader = [IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
         try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $resp.Dispose() }
@@ -895,6 +898,59 @@ function Get-ServerStartLines([string] $LauncherLog) {
         ForEach-Object { $_.Line })
 }
 
+function Assert-MariaDbRestartLog([string[]] $LinesBefore, [string[]] $LinesAfter, [int] $ExpectedDbPort) {
+    if ($LinesAfter.Count -le $LinesBefore.Count) {
+        throw 'Launcher log did not record any new lines during MariaDB restart'
+    }
+    $apacheBefore = @($LinesBefore | Where-Object { $_ -match ' Apache: started PID (\d+), port \d+' })
+    $apacheAfter = @($LinesAfter | Where-Object { $_ -match ' Apache: started PID (\d+), port \d+' })
+    if ($apacheBefore.Count -eq 0 -or $apacheAfter.Count -eq 0) {
+        throw 'Launcher log is missing Apache start PID lines'
+    }
+    $apachePidBefore = [regex]::Match($apacheBefore[-1], ' Apache: started PID (\d+),').Groups[1].Value
+    $apachePidAfter = [regex]::Match($apacheAfter[-1], ' Apache: started PID (\d+),').Groups[1].Value
+    if ($apachePidBefore -ne $apachePidAfter) {
+        throw "Restart MariaDB changed Apache PID ($apachePidBefore -> $apachePidAfter)"
+    }
+    $delta = @($LinesAfter[$LinesBefore.Count..($LinesAfter.Count - 1)])
+    $apacheDelta = @($delta | Where-Object { $_ -match ' Apache:' })
+    if ($apacheDelta.Count -gt 0) {
+        throw "Restart MariaDB unexpectedly touched Apache: $($apacheDelta -join ' | ')"
+    }
+    $dbBefore = @($LinesBefore | Where-Object { $_ -match ' MariaDB: started PID (\d+), port \d+' })
+    if ($dbBefore.Count -eq 0) {
+        throw 'Launcher log is missing initial MariaDB start PID line'
+    }
+    $dbDeltaStarts = @($delta | Where-Object { $_ -match ' MariaDB: started PID (\d+), port (\d+)' })
+    if ($dbDeltaStarts.Count -ne 1) {
+        throw "Expected exactly 1 new MariaDB start during restart, got $($dbDeltaStarts.Count)"
+    }
+    $dbPidBefore = [regex]::Match($dbBefore[-1], ' MariaDB: started PID (\d+),').Groups[1].Value
+    $dbStartMatch = [regex]::Match($dbDeltaStarts[0], ' MariaDB: started PID (\d+), port (\d+)')
+    $dbPidAfter = $dbStartMatch.Groups[1].Value
+    $dbPortAfter = [int] $dbStartMatch.Groups[2].Value
+    if ($dbPortAfter -ne $ExpectedDbPort) {
+        throw "MariaDB restarted on port $dbPortAfter instead of $ExpectedDbPort"
+    }
+    if ($dbPidAfter -eq $dbPidBefore) {
+        throw "MariaDB PID did not change across restart (stayed $dbPidBefore)"
+    }
+    if (@($delta | Where-Object { $_ -match ' MariaDB: restarting\s*$' }).Count -lt 1) {
+        throw 'Launcher log did not record MariaDB: restarting'
+    }
+    if (@($delta | Where-Object { $_ -match ' MariaDB: stopped gracefully\s*$' }).Count -lt 1) {
+        throw 'MariaDB did not log a graceful stop during restart'
+    }
+    if (@($delta | Where-Object { $_ -like "*MariaDB: ready on 127.0.0.1:$ExpectedDbPort*" }).Count -lt 1) {
+        throw "MariaDB did not log ready on 127.0.0.1:$ExpectedDbPort after restart"
+    }
+    return @{
+        ApachePid = $apachePidAfter
+        OldMariaDbPid = $dbPidBefore
+        NewMariaDbPid = $dbPidAfter
+    }
+}
+
 $existing = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registryPath)
 $hadPersonalizeKey = $null -ne $existing
 if ($existing) { $existing.Dispose() }
@@ -1088,8 +1144,7 @@ try {
     if (Test-Path -LiteralPath $ini) { throw 'Expected a fresh package with no simplewamp.ini' }
     [IO.File]::WriteAllText((Join-Path $folder 'settings/usbwebserver.ini'),
         "[apache]`nport=$apachePort1`n[mysql]`nport=$dbPort1`n[algemeen]`nlang=English`n")
-    $dbProbe = Join-Path $folder 'root/r3b-db-default.php'
-    [IO.File]::WriteAllText($dbProbe, @'
+    $dbProbeCode = @'
 <?php
 header('Content-Type: application/json');
 $out = ['default_port' => (string)ini_get('mysqli.default_port'), 'version' => null, 'error' => null];
@@ -1100,10 +1155,12 @@ try {
     $db->close();
 } catch (Throwable $e) { $out['error'] = $e->getMessage(); }
 echo json_encode($out);
-'@)
+'@
+    [IO.File]::WriteAllText((Join-Path $folder 'root/r3b-db-default.php'), $dbProbeCode)
     $altRoot = Join-Path $folder 'altroot'
     [void](New-Item -ItemType Directory -Force -Path $altRoot)
     [IO.File]::WriteAllText((Join-Path $altRoot 'r3b-root.txt'), 'R3B-ALT-ROOT-OK')
+    [IO.File]::WriteAllText((Join-Path $altRoot 'r3b-db-default.php'), $dbProbeCode)
 
     $exitId = [Guid]::NewGuid().ToString('N')
     $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
@@ -1246,27 +1303,30 @@ echo json_encode($out);
         Save-WindowPng $hwnd $afterFile -TestDpi 100 -IsDark $false -CheckOverviewCards
 
         # R3e-2: MariaDB restart button performs graceful stop+start without restarting Apache.
-        $apacheEventsBeforeDbRestart = @(Get-ServerStartLines $log | Where-Object { $_ -match ' Apache:' }).Count
-        $dbStartsBeforeBtn = @(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count
-        $dbReadyBeforeBtn = @(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count
+        $logLinesBeforeDbRestart = @(Get-Content -LiteralPath $log)
+        $dbStartsBeforeBtn = @($logLinesBeforeDbRestart | Where-Object { $_ -match ' MariaDB: started PID ' }).Count
+        $dbReadyBeforeBtn = @($logLinesBeforeDbRestart | Where-Object { $_ -like "*MariaDB: ready on 127.0.0.1:$dbPort2*" }).Count
         Wait-Until 'both restart buttons enabled on Overview' {
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart Apache', $true) -ne [IntPtr]::Zero) -and
             ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero)
         } 15
         Invoke-Button $hwnd 'Restart MariaDB'
-        Wait-Until 'MariaDB restart button to finish graceful stop+start' {
+        Wait-Until 'MariaDB restart button to finish graceful stop+start and return to Running' {
             (@(Select-String -LiteralPath $log -Pattern ' MariaDB: started PID ').Count -ge ($dbStartsBeforeBtn + 1)) -and
             (@(Select-String -LiteralPath $log -SimpleMatch "MariaDB: ready on 127.0.0.1:$dbPort2").Count -ge ($dbReadyBeforeBtn + 1)) -and
-            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero)
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart Apache', $true) -ne [IntPtr]::Zero) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Restart MariaDB', $true) -ne [IntPtr]::Zero) -and
+            ([RealLauncherWindow]::FindVisibleButton($hwnd, 'Stop', $true) -ne [IntPtr]::Zero)
         } 60
-        if (@(Get-ServerStartLines $log | Where-Object { $_ -match ' Apache:' }).Count -ne $apacheEventsBeforeDbRestart) {
-            throw 'Restart MariaDB button unexpectedly restarted Apache'
+        $restartInfo = Assert-MariaDbRestartLog $logLinesBeforeDbRestart @(Get-Content -LiteralPath $log) $dbPort2
+        if ((Get-HttpText "http://127.0.0.1:$apachePort2/r3b-root.txt").Trim() -ne 'R3B-ALT-ROOT-OK') {
+            throw 'Apache stopped serving altroot after Restart MariaDB button'
         }
         $probeAfterDbRestart = Get-HttpText "http://127.0.0.1:$apachePort2/r3b-db-default.php" | ConvertFrom-Json
-        if ($probeAfterDbRestart.error -or !$probeAfterDbRestart.version) {
-            throw "MariaDB did not answer mysqli after Restart MariaDB button: $($probeAfterDbRestart.error)"
+        if ($probeAfterDbRestart.error -or ($probeAfterDbRestart.default_port -ne [string] $dbPort2) -or ($probeAfterDbRestart.version -notmatch 'MariaDB')) {
+            throw "MariaDB did not answer mysqli after Restart MariaDB button: default_port=$($probeAfterDbRestart.default_port), version=$($probeAfterDbRestart.version), error=$($probeAfterDbRestart.error)"
         }
-        Write-Host 'PASS R3e-2: Restart MariaDB button restarted MariaDB cleanly without touching Apache'
+        Write-Host "PASS R3e-2: Restart MariaDB button restarted MariaDB cleanly (PID $($restartInfo.OldMariaDbPid) -> $($restartInfo.NewMariaDbPid)) without touching Apache (PID $($restartInfo.ApachePid))"
 
         # Runtime System theme change via ImmersiveColorSet.
         $registry.SetValue($preferenceName, 0, [Microsoft.Win32.RegistryValueKind]::DWord)

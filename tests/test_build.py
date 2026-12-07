@@ -351,6 +351,64 @@ class WindowsScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: transient message centering band check', result.stdout)
 
+    def test_mariadb_restart_log_check_and_altroot_probe(self):
+        ui_script = (ROOT / 'tests/test_windows_ui.ps1').read_text(encoding='utf-8')
+        self.assertTrue(ui_script.isascii(), 'tests/test_windows_ui.ps1 must stay pure ASCII')
+        self.assertIn("Join-Path $folder 'root/r3b-db-default.php'", ui_script)
+        self.assertIn("Join-Path $altRoot 'r3b-db-default.php'", ui_script)
+        pwsh = shutil.which('pwsh')
+        if pwsh is None:
+            self.skipTest('pwsh not available')
+        ps_driver = (
+            r"$ErrorActionPreference = 'Stop'; "
+            r"$tokens = $errors = $null; "
+            r"$ast = [System.Management.Automation.Language.Parser]::ParseFile('./tests/test_windows_ui.ps1', [ref]$tokens, [ref]$errors); "
+            r"if ($errors) { throw ($errors | Out-String) }; "
+            r"$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-MariaDbRestartLog' }, $true); "
+            r"if ($null -eq $fn) { throw 'Missing Assert-MariaDbRestartLog' }; "
+            r". ([scriptblock]::Create($fn.Extent.Text)); "
+            r"function Assert-Throws([scriptblock]$Body, [string]$Pattern) { "
+            r"  $threw = $false; "
+            r"  try { & $Body } catch { $threw = $true; if ($_.Exception.Message -notmatch $Pattern) { throw ('Unexpected error: ' + $_.Exception.Message) } }; "
+            r"  if (!$threw) { throw ('Expected failure matching: ' + $Pattern) }; "
+            r"}; "
+            r"$before = @("
+            r"  '2026-12-07 11:58:35 +00:00 Apache: started PID 3316, port 64323',"
+            r"  '2026-12-07 11:58:35 +00:00 MariaDB: started PID 1248, port 64324',"
+            r"  '2026-12-07 11:58:37 +00:00 MariaDB: stopped gracefully',"
+            r"  '2026-12-07 11:58:37 +00:00 MariaDB: started PID 4500, port 64326',"
+            r"  '2026-12-07 11:58:37 +00:00 MariaDB: ready on 127.0.0.1:64326',"
+            r"  '2026-12-07 11:58:48 +00:00 Apache: started PID 7596, port 64325',"
+            r"  '2026-12-07 11:58:48 +00:00 Apache: ready on 127.0.0.1:64325'"
+            r"); "
+            r"$goodDelta = @("
+            r"  '2026-12-07 11:58:48 +00:00 MariaDB: restarting',"
+            r"  '2026-12-07 11:58:48 +00:00 MariaDB: stopped gracefully',"
+            r"  '2026-12-07 11:58:49 +00:00 MariaDB: started PID 2556, port 64326',"
+            r"  '2026-12-07 11:58:49 +00:00 MariaDB: ready on 127.0.0.1:64326'"
+            r"); "
+            r"$info = Assert-MariaDbRestartLog $before ($before + $goodDelta) 64326; "
+            r"if ($info.ApachePid -ne '7596' -or $info.OldMariaDbPid -ne '4500' -or $info.NewMariaDbPid -ne '2556') { throw 'Unexpected PID summary' }; "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before $before 64326 } 'did not record any new lines'; "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $goodDelta + @('2026-12-07 11:58:49 +00:00 Apache: signaled ap7596_restart')) 64326 } 'unexpectedly touched Apache'; "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $goodDelta + @('2026-12-07 11:58:49 +00:00 Apache: started PID 9999, port 64325')) 64326 } 'changed Apache PID'; "
+            r"$samePid = @($goodDelta[0], $goodDelta[1], '2026-12-07 11:58:49 +00:00 MariaDB: started PID 4500, port 64326', $goodDelta[3]); "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $samePid) 64326 } 'PID did not change'; "
+            r"$noGraceful = @($goodDelta[0], $goodDelta[2], $goodDelta[3]); "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $noGraceful) 64326 } 'graceful stop'; "
+            r"$noReady = @($goodDelta[0], $goodDelta[1], $goodDelta[2]); "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $noReady) 64326 } 'did not log ready'; "
+            r"$wrongPort = @($goodDelta[0], $goodDelta[1], '2026-12-07 11:58:49 +00:00 MariaDB: started PID 2556, port 64324', $goodDelta[3]); "
+            r"Assert-Throws { Assert-MariaDbRestartLog $before ($before + $wrongPort) 64326 } 'instead of 64326'; "
+            r"Write-Host 'PASS: MariaDB restart log check'"
+        )
+        result = subprocess.run(
+            [pwsh, '-NoProfile', '-NonInteractive', '-Command', ps_driver],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS: MariaDB restart log check', result.stdout)
+
 
 class WindowsRootHardeningTests(unittest.TestCase):
     def run_hardening(self, invalid_label=None, invalid_result=None):
