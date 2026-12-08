@@ -663,8 +663,10 @@ def stage_new_launcher(exe, out, sources):
     copy(exe + '.config', os.path.join(out, 'SimpleWAMP.exe.config'))
     shutil.copytree(os.path.join(REPO, 'launcher/lang'), os.path.join(out, 'lang'))
     os.makedirs(os.path.join(out, 'settings'))
-    for name in ('LICENSE', 'THIRD-PARTY.md', 'README.md'):
+    for name in ('LICENSE', 'THIRD-PARTY.md'):
         copy(os.path.join(REPO, name), os.path.join(out, name))
+    for name in ('GUIDE.md', 'GUIDE.cs.md'):
+        copy(os.path.join(REPO, 'docs', name), os.path.join(out, name))
     root = os.path.join(out, 'root')
     os.makedirs(root)
     with open(os.path.join(NEW_TEMPLATES, 'root/index.php'), encoding='utf-8') as f:

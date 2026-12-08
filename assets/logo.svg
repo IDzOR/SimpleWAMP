@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="frame" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#48DBFA"/>
+      <stop offset="50%" stop-color="#627FF3"/>
+      <stop offset="100%" stop-color="#AF6AF3"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#193B5B"/>
+      <stop offset="50%" stop-color="#17223C"/>
+      <stop offset="100%" stop-color="#35234F"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#40BADD"/>
+      <stop offset="50%" stop-color="#5670D1"/>
+      <stop offset="100%" stop-color="#9655DB"/>
+    </linearGradient>
+  </defs>
+
+  <path fill="url(#frame)" d="M 55 23 H 201 C 215 23 233 33 233 44 V 75 C 233 88 223 93 209 93 H 47 C 33 93 23 88 23 75 V 44 C 23 33 41 23 55 23 Z"/>
+  <path fill="url(#top)" d="M 55 26 H 201 C 212 26 224 32 228 38 Q 222 36 212 36 H 44 Q 34 36 28 38 C 32 32 44 26 55 26 Z"/>
+  <path fill="url(#face)" d="M 44 39 H 212 Q 230 39 230 49 V 74 Q 230 90 209 90 H 47 Q 26 90 26 74 V 49 Q 26 39 44 39 Z"/>
+  <circle cx="53" cy="65" r="5.5" fill="#75E1FA"/>
+  <circle cx="73" cy="65" r="5.5" fill="#6DCEF4"/>
+  <circle cx="93" cy="65" r="5.5" fill="#77BDF2"/>
+
+  <path fill="url(#frame)" d="M 38 102 Q 45 104 54 104 H 202 Q 211 104 218 102 C 226 102 233 109 233 116 V 144 C 233 157 223 162 209 162 H 47 C 33 162 23 157 23 144 V 116 C 23 109 30 102 38 102 Z"/>
+  <path fill="url(#face)" d="M 43 109 H 213 Q 230 109 230 119 V 143 Q 230 159 209 159 H 47 Q 26 159 26 143 V 119 Q 26 109 43 109 Z"/>
+  <circle cx="53" cy="133" r="5.5" fill="#75E1FA"/>
+  <circle cx="73" cy="133" r="5.5" fill="#6DCEF4"/>
+  <circle cx="93" cy="133" r="5.5" fill="#77BDF2"/>
+
+  <path fill="url(#frame)" d="M 38 171 Q 45 173 54 173 H 202 Q 211 173 218 171 C 226 171 233 178 233 185 V 213 C 233 226 223 231 209 231 H 47 C 33 231 23 226 23 213 V 185 C 23 178 30 171 38 171 Z"/>
+  <path fill="url(#face)" d="M 43 178 H 213 Q 230 178 230 188 V 212 Q 230 228 209 228 H 47 Q 26 228 26 212 V 188 Q 26 178 43 178 Z"/>
+  <circle cx="53" cy="202" r="5.5" fill="#75E1FA"/>
+  <circle cx="73" cy="202" r="5.5" fill="#6DCEF4"/>
+  <circle cx="93" cy="202" r="5.5" fill="#77BDF2"/>
+</svg>

@@ -97,14 +97,14 @@ jobs:
           name: ui-real
           path: ci-output/ui-real/*.png
           if-no-files-found: warn
-      - name: Upload AC-9 result and rendered README
+      - name: Upload AC-9 result and rendered GUIDE
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ac9-path-result
           path: |
             ci-output/scenarios/AC-9.txt
-            ci-output/scenarios/README.md
+            ci-output/scenarios/GUIDE.md
           if-no-files-found: warn
       - name: Upload package and logs
         if: always()

@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $PackageZip,
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $WorkDirectory,
-    [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../README.md'),
+    [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../docs/GUIDE.md'),
     [Parameter(Mandatory, ParameterSetName = 'Screenshots')] [string] $ScreenshotDirectory
 )
 
@@ -199,10 +199,10 @@ function Invoke-SelfTest([string] $Folder, [string] $Run, $RootPassword = $null,
 
 function Write-AC9Result([string] $Outcome) {
     $resultPath = Join-Path $WorkDirectory 'AC-9.txt'
-    $document = Join-Path $WorkDirectory 'README.md'
+    $document = Join-Path $WorkDirectory 'GUIDE.md'
     $marker = '<!-- AC9_RESULT -->'
     $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Readme).Path)
-    if (!$source.Contains($marker)) { throw 'README.md lacks the AC-9 result placeholder' }
+    if (!$source.Contains($marker)) { throw 'GUIDE.md lacks the AC-9 result placeholder' }
     $summary = "AC-9 (Windows): $Outcome"
     [IO.File]::WriteAllText($resultPath, "$summary`n")
     [IO.File]::WriteAllText($document, ($source -replace '(?m)^<!-- AC9_RESULT -->.*$', $summary))
