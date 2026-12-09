@@ -2,7 +2,7 @@
 
 [English](GUIDE.md) · **Čeština**
 
-Přenosné vývojové prostředí pro Windows 10 (1903+) a Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin a vlastní spouštěč WinForms pro .NET Framework 4.8. Nový balík se neinstaluje.
+Přenosné lokální WAMP prostředí pro Windows 10 (1903+) a Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin a vlastní spouštěč WinForms pro .NET Framework 4.8. Nový balík se neinstaluje.
 
 ## Spuštění na Windows
 

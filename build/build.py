@@ -803,8 +803,7 @@ def main():
     info += ['', f'VC++ runtime (app-local): {".".join(map(str, vc_ver))}',
              f'PHP extensions: {", ".join(PHP_EXTENSIONS)}',
              f'DB check at build time: {dbcheck}', '',
-             open(os.path.join(NEW_TEMPLATES if new_launcher else os.path.join(HERE, 'templates'),
-                               'README-package.txt'), encoding='utf-8').read()]
+             open(os.path.join(NEW_TEMPLATES, 'README-package.txt'), encoding='utf-8').read()]
     with open(os.path.join(out, 'BUILD-INFO.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
         f.write('\n'.join(info))
 

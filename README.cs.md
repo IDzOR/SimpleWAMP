@@ -2,7 +2,7 @@
 
 <h1 align="center">SimpleWAMP</h1>
 <p align="center">
-  Rychlé, ultralehké a skutečně přenosné lokální WAMP prostředí pro Windows<br>
+  Rychlé, ultralehké a skutečně přenosné lokální WAMP prostředí pro Windows 10 (1903+) a Windows 11 (x64)<br>
   <sub>Apache 2.4 · PHP 8.4 · MariaDB 11.4 · phpMyAdmin 5.2 · GPL-3.0 · bez instalace, bez reklam, bez telemetrie</sub>
 </p>
 
@@ -39,12 +39,14 @@ SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdm
 |---|---|---|
 | **Spouštěč SimpleWAMP** | .NET Framework 4.8 (x64) | Nativní WinForms GUI, ~360 KB, GPL-3.0 |
 | **Apache HTTP Server** | 2.4.x (VS18 x64) | Build Apache Lounge Win64, `mod_rewrite`, `headers`, `expires`, `deflate` |
-| **PHP** | 8.4.x Thread Safe (x64) | 17 běžných rozšíření zapnuto (`mysqli`, `pdo_mysql`, `gd`, `curl`, `mbstring`, `openssl`, `zip`, `sodium`, …) |
+| **PHP** | 8.4.x Thread Safe (x64) | 17 zapnutých rozšíření: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
 | **MariaDB** | 11.4.x (x64) | Předinicializovaný `utf8mb4` datadir, pouze loopback |
 | **phpMyAdmin** | 5.2.x | Připravený na `/phpmyadmin/` |
 | **VC++ Runtime** | Přibalené DLL | Přímo vedle binárek — není nutné instalovat Redistributable |
 
 ## Rychlý start
+
+**Požadavky:** Windows 10 (verze 1903 nebo novější) nebo Windows 11, 64bit (x64). Není nutné nic doinstalovávat (.NET Framework 4.8 je součástí Windows; knihovny Visual C++ runtime jsou přibalené).
 
 1. Stáhněte ZIP balík a rozbalte jej do libovolné zapisovatelné složky.
 2. Spusťte `SimpleWAMP.exe`.

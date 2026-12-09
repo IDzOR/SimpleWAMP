@@ -2,7 +2,7 @@
 
 **English** · [Čeština](GUIDE.cs.md)
 
-Portable local development environment for Windows 10 (1903+) and Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin, and a native WinForms launcher on .NET Framework 4.8. No installation required.
+Portable local WAMP environment for Windows 10 (1903+) and Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin, and a native WinForms launcher on .NET Framework 4.8. No installation required.
 
 ## Running on Windows
 

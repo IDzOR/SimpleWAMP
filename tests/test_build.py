@@ -25,7 +25,6 @@ class BuildModeTests(unittest.TestCase):
         templates = ROOT / 'build/templates'
         self.assertIn('root / simplew', (templates / 'config.inc.php').read_text(encoding='utf-8'))
         self.assertIn("['auth_type'] = 'cookie'", (templates / 'config.inc.php').read_text(encoding='utf-8'))
-        self.assertIn('heslo simplew', (templates / 'README-package.txt').read_text(encoding='utf-8'))
         self.assertIn('initial password: simplew', (templates / 'new/README-package.txt').read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('php'), 'requires PHP CLI')

@@ -267,7 +267,7 @@ namespace SimpleWamp.Tests.Tester
             Assert.Contains("simplew", Repo.Read("README.md")); Assert.Contains("simplew", Repo.Read("README.cs.md"));
             Assert.Contains("simplew", Repo.Read("docs", "GUIDE.md")); Assert.Contains("simplew", Repo.Read("docs", "GUIDE.cs.md"));
             Assert.Contains("simplew", Repo.Read("build", "templates", "config.inc.php"));
-            Assert.Contains("simplew", Repo.Read("build", "templates", "README-package.txt")); Assert.Contains("simplew", Repo.Read("build", "templates", "new", "README-package.txt"));
+            Assert.Contains("simplew", Repo.Read("build", "templates", "new", "README-package.txt"));
         }
 
     }

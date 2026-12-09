@@ -1,4 +1,4 @@
-SimpleWAMP – local development on Windows 10/11 x64
+SimpleWAMP – portable local WAMP environment for Windows 10 (1903+) and Windows 11 x64
 
 1. Extract the complete package into a writable folder and run SimpleWAMP.exe.
 2. Open http://localhost:8080/ or http://localhost:8080/phpmyadmin/.

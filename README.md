@@ -2,7 +2,7 @@
 
 <h1 align="center">SimpleWAMP</h1>
 <p align="center">
-  Fast, ultra-lightweight, truly portable local WAMP environment for Windows<br>
+  Fast, ultra-lightweight, truly portable local WAMP environment for Windows 10 (1903+) &amp; Windows 11 (x64)<br>
   <sub>Apache 2.4 · PHP 8.4 · MariaDB 11.4 · phpMyAdmin 5.2 · GPL-3.0 · no installer, no ads, no telemetry</sub>
 </p>
 
@@ -39,12 +39,14 @@ SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack
 |---|---|---|
 | **SimpleWAMP Launcher** | .NET Framework 4.8 (x64) | Native WinForms GUI, ~360 KB, GPL-3.0 |
 | **Apache HTTP Server** | 2.4.x (VS18 x64) | Apache Lounge Win64 build, `mod_rewrite`, `headers`, `expires`, `deflate` |
-| **PHP** | 8.4.x Thread Safe (x64) | 17 common extensions pre-enabled (`mysqli`, `pdo_mysql`, `gd`, `curl`, `mbstring`, `openssl`, `zip`, `sodium`, …) |
+| **PHP** | 8.4.x Thread Safe (x64) | 17 extensions pre-enabled: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
 | **MariaDB** | 11.4.x (x64) | Pre-initialized `utf8mb4` datadir, loopback-only |
 | **phpMyAdmin** | 5.2.x | Ready at `/phpmyadmin/` |
 | **VC++ Runtime** | App-local DLLs | Bundled next to binaries — no separate redistributable needed |
 
 ## Quick start
+
+**Requirements:** Windows 10 (version 1903 or newer) or Windows 11, 64-bit (x64). No extra runtime installation needed (.NET Framework 4.8 is built into Windows; Visual C++ runtime DLLs are bundled).
 
 1. Download the package ZIP and extract it to any writable folder.
 2. Run `SimpleWAMP.exe`.
