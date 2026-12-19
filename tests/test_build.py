@@ -387,6 +387,29 @@ def workflow_step_command(workflow, name):
     return textwrap.dedent(workflow_step_source(workflow, name).split('        run: |\n', 1)[1])
 
 
+RELEASE_BUILD_INFO = ('Build commit: 012ab34\r\nVersion: 2.3.0\r\n\r\n'
+                      'php            8.9.17     php-windows.zip\r\n'
+                      'mariadb        11.8.15    mariadb-windows.zip\r\n'
+                      'apache         2.4.99     httpd-windows.zip\r\n'
+                      'pma            5.2.12     phpMyAdmin.zip\r\n'
+                      'cacert         curl.se    cacert.pem\r\n'
+                      'vcredist       latest     vc_redist.x64.exe\r\n'
+                      'VC++ runtime (app-local): 14.55.1.0\r\n')
+RELEASE_COMPONENT_TABLE = ('### Included components\n\n'
+                           '| Component | Version |\n'
+                           '|---|---|\n'
+                           '| Apache HTTP Server | 2.4.99 |\n'
+                           '| PHP | 8.9.17 |\n'
+                           '| MariaDB | 11.8.15 |\n'
+                           '| phpMyAdmin | 5.2.12 |\n')
+
+
+def write_release_fixture(archive, build_info):
+    with zipfile.ZipFile(archive, 'w') as package:
+        if build_info is not None:
+            package.writestr(f'{archive.stem}/app/docs/BUILD-INFO.txt', build_info)
+
+
 class ReleaseNotesTests(unittest.TestCase):
     CHANGELOG = ('# Changelog\n\n## [Unreleased]\n- Future\n\n'
                  '## [2.4.0]\n\nFirst\n\n'
@@ -421,6 +444,44 @@ class ReleaseNotesTests(unittest.TestCase):
                     result = subprocess.run([sys.executable, str(ROOT / 'build/release_notes.py'),
                                              '--version', version, '--changelog', str(changelog), '--out', str(out)],
                                             capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse(out.exists())
+
+    def test_cli_renders_exact_component_table_only_when_given_the_package(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = pathlib.Path(work)
+            archive = folder / 'SimpleWAMP-2.3.0.zip'
+            write_release_fixture(archive, RELEASE_BUILD_INFO)
+            changelog, out = folder / 'changelog.md', folder / 'notes.md'
+            changelog.write_text(self.CHANGELOG, encoding='utf-8')
+            command = [sys.executable, str(ROOT / 'build/release_notes.py'), '--version', '2.3.0',
+                       '--changelog', str(changelog), '--out', str(out)]
+            original = b'### Fixed\n\n- Middle\n'
+            for args, expected in (([], original),
+                                   (['--package-zip', str(archive)], original + b'\n' + RELEASE_COMPONENT_TABLE.encode())):
+                with self.subTest(args=args):
+                    result = subprocess.run(command + args, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(out.read_bytes(), expected)
+
+    def test_cli_rejects_missing_component_metadata_with_one_line_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = pathlib.Path(work)
+            archive = folder / 'SimpleWAMP-2.3.0.zip'
+            changelog, out = folder / 'changelog.md', folder / 'notes.md'
+            changelog.write_text(self.CHANGELOG, encoding='utf-8')
+            command = [sys.executable, str(ROOT / 'build/release_notes.py'), '--version', '2.3.0',
+                       '--changelog', str(changelog), '--out', str(out), '--package-zip', str(archive)]
+            for contents, error in ((None, 'BUILD-INFO.txt'),
+                                    (RELEASE_BUILD_INFO.replace('pma            5.2.12     phpMyAdmin.zip\r\n', ''), 'phpMyAdmin'),
+                                    (RELEASE_BUILD_INFO.replace('8.9.17', '      '), 'PHP'),
+                                    (RELEASE_BUILD_INFO + 'apache         2.4.98     duplicate.zip\r\n', 'Apache HTTP Server')):
+                with self.subTest(error=error):
+                    write_release_fixture(archive, contents)
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, '')
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
@@ -466,6 +527,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertRegex(draft[1], r'(?m)^    permissions:\n      contents: write$')
         self.assertIn('      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n', draft[1])
         self.assertIn('          VERSION: ${{ needs.package.outputs.version }}\n', draft[1])
+        self.assertIn('          ZIP_NAME: ${{ needs.package.outputs.zip }}\n', draft[1])
+        upload = workflow_step_source(release, 'Upload validated release assets')
+        self.assertIn('            dist/${{ steps.identity.outputs.zip }}\n', upload)
+        artifact = re.search(r'(?m)^          name: (\S+)$', upload)
+        assert artifact is not None, 'Release asset upload must name the artifact'
+        self.assertIn(f'      - uses: actions/download-artifact@v4\n        with:\n          name: {artifact[1]}\n', draft[1])
         for workflow, expected in ((release, ['read', 'write']), (windows, ['read'])):
             self.assertRegex(workflow, r'(?m)^permissions:\n  contents: read$')
             self.assertEqual(re.findall(r"(?m)^ +contents: *['\"]?(\w+)", workflow), expected)
@@ -529,17 +596,20 @@ gh() {
             for script in (ROOT / 'build').glob('*.py'):
                 shutil.copyfile(script, scripts / script.name)
             (folder / 'CHANGELOG.md').write_text(ReleaseNotesTests.CHANGELOG, encoding='utf-8')
-            payload = b'release ZIP fixture'
-            digest = hashlib.sha256(payload).hexdigest()
             zip_name = 'SimpleWAMP-2.3.0.zip'
             check_name = zip_name + '.sha256'
-            (folder / check_name).write_bytes(f'{digest}  {zip_name}\n'.encode('ascii'))
-            env = {**os.environ, 'GITHUB_REF_NAME': 'v2.3.0', 'GITHUB_REPOSITORY': 'example/project',
-                   'CHECKSUM_NAME': check_name, 'ZIP_NAME': zip_name, 'VERSION': '2.3.0', 'ZIP_HASH': digest,
-                   'TEST_PYTHON': sys.executable, 'LC_ALL': 'C'}
-            for status, valid in (('0', True), ('1', False), ('1', True)):
-                with self.subTest(view_status=status, checksum_valid=valid):
-                    (folder / zip_name).write_bytes(payload if valid else b'corrupt')
+            archive = folder / zip_name
+            for status, valid, contents in (('0', True, RELEASE_BUILD_INFO), ('1', False, RELEASE_BUILD_INFO),
+                                            ('1', True, None), ('1', True, RELEASE_BUILD_INFO)):
+                with self.subTest(view_status=status, checksum_valid=valid, has_metadata=contents is not None):
+                    write_release_fixture(archive, contents)
+                    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                    (folder / check_name).write_bytes(f'{digest}  {zip_name}\n'.encode('ascii'))
+                    if not valid:
+                        archive.write_bytes(b'corrupt')
+                    env = {**os.environ, 'GITHUB_REF_NAME': 'v2.3.0', 'GITHUB_REPOSITORY': 'example/project',
+                           'CHECKSUM_NAME': check_name, 'ZIP_NAME': zip_name, 'VERSION': '2.3.0', 'ZIP_HASH': digest,
+                           'TEST_PYTHON': sys.executable, 'LC_ALL': 'C'}
                     result = subprocess.run([bash, '-e', '-c', stub + command], cwd=work, capture_output=True,
                                             text=True, timeout=30, env={**env, 'VIEW_STATUS': status})
                     if status == '0':
@@ -548,11 +618,17 @@ gh() {
                         self.assertNotIn('create ', result.stdout)
                     elif not valid:
                         self.assertNotEqual(result.returncode, 0)
+                        self.assertNotIn('release notes helper', result.stdout)
+                        self.assertNotIn('create ', result.stdout)
+                    elif contents is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('BUILD-INFO.txt', result.stderr)
                         self.assertNotIn('create ', result.stdout)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(result.stdout, f'{zip_name}: OK\nrelease notes helper\ncreate v2.3.0\n'
-                                                        f'### Fixed\n\n- Middle\n\nSHA-256 ({zip_name}): {digest}\n')
+                                                        f'### Fixed\n\n- Middle\n\n{RELEASE_COMPONENT_TABLE}'
+                                                        f'\nSHA-256 ({zip_name}): {digest}\n')
 
 
 class WindowsScriptTests(unittest.TestCase):

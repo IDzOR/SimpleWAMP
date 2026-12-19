@@ -95,7 +95,8 @@ jobs:
             exit 1
           fi
           sha256sum --check "$CHECKSUM_NAME"
-          python3 build/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --out release-notes.md
+          python3 build/release_notes.py --version "$VERSION" --changelog CHANGELOG.md \
+            --package-zip "$ZIP_NAME" --out release-notes.md
           printf '\nSHA-256 (%s): %s\n' "$ZIP_NAME" "$ZIP_HASH" >> release-notes.md
           gh release create "$TAG" "$ZIP_NAME" "$CHECKSUM_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
