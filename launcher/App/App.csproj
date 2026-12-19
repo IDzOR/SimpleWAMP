@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Artwork/app.ico</ApplicationIcon>
+    <SimpleWampVersion>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../VERSION').Trim())</SimpleWampVersion>
+    <Version>$(SimpleWampVersion)</Version>
+    <SimpleWampNumericVersion>$(SimpleWampVersion.Split('-')[0])</SimpleWampNumericVersion>
+    <AssemblyVersion>$(SimpleWampNumericVersion).0</AssemblyVersion>
+    <!-- Roslyn preserves the full FileVersion string but emits a numeric fixed version. -->
+    <NoWarn Condition="'$(SimpleWampVersion)' != '$(SimpleWampNumericVersion)'">$(NoWarn);CS7035</NoWarn>
+    <FileVersion>$(SimpleWampVersion)</FileVersion>
+    <InformationalVersion>$(SimpleWampVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <AssemblyName>SimpleWAMP</AssemblyName>
+    <SimpleWampCopyright>© 2026 IDžOR</SimpleWampCopyright>
+    <Copyright>$(SimpleWampCopyright)</Copyright>
+    <Company>$([System.Text.RegularExpressions.Regex]::Replace('$(SimpleWampCopyright)', '^© [0-9]{4} ', ''))</Company>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Target Name="StampLauncherVersion" BeforeTargets="GetAssemblyAttributes;CoreCompile">
+    <PropertyGroup>
+      <Win32Manifest>$(IntermediateOutputPath)SimpleWAMP.manifest</Win32Manifest>
+      <_Manifest>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/app.manifest').Replace('@FILE_VERSION@', '$(AssemblyVersion)'))</_Manifest>
+    </PropertyGroup>
+    <PropertyGroup>
+      <_PositiveVersionNumber>(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-4])</_PositiveVersionNumber>
+      <_VersionNumber>(?:0|$(_PositiveVersionNumber))</_VersionNumber>
+    </PropertyGroup>
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(SimpleWampVersion)', '\A$(_VersionNumber)(?:\.$(_VersionNumber)){2}(?:-beta\.$(_PositiveVersionNumber))?\z'))" Text="SimpleWampVersion must be X.Y.Z or X.Y.Z-beta.N (components 0..65534; N 1..65534)." />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(Win32Manifest)" Lines="$(_Manifest)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <!-- Compile the tested portable sources into the exe for single-file deployment. -->
+    <Compile Include="../Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Artwork/app.ico" LogicalName="SimpleWamp.Artwork.app.ico" />
+    <EmbeddedResource Include="Artwork/logo-big.svg" LogicalName="SimpleWamp.Artwork.logo-big.svg" />
+    <EmbeddedResource Include="Artwork/tray/tray3_*.svg" LogicalName="SimpleWamp.Artwork.tray.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../lang/en.ini" LogicalName="SimpleWamp.English.ini" />
+  </ItemGroup>
+</Project>

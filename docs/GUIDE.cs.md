@@ -1,0 +1,91 @@
+# SimpleWAMP — Uživatelský a technický návod
+
+[English](GUIDE.md) · **Čeština**
+
+Přenosné lokální WAMP prostředí pro Windows 10 (1903+) a Windows 11 x64: Apache, PHP, MariaDB, phpMyAdmin a vlastní spouštěč WinForms pro .NET Framework 4.8. Balík se neinstaluje.
+
+## Spuštění na Windows
+
+1. Rozbalte celý ZIP do zapisovatelné složky a spusťte `SimpleWAMP.exe`.
+2. Web běží na <http://localhost:8080/> a phpMyAdmin na <http://localhost:8080/phpmyadmin/>. Databáze: `127.0.0.1:3307`, uživatel `root`, počáteční heslo `simplew`. Servery ve výchozím nastavení poslouchají jen na loopbacku. Klientům na síti balík nezpřístupňujte s výchozím heslem; není určený pro produkci.
+3. V části **Přehled** (levá ikonová lišta; dole v liště ukazují stav obou serverů dvě neinteraktivní ikony pírka Apache a databáze MariaDB) spouštějte a zastavujte servery samostatně. Zelená pilulka znamená běžící server, jantarová přechod, neodpovídající proces nebo obsazený port (s tlačítkem **Změnit port** přímo v kartě) a šedá zastavený server. Odtud otevřete také localhost, phpMyAdmin, kořenovou složku webu a **Logy**. K dispozici je i ruční restart běžícího Apache i MariaDB (tlačítko restartu je viditelné vždy jen u běžící služby bez konfliktu portu a restartuje pouze daný server; při restartu z Přehledu se vpravo dole nezobrazuje žádná zpráva — průběh ukazuje štítek **Restartuji…** na kartě a modrá ikona v levé liště). Log větší než 10 MiB se před startem archivuje do `.1`.
+
+Ve složce balíku najdete `SimpleWAMP.exe`, licenci `LICENSE`, `README.txt` a složky `root/` (weby), `data/mysql/` (databáze), `components/` (Apache, PHP, MariaDB a phpMyAdmin) a `app/` (nastavení a jazyky v `app/settings/`, logy v `app/logs/`, návod v `app/docs/` a dočasné soubory v `app/tmp/`). Nerozbalujte nový balík přes starý.
+V `app/docs/` jsou anglický a český návod, `CHANGELOG.md`, `THIRD-PARTY.md` a `BUILD-INFO.txt`.
+
+### Nastavení
+
+V části **Nastavení** lze změnit porty, složku webu, jazyk, motiv a volby startu či zavírání. Porty musí být různé a v rozsahu 1–65535. Kliknutím na fajfku vedle pole nebo stiskem **Enter** uložíte i obsazený port. Pokud pole opustíte bez potvrzení, změna se zahodí a vrátí se uložený port. Neplatný údaj vyvolá chybu; po opuštění pole se krátce zobrazí zpráva o obnovení. Při psaní se obsazený port označí jantarovým rámečkem a zobrazí se zpráva s názvem programu, pokud je známý. Po potvrzení se krátce zobrazí **Použito**; pokud je uložený port stále obsazený, zůstane jen jantarový rámeček. Potvrzení restartuje službu, jejíž port jste změnili, pokud běžela. Pokud je nový port obsazený, služba zůstane zastavená a **Přehled** zobrazí kartu **Port obsazený**. Zastavená služba se nespouští. Změna portu MariaDB také ladně reloadne běžící Apache, aby PHP převzalo nové `mysqli.default_port`.
+
+Kořen webu se nadále použije stiskem **Enter** nebo opuštěním pole. Musí to být existující složka mimo kořen balíku, jeho nadřazené složky a `data/`, `components/`, `app/` včetně jejich podsložek. Jiná platná složka uvnitř balíku se uloží relativně (např. `root_directory={path}/root`), aby šel balík přesunout. Změna kořene webu provede ladný reload běžícího Apache. Jazyk, motiv a volby startu či systémové lišty se použijí ihned bez restartu serverů. Změny zapisují `app/settings/simplewamp.ini` a přegenerují konfigurace. Při ruční úpravě měňte šablony v `app/settings/`, ne vygenerované soubory v adresářích komponent.
+
+Okno lze táhnout levým tlačítkem myši za libovolnou neinteraktivní plochu, včetně karet a textu. Pole, tlačítka, přepínače, nabídky a odkazy fungují beze změny.
+
+### Ruční výměna komponent
+
+Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` nebo `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` je pouze záložní zdroj. Při startu spouštěč kontroluje přítomnost základních souborů (`components/apache2/bin/httpd.exe`, `components/php/php.exe`, `components/php/ext`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) a při chybějících částech vypíše srozumitelnou hlášku.
+
+- **Co nahrazovat:** zastavte oba servery a ukončete SimpleWAMP. Vyměňte pouze složku příslušné komponenty (`components/apache2/`, `components/php/`, `components/mysql/` nebo `components/phpmyadmin/`). U Apache, PHP a MariaDB zachovejte nebo nahraďte odpovídající VC++ knihovny podle bodu níže.
+- **Apache:** zkopírujte obsah adresáře `Apache24/` z originálního ZIPu přímo do `components/apache2/`, ne adresář `Apache24/` samotný.
+- **PHP:** zkopírujte `cacert.pem` ze staré složky `components/php/` do nové. Šablona `app/settings/php.ini` na něj odkazuje v `curl.cainfo` a `openssl.cafile`; bez něj může selhat ověřování HTTPS. V `app/settings/httpd.conf` zkontrolujte všechny příkazy `LoadFile`: uvedené DLL musí být v nové složce PHP a odpovídat jejímu sestavení. Nekopírujte DLL ze staré verze.
+- **MariaDB:** vyměňte `components/mysql/`; `data/` nechte na místě.
+- **Cesty ze šablon mimo upstream archivy:**
+  <!-- TEMPLATE_PATHS --> Doplňuje se `components/php/cacert.pem`; uživatelská data jsou v `data/mysql`.
+  <!-- TEMPLATE_PATHS --> Při běhu se používají či vznikají `app/tmp`, `app/tmp/httpd.pid`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log` a `data/mysql/mysql_error.log`. Tyto soubory ze starých složek komponent nekopírujte.
+  Kořen webu a případný `cgi-bin` se řídí vaším nastavením, nikoli obsahem ZIPu komponenty.
+- **Na co nikdy nesahat:** nepřepisujte `root/` (weby), `data/` (databáze v `data/mysql/`) ani `app/` (nastavení, logy a návod). Před výměnou phpMyAdmin si zvlášť zazálohujte `components/phpmyadmin/config.inc.php` a po výměně ho vraťte. Dočasnou složku `app/tmp/phpmyadmin/` vytvoří spouštěč, pokud chybí.
+- **Kompatibilita větví:** držte stejnou hlavní/vedlejší větev — Apache **2.4.x** (x64), PHP **8.4.x Thread Safe (TS) x64** včetně odpovídajícího `php8apache2_4.dll`, MariaDB **11.4.x** (x64) a phpMyAdmin **5.2.x**. Jiná větev může vyžadovat úpravu šablon v `app/settings/`.
+- **Chybějící systémové tabulky:** pokud chybí `data/mysql/mysql/`, aplikace i Apache dál fungují, ale neběží MariaDB. Ukončete SimpleWAMP a obnovte `data/mysql/` ze zálohy. Pokud žádné databáze nepotřebujete obnovit, rozbalte nový balík do jiné složky. Spouštěč prázdnou databázi nevytváří.
+- **MariaDB nelze downgradovat:** formát datového adresáře `data/mysql/` je dopředný. Před každou aktualizací MariaDB si zazálohujte `data/mysql/` nebo udělejte SQL dump (`mariadb-dump`).
+- **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17/VS18) můžou vyžadovat přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy. Při chybě načtení DLL aktualizujte i knihovny Microsoft Visual C++ (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) ve třech složkách: `components\apache2\bin\`, `components\php\` a `components\mysql\bin\`.
+- **Když něco selže:** zkontrolujte `app/logs/simplewamp.log`, `app/logs/apache-console.log`, `app/logs/mariadb-console.log`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log` a `data/mysql/mysql_error.log`, případně spusťte `SimpleWAMP.exe --selftest`.
+
+### Oznamovací oblast (tray)
+
+Ikona má ve všech stavech jednotný tvar (tři plné pruhy na průhledném pozadí) a stav rozlišuje barvou pruhů i tooltipem po najetí myší: **zelená** (oba servery běží), **jantarová** (běží jen jeden server nebo některý běžící server neodpovídá), **červená** (nic neběží a alespoň jeden server skončil chybou nebo konfliktem portu), **tyrkysový, modrý a fialový pruh** jako na ikoně aplikace (vše normálně zastaveno) a **modrá** (spouštění nebo zastavování). V kontextové nabídce jsou odkazy, hromadný start/stop, **Zobrazit** a **Ukončit**. Křížek okno standardně schová do traye, servery běží dál. **Ukončit** je nejdřív zkusí vypnout ladně. Okno lze znovu zobrazit i dvojklikem na ikonu nebo druhým spuštěním spouštěče ze stejné složky. V části **Nastavení → Chování** volba **Spouštět v systémové liště** spustí aplikaci se skrytým oknem, **Minimalizovat do systémové lišty** přesune okno po stisku tlačítka Minimalizovat do oznamovací oblasti místo na hlavní panel (ve výchozím stavu vypnuto) a **Zavírat do systémové lišty** určuje chování křížku. Přepínače jsou nezávislé a použijí se hned, bez restartu serverů.
+
+### Motivy, DPI a známá omezení
+
+Motiv může být světlý, tmavý (odstín „Střední“) nebo podle nastavení aplikací ve Windows. Spouštěč je nastavený na PerMonitorV2 a počítá rozložení deterministicky jedním měřítkem bez AutoScale dohadů (včetně reakce na `WM_DPICHANGED`). Pro testování v CI lze přepsat měřítko rozložení proměnnou prostředí `SIMPLEWAMP_TEST_DPI=100|125|150|175|200` (není dostupná z GUI).
+
+Mezery v cestě nejsou překážkou. U cesty s diakritikou spouštěč zkusí pro PHP nejdřív ASCII krátkou cestu (8.3), potom adresářový junction v zapisovatelném umístění s ASCII cestou (`LocalAppData` nebo `ProgramData`; bez administrátora, pokud tam účet smí zapisovat). Alias se používá jen v konfiguraci PHP; vlastní cesty Apache a MariaDB zůstávají původní. Pokud není dostupný žádný alias, servery nastartují s původními cestami a spouštěč upozorní, že rozšíření jako `mysqli` se nemusejí načíst. Řešení je přesunout celý balík do složky bez diakritiky; mezery nevadí. Úplnou cestu k rozbalené složce balíku volte dlouhou nejvýše zhruba 130 znaků. Nejdelší relativní cesta v balíku má asi 127 znaků a některé nástroje ve Windows při rozbalování stále uplatňují limit `MAX_PATH`.
+
+Windows CI ověřuje `mysqli` a SQL dotaz v cestách s mezerami a v cestách s diakritikou s ASCII junction nebo krátkým názvem 8.3, pokud ho prostředí podporuje. Samostatný test bez ASCII aliasu ověřuje, že HTTP funguje a spouštěč zobrazí varování.
+
+Použijte zapisovatelnou složku. Šablony se běžně čtou v UTF-8. Pokud šablona není platné UTF-8, spouštěč oznámí dotčený soubor a zkusí kódovou stránku Windows ANSI; vygenerované soubory zůstanou v UTF-8.
+
+Balík neobsahuje `app/settings/simplewamp.ini`. Při prvním spuštění (i s `--selftest`) jej spouštěč vytvoří s výchozím nastavením a použije češtinu pro české rozhraní Windows, jinak angličtinu. Pokud `simplewamp.ini` už existuje, spouštěč jej načte a ponechá beze změny, pokud nemusí nahradit neplatný kořen webu. Starý adresář MySQL do `data/mysql/` nekopírujte; použijte export a import SQL.
+
+### Samotest (`--selftest`)
+
+Samotest bez grafického okna spusťte v PowerShellu takto:
+
+```powershell
+$p = Start-Process .\SimpleWAMP.exe -ArgumentList '--selftest' -NoNewWindow -Wait -PassThru
+$p.ExitCode
+```
+
+Pokud jste změnili heslo k MariaDB, před spuštěním nastavte `SIMPLEWAMP_SELFTEST_PASSWORD` v prostředí spouštěče místo zadávání hesla na příkazové řádce. Samotest předá heslo klientovi MariaDB jen v jeho prostředí (`MYSQL_PWD`).
+
+Kód `0` znamená, že oba servery nastartovaly, HTTP a PHP i přihlášení k MariaDB fungovaly, oba servery se vypnuly ladně a nezůstaly žádné jejich procesy. Výsledek se zapisuje i do `app/logs/simplewamp.log`. Pokud chybí systémové tabulky MariaDB, samotest oznámí chybějící součást a skončí kódem `1` bez spuštění serverů.
+
+## Sestavení a verze
+
+Spouštěč lze sestavit na Linuxu i Windows s .NET SDK 10. Sestavovací skript potřebuje Python 3.12+ (jen standardní knihovna). Na Linuxu se datadir vytváří Linuxovým buildem téže verze MariaDB; na Windows nativním instalátorem MariaDB bez registrace služby.
+
+```sh
+dotnet build -c Release
+dotnet test launcher/Tests -c Release --no-build
+python3 tests/test_build.py -v
+python3 build/build.py             # dist/SimpleWAMP-…/ a dist/SimpleWAMP-….zip
+```
+
+Výstup spouštěče je `launcher/App/bin/Release/net48/SimpleWAMP.exe`. Sestavovací skript spouštěč přeloží a ověří jeho verzi proti souboru `VERSION`, jedinému zdroji verze. Archiv se jmenuje `SimpleWAMP-X.Y.Z.zip` a jeho kořen `SimpleWAMP-X.Y.Z`. `app/docs/BUILD-INFO.txt` uvádí `Build commit: <sha7>`, `Version: X.Y.Z` a verze a hashe komponent. Volba `--build-commit <sedm malých hex znaků>` určuje revizi; bez ní se bere prvních sedm znaků Git HEAD. V části **O programu** se zobrazuje `SimpleWAMP  vX.Y.Z`, v logu `SimpleWAMP X.Y.Z`. EXE ukládá pevnou číselnou verzi souboru jako `X.Y.Z.0` a oba textové údaje `FileVersion` a `ProductVersion` jako `X.Y.Z`. Skript ověřuje publikované SHA-256, úplnost PE závislostí, kompatibilitu VC++ runtime a strukturu balíku. Distribuovaný balík neobsahuje pomocný soubor `SimpleWAMP.exe.config`. Volitelný `tests/test_linux.py dist/<složka-balíku>` ověří balík na Linuxu bez spuštění Windows binárek.
+
+Každý předaný balík dostane novou verzi `MAJOR.MINOR.PATCH`: PATCH pro opravu nebo drobnou změnu, MINOR pro novou funkci, MAJOR pro nekompatibilní změnu. Změňte `VERSION` a `CHANGELOG.md` v jednom commitu. Po úspěšném CI vytvořte nad tímto commitem anotovaný tag `vX.Y.Z`. Zveřejnění tagu spustí release workflow: ověří shodu tagu se souborem `VERSION` a sestaví koncept předběžného vydání.
+
+Linuxová CI sestavuje spouštěč a ověřuje i strukturu zkušebního balíku. Workflow `windows-latest` sestavuje nativní ZIP, kontroluje jej po rozbalení, pouští samotest, ověřuje opakovaný start MariaDB, násilné ukončení spouštěče, souběh dvou kopií, cesty s diakritikou i snímky reálného okna pro DPI 100–200 %, světlý/tmavý motiv a češtinu/angličtinu.
+
+## Licence
+
+Spouštěč je pod licencí GPL-3.0 (viz `LICENSE`); samostatně přibalené komponenty mají vlastní licence a zdroje v `app/docs/THIRD-PARTY.md`.

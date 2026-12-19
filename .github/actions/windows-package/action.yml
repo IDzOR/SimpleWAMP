@@ -1,0 +1,59 @@
+name: Build Windows package
+description: Set up tools, cache upstream downloads and build the Windows package.
+outputs:
+  name:
+    description: Package ZIP stem and root directory name.
+    value: ${{ steps.package.outputs.name }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Choose download cache epoch
+      id: cache-epoch
+      shell: pwsh
+      run: |
+        "date=$([DateTime]::UtcNow.ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
+    - uses: actions/cache/restore@v4
+      id: download-cache
+      env:
+          COMPONENT_CACHE_PATHS: |
+            .cache/httpd-*.zip
+            .cache/php-*.zip
+            .cache/mariadb-*-winx64.zip
+            .cache/phpMyAdmin-*.zip
+            .cache/cacert.pem
+            .cache/vc_redist.x64.exe
+      with:
+        path: ${{ env.COMPONENT_CACHE_PATHS }}
+        key: windows-wamp-components-v1-${{ hashFiles('build/build.py') }}-${{ steps.cache-epoch.outputs.date }}
+        restore-keys: windows-wamp-components-v1-
+    - name: Build launcher and package
+      id: package
+      shell: pwsh
+      run: |
+        $commit = $env:GITHUB_SHA.Substring(0, 7)
+        $version = (Get-Content -Raw -LiteralPath VERSION).Trim()
+        $name = "SimpleWAMP-$version"
+        "name=$name" >> $env:GITHUB_OUTPUT
+        New-Item ci-output -ItemType Directory -Force | Out-Null
+        python build/build.py --build-commit $commit --name $name 2>&1 | Tee-Object ci-output/build.log
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Save downloaded components before integration tests
+      if: always() && steps.download-cache.outputs.cache-primary-key != '' && steps.download-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      env:
+          COMPONENT_CACHE_PATHS: |
+            .cache/httpd-*.zip
+            .cache/php-*.zip
+            .cache/mariadb-*-winx64.zip
+            .cache/phpMyAdmin-*.zip
+            .cache/cacert.pem
+            .cache/vc_redist.x64.exe
+      with:
+        path: ${{ env.COMPONENT_CACHE_PATHS }}
+        key: ${{ steps.download-cache.outputs.cache-primary-key }}

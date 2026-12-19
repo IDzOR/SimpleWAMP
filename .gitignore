@@ -1,0 +1,11 @@
+.cache/
+dist/
+build.log
+__pycache__/
+/launcher/*/bin/
+/launcher/*/obj/
+/TestResults/
+/ci-output/
+/runs/
+/specs/
+/HANDOFF.md

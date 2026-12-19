@@ -1,0 +1,102 @@
+name: Windows release package
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+      zip: ${{ steps.identity.outputs.zip }}
+      checksum: ${{ steps.identity.outputs.checksum }}
+      hash: ${{ steps.checksum.outputs.hash }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release tag and choose asset names
+        id: identity
+        shell: pwsh
+        run: |
+          . ./build/release_identity.ps1
+          $version = (Get-Content -Raw -LiteralPath VERSION).Trim()
+          $identityArgs = @{ Version = $version }
+          if ($env:GITHUB_EVENT_NAME -ceq 'push') { $identityArgs.Tag = $env:GITHUB_REF_NAME }
+          $files = Get-ReleasePackageFiles @identityArgs
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=$($files.Zip)" >> $env:GITHUB_OUTPUT
+          "checksum=$($files.Checksum)" >> $env:GITHUB_OUTPUT
+      - name: Build release package
+        id: package
+        uses: ./.github/actions/windows-package
+      - name: Validate and smoke test release package
+        env:
+          VERSION: ${{ steps.identity.outputs.version }}
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: pwsh
+        run: |
+          . ./build/release_identity.ps1
+          $files = Get-ReleasePackageFiles -Version $env:VERSION -ZipName "$env:PACKAGE_NAME.zip"
+          ./tests/test_windows_smoke.ps1 -PackageZip "dist/$($files.Zip)" -WorkDirectory ci-output/smoke
+      - name: Write ZIP checksum
+        id: checksum
+        env:
+          ZIP_NAME: ${{ steps.identity.outputs.zip }}
+          CHECKSUM_NAME: ${{ steps.identity.outputs.checksum }}
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -LiteralPath "dist/$env:ZIP_NAME" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $PWD "dist/$env:CHECKSUM_NAME"), "$hash  $env:ZIP_NAME`n", [Text.Encoding]::ASCII)
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Upload validated release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/${{ steps.identity.outputs.zip }}
+            dist/${{ steps.identity.outputs.checksum }}
+          if-no-files-found: error
+
+  draft-release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    concurrency:
+      group: draft-release-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+      - name: Create draft pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.package.outputs.version }}
+          ZIP_NAME: ${{ needs.package.outputs.zip }}
+          CHECKSUM_NAME: ${{ needs.package.outputs.checksum }}
+          ZIP_HASH: ${{ needs.package.outputs.hash }}
+        shell: bash
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf '::error::A release for tag %s already exists; no assets were changed.\n' "$TAG"
+            exit 1
+          fi
+          sha256sum --check "$CHECKSUM_NAME"
+          python3 build/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --out release-notes.md
+          printf '\nSHA-256 (%s): %s\n' "$ZIP_NAME" "$ZIP_HASH" >> release-notes.md
+          gh release create "$TAG" "$ZIP_NAME" "$CHECKSUM_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "SimpleWAMP $VERSION" --notes-file release-notes.md

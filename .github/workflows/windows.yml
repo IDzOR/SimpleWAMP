@@ -1,0 +1,96 @@
+name: Windows package and launcher integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build launcher and package
+        id: package
+        uses: ./.github/actions/windows-package
+      - name: Validate extracted layout and EXE version, then start the launcher
+        if: always() && steps.package.outcome == 'success'
+        env:
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: pwsh
+        run: ./tests/test_windows_smoke.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/smoke
+      - name: Render 36 English and Czech launcher screenshots and inspect tray commands (simulated DPI)
+        if: always() && steps.package.outcome == 'success'
+        env:
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: pwsh
+        run: |
+          $images = 'ci-output/ui-screenshots'
+          New-Item $images -ItemType Directory -Force | Out-Null
+          $argsForLauncher = @('--render-screenshots', $images)
+          $p = Start-Process "dist/$env:PACKAGE_NAME/SimpleWAMP.exe" -ArgumentList $argsForLauncher -PassThru `
+            -RedirectStandardOutput ci-output/screenshots-stdout.log -RedirectStandardError ci-output/screenshots-stderr.log
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw 'Screenshot render timed out' }
+          Get-Content ci-output/screenshots-stdout.log,ci-output/screenshots-stderr.log
+          if ($p.ExitCode -ne 0) { throw "Screenshot render or tray check failed (exit $($p.ExitCode))" }
+          # Checks the full <page>-<theme>-<dpi>-<language>.png matrix (en/cs).
+          ./tests/test_windows.ps1 -ScreenshotDirectory $images
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: |
+            ci-output/ui-screenshots/*.png
+            ci-output/ui-screenshots/menus/*.png
+          if-no-files-found: warn
+      - name: Test packaged launcher startup, database authentication and path compatibility
+        if: always() && steps.package.outcome == 'success'
+        env:
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: pwsh
+        run: ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios
+      - name: Test the WinForms status-strip accessibility lifecycle
+        if: always() && steps.package.outcome == 'success'
+        env:
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: powershell
+        run: ./tests/test_windows_status_accessibility.ps1 -LauncherExe "dist/$env:PACKAGE_NAME/SimpleWAMP.exe"
+      - name: Capture real launcher windows (DPI 100/125/150/200, light/dark, en/cs, non-blank cards, settings auto-apply)
+        if: always() && steps.package.outcome == 'success'
+        env:
+          PACKAGE_NAME: ${{ steps.package.outputs.name }}
+        shell: powershell
+        run: |
+          ./tests/test_windows_ui.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/ui-real-runs -OutputDirectory ci-output/ui-real
+      - name: Upload real launcher screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-real
+          path: |
+            ci-output/ui-real/*.png
+            ci-output/ui-real/diag-*/**
+          if-no-files-found: warn
+      - name: Upload path compatibility results and rendered guide
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: path-compatibility
+          path: |
+            ci-output/scenarios/path-compatibility.txt
+            ci-output/scenarios/GUIDE.md
+          if-no-files-found: warn
+      - name: Upload package and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}-Windows
+          path: |
+            dist/${{ steps.package.outputs.name }}.zip
+            ci-output/**/*.log
+          if-no-files-found: warn
