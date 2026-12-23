@@ -37,7 +37,8 @@ namespace SimpleWamp.App
 
         private string AliasOf(PhpInstallation php)
         {
-            if (!Configuration.NeedsPhpShortPath(php.Folder)) return null;
+            // Half-aliased settings would only blur the warning shown for the whole package.
+            if (package.Unavailable || !Configuration.NeedsPhpShortPath(php.Folder)) return null;
             if (package.Alias != null && !Configuration.NeedsPhpShortPath(php.FolderName))
                 return Path.Combine(package.Alias, PackageLayout.Relative.Components, php.FolderName);
             if (!folderAliases.TryGetValue(php.Folder, out var alias))

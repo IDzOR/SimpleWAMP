@@ -320,11 +320,8 @@ function Invoke-PhpPageScenario {
             Wait-Until "download of PHP $branch" { (Count-Log "Installed php-$([regex]::Escape($branch))\.\S+ into php-$([regex]::Escape($branch))$") -eq 1 } 120
             Use-Php $branch
         }
-        # A plain archive from php.net in a folder with any name works without edits.
         $source = @(Get-ChildItem -Path (Join-Path $PSScriptRoot '../.cache/php-8.3.*-x64.zip'))[-1]
-        Press '8.4'
-        Press 'Use'
-        Wait-Until 'PHP 8.4' { (Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 20 -SkipHttpErrorCheck).Content -match '"version":"8\.4\.' }
+        Use-Php '8.4'
         foreach ($branch in $branches) {
             Press $branch
             Press 'Delete'
@@ -333,6 +330,7 @@ function Invoke-PhpPageScenario {
         }
         if (!$source) { throw 'The php.net archive of PHP 8.3 is not in the build cache' }
         else {
+            # A plain archive from php.net in a folder with any name works without edits.
             $foreign = Join-Path $folder "components/php.net $([char]0x017E)"
             [IO.Compression.ZipFile]::ExtractToDirectory($source.FullName, $foreign)
             Press 'Overview'
