@@ -18,6 +18,7 @@ namespace SimpleWamp.Core
             public const string PhpExe = Php + "/php.exe";
             public const string PhpExt = Php + "/ext";
             public const string PhpIni = Php + "/php.ini";
+            public const string PhpApacheConf = Php + "/httpd-php.conf";
             public const string MariaDb = Components + "/mysql";
             public const string MariaDbBin = MariaDb + "/bin";
             public const string MariaDbData = Data + "/mysql";
@@ -34,6 +35,7 @@ namespace SimpleWamp.Core
             public const string BuildInfo = Docs + "/BUILD-INFO.txt";
             public const string Settings = App + "/settings";
             public const string SettingsIni = Settings + "/simplewamp.ini";
+            public const string PhpMyAdminSecret = Settings + "/phpmyadmin.secret";
             public const string Logs = App + "/logs";
             public const string Root = "root";
         }

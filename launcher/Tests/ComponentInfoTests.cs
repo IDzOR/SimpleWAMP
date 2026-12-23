@@ -77,7 +77,7 @@ namespace SimpleWamp.Tests
         {
             using var pkg = new TempPackage();
             var missingAll = PackageValidator.Check(pkg.Folder);
-            Assert.Equal(6, missingAll.Count);
+            Assert.Equal(7, missingAll.Count);
             var cs = Localizer.Load(AppContext.BaseDirectory, "cs");
             var en = Localizer.Load(AppContext.BaseDirectory, "en");
             var csMsg = PackageValidator.FormatMessage(missingAll, cs);
@@ -92,6 +92,7 @@ namespace SimpleWamp.Tests
             pkg.Write("components/apache2/bin/httpd.exe", "bin");
             pkg.Write("components/php/php.exe", "bin");
             Directory.CreateDirectory(pkg.PathFor("components/php/ext"));
+            pkg.Write("components/php/httpd-php.conf", "");
             pkg.Write("components/mysql/bin/mariadbd.exe", "bin");
             pkg.Write("components/phpmyadmin/index.php", "<?php");
             Assert.Contains(PackageValidator.Check(pkg.Folder), m => m.RelativePath == "data/mysql/mysql");
@@ -108,6 +109,7 @@ namespace SimpleWamp.Tests
             pkg.Write("components/apache2/bin/httpd.exe", "bin");
             pkg.Write("components/php/php.exe", "bin");
             Directory.CreateDirectory(pkg.PathFor("components/php/ext"));
+            pkg.Write("components/php/httpd-php.conf", "");
             pkg.Write("components/mysql/bin/mariadbd.exe", "bin");
             pkg.Write("components/phpmyadmin/index.php", "<?php");
             var issue = Assert.Single(PackageValidator.Check(pkg.Folder));
@@ -139,7 +141,7 @@ namespace SimpleWamp.Tests
             pkg.Write("phpmyadmin/index.php", "<?php");
             Assert.All(PackageValidator.Check(pkg.Folder), m => Assert.True(
                 m.RelativePath.StartsWith("components/") || m.RelativePath == "data/mysql/mysql"));
-            Assert.Equal(6, PackageValidator.Check(pkg.Folder).Count);
+            Assert.Equal(7, PackageValidator.Check(pkg.Folder).Count);
         }
 
         [Fact]

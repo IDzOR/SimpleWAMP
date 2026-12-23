@@ -150,7 +150,7 @@ class PackageLayoutTests(unittest.TestCase):
         expected = {
             'SimpleWAMP.exe', 'LICENSE', 'README.txt', 'root/', 'data/', 'components/', 'app/',
             'data/mysql/', 'data/mysql/mysql/', 'app/settings/', 'app/logs/', 'app/docs/', 'app/tmp/', 'app/tmp/.keep',
-            'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini',
+            'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php',
             'app/settings/lang/', 'app/settings/lang/cs.ini', 'app/settings/lang/en.ini',
             'app/docs/GUIDE.md', 'app/docs/GUIDE.cs.md', 'app/docs/THIRD-PARTY.md', 'app/docs/BUILD-INFO.txt', 'app/docs/CHANGELOG.md',
             'components/apache2/', 'components/php/', 'components/mysql/', 'components/phpmyadmin/',
@@ -172,7 +172,7 @@ class PackageLayoutTests(unittest.TestCase):
             'app/tmp/sess_abc', 'app/tmp/phpmyadmin/', 'data/mysql/MySQL_Error.LOG',
             'data/mysql/host.pid', 'components/apache2/bin/HTTPD.PID', 'root/nested/custom.pid',
             'components/php/SimpleWAMP.exe.config', 'root/SIMPLEWAMP.EXE.CONFIG',
-            'app/config/', 'app/data/', 'app/settings/simplewamp.ini', 'app/settings/lang/fr.ini', 'data/backup/',
+            'app/config/', 'app/data/', 'app/settings/simplewamp.ini', 'app/settings/phpmyadmin.secret', 'app/settings/lang/fr.ini', 'data/backup/',
         ):
             with self.subTest(extra=entry):
                 self.assertTrue(layout_errors(expected | {entry}))
@@ -192,11 +192,43 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(result.exception.code, 2)
             check.assert_called_once_with(b'prebuilt fixture', DEFAULT_VERSION)
 
+    def test_php_component_carries_its_own_apache_libraries(self):
+        # The library names must come from the PHP build (OpenSSL 3 in 8.5, OpenSSL 4 in 8.6), not from a template.
+        with tempfile.TemporaryDirectory() as work:
+            root = pathlib.Path(work)
+            names = ['php.exe', 'php8apache2_4.dll', 'php8ts.dll', 'libssl-4-x64.dll', 'libcrypto-4-x64.dll',
+                     'license.txt', 'php.ini-development', 'php.ini-production',
+                     *(f'ext/php_{e}.dll' for e in build.PHP_EXTENSIONS)]
+            for name in names:
+                (root / 'src' / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / 'src' / name).touch()
+            for name in (*build.VC_DLLS, 'cacert.pem'):
+                (root / name).touch()
+            links = {'php.exe': {'php8ts.dll'}, 'php_openssl.dll': {'libssl-4-x64.dll'}, 'libssl-4-x64.dll': {'libcrypto-4-x64.dll'}}
+            files = {pathlib.Path(name).name: str(root / 'src' / name) for name in names}
+            local = [n for n in files if n.endswith(('.dll', '.exe'))]
+            with patch.object(build, 'closure', return_value=(local, set(), files)), \
+                 patch.object(build, 'imports', side_effect=lambda p: links.get(pathlib.Path(p).name, set())):
+                build.build_php(str(root / 'src'), str(root / 'out'), str(root), str(root / 'cacert.pem'))
+            conf = (root / 'out/php/httpd-php.conf').read_text(encoding='ascii').splitlines()
+            self.assertEqual([line for line in conf if not line.startswith('#')],
+                             ['LoadFile "../php/libcrypto-4-x64.dll"', 'LoadFile "../php/libssl-4-x64.dll"',
+                              'LoadModule php_module "../php/php8apache2_4.dll"'])
+            self.assertTrue((root / 'out/php/cacert.pem').is_file())
+
+    def test_php_ini_template_drops_directives_removed_in_later_branches(self):
+        with tempfile.TemporaryDirectory() as work:
+            pathlib.Path(work, 'php.ini-development').write_text(
+                '; disable_classes stays documented\ndisable_classes =\nreport_memleaks = On\n;extension=xsl\n', encoding='utf-8')
+            template = build.php_ini_template(work)
+        self.assertNotRegex(template, r'(?m)^(disable_classes|report_memleaks)')
+        self.assertIn('\n;disable_classes =\n;report_memleaks = On\n', template)
+
     def test_default_db_password_is_documented_and_pma_asks_for_it(self):
         self.assertEqual('simplew', build.ROOT_PASSWORD)
         templates = ROOT / 'build/templates'
-        self.assertIn('root / simplew', (templates / 'config.inc.php').read_text(encoding='utf-8'))
-        self.assertIn("['auth_type'] = 'cookie'", (templates / 'config.inc.php').read_text(encoding='utf-8'))
+        self.assertIn('root / simplew', (templates / 'phpmyadmin.php').read_text(encoding='utf-8'))
+        self.assertIn("['auth_type'] = 'cookie'", (templates / 'phpmyadmin.php').read_text(encoding='utf-8'))
         for name in ('GUIDE.md', 'GUIDE.cs.md'):
             self.assertIn('`simplew`', (ROOT / 'docs' / name).read_text(encoding='utf-8'))
 
@@ -210,11 +242,17 @@ class BuildTests(unittest.TestCase):
             (out / 'app/settings').mkdir(parents=True)
             (out / 'components').mkdir()
             build.build_pma(src, out / 'components')
+            shutil.copy(ROOT / 'build/templates/phpmyadmin.php', out / 'app/settings')
             ini = out / 'app/settings/simplewamp.ini'
             pma_config = out / 'components/phpmyadmin/config.inc.php'
             temp_dir = subprocess.check_output(
                 ['php', '-r', 'require $argv[1]; echo $cfg["TempDir"];', str(pma_config)], text=True)
             self.assertEqual(out / 'app/tmp/phpmyadmin', pathlib.Path(temp_dir))
+            secret = 'require $argv[1]; echo $cfg["blowfish_secret"];'
+            self.assertEqual('', subprocess.check_output(['php', '-r', secret, str(pma_config)], text=True))
+            (out / 'app/settings/phpmyadmin.secret').write_text('0123456789abcdef' * 2, encoding='ascii')
+            self.assertEqual('0123456789abcdef' * 2,
+                             subprocess.check_output(['php', '-r', secret, str(pma_config)], text=True))
             code = 'require $argv[1]; echo $cfg["Servers"][1]["port"];'
             for port in (None, '3307', '4321', '65536'):
                 with self.subTest(port=port):
@@ -2076,7 +2114,8 @@ class OfflinePackageTests(unittest.TestCase):
                     self.assertIn(f'{name}/{directory}', archive.namelist())
             for name in ('components/apache2/bin/httpd.exe', 'components/mysql/bin/mariadbd.exe', 'LICENSE', 'README.txt',
                          'app/docs/THIRD-PARTY.md', 'app/docs/GUIDE.md', 'app/docs/GUIDE.cs.md', 'app/docs/BUILD-INFO.txt', 'app/docs/CHANGELOG.md',
-                         'root/index.php', 'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini'):
+                         'root/index.php', 'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini',
+                         'components/php/httpd-php.conf', 'components/php/cacert.pem', 'components/phpmyadmin/config.inc.php'):
                 self.assertIn(name, files)
             self.assertEqual((ROOT / 'CHANGELOG.md').read_bytes(), files['app/docs/CHANGELOG.md'])
             guide_en = files['app/docs/GUIDE.md'].decode('utf-8')
@@ -2088,7 +2127,7 @@ class OfflinePackageTests(unittest.TestCase):
             self.assertEqual({name for name in files if name.startswith('app/settings/lang/')},
                              {'app/settings/lang/cs.ini', 'app/settings/lang/en.ini'})
             self.assertEqual({name for name in files if name.startswith('app/settings/')},
-                             {'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini',
+                             {'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php',
                                'app/settings/lang/cs.ini', 'app/settings/lang/en.ini'})
             self.assertEqual(files['SimpleWAMP.exe'], exe.read_bytes())
             self.assertEqual(files['app/tmp/.keep'], b'')
@@ -2118,6 +2157,7 @@ class OfflinePackageTests(unittest.TestCase):
                     self.assertIn(f'{directory}/{dll}', files)
             for name, lines in {
                 'httpd.conf': ('ServerRoot "{path}/components/apache2"', 'DocumentRoot "{rootdir}"',
+                               'Include "{path}/components/php/httpd-php.conf"',
                                'PHPIniDir "{path}/components/php"', 'DefaultRuntimeDir "{path}/app/tmp"',
                                'PidFile "{path}/app/tmp/httpd.pid"', 'ErrorLog "{path}/app/logs/error.log"',
                                'Alias /phpmyadmin "{path}/components/phpmyadmin/"'),

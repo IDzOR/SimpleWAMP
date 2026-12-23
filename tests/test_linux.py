@@ -70,7 +70,7 @@ def wait_port(port, t=30):
 validate_package_layout(PKG)
 check('staged package layout', True)
 check('settings directory ships only templates and languages',
-      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'lang'})
+      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'phpmyadmin.php', 'lang'})
 zpath = PKG.rstrip('/') + '.zip'
 version, _ = validate_package_identity(PKG, zpath if os.path.isfile(zpath) else None)
 with open(os.path.join(PKG, 'SimpleWAMP.exe'), 'rb') as exe:
@@ -144,6 +144,9 @@ try:
     os.makedirs(os.path.join(tmp, 'app/settings'))
     with open(os.path.join(tmp, 'app/settings/simplewamp.ini'), 'w', encoding='utf-8') as ini:
         ini.write(f'[servers]\nmariadb_port={dbport}\n')
+    shutil.copy(os.path.join(PKG, 'app/settings/phpmyadmin.php'), os.path.join(tmp, 'app/settings'))
+    with open(os.path.join(tmp, 'app/settings/phpmyadmin.secret'), 'w', encoding='ascii') as secret:
+        secret.write(os.urandom(16).hex())  # The launcher creates it on Windows.
     os.makedirs(os.path.join(tmp, 'app/tmp/phpmyadmin'))
     webport = free_port()
     procs.append(subprocess.Popen(
@@ -179,7 +182,7 @@ try:
     conf = conf.replace('{rootdir}', '{path}/root').replace('{path}', PKG).replace('{port}', str(free_port()))
     out = []
     for line in conf.splitlines():
-        if line.startswith(('LoadFile', 'LoadModule php_module', 'PHPIniDir', 'ThreadsPerChild')):
+        if line.startswith(('Include ', 'PHPIniDir', 'ThreadsPerChild')):
             continue
         mm = re.match(r'LoadModule (\w+) modules/(mod_\w+\.so)', line)
         if mm:

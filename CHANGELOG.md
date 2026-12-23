@@ -4,6 +4,17 @@ Notable changes are recorded here. Versions use `MAJOR.MINOR.PATCH`: PATCH for
 fixes or small changes, MINOR for new features, and MAJOR for incompatible
 changes. Versions before 1.0.0 are part of the development series.
 
+## [0.5.2]
+
+### Changed
+
+- PHP can be replaced with another branch from 8.3 to 8.6 without editing the Apache configuration. The PHP folder now names its own libraries in `httpd-php.conf`.
+- phpMyAdmin settings moved to `app/settings/phpmyadmin.php`, so replacing phpMyAdmin no longer loses them.
+
+### Fixed
+
+- Every extracted package creates its own phpMyAdmin cookie key on first start. The key used to be the same in all downloads of a version.
+
 ## [0.5.1]
 
 First public release.

@@ -88,6 +88,12 @@ namespace SimpleWamp.App
                     else
                         Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpPath.Alias);
 
+                    try { if (PhpMyAdminSecret.Ensure(folder)) log.Write("phpMyAdmin: created a new cookie key"); }
+                    catch (Exception e) when (Configuration.IsIoError(e))
+                    {
+                        log.Write("Warning: phpMyAdmin cookie key could not be saved: " + e.Message); // It then uses a temporary key.
+                    }
+
                     void Warn(string key, string path)
                     {
                         var warning = text.Format(key, path);

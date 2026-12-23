@@ -48,12 +48,15 @@ jobs:
             ci-output/ui-screenshots/*.png
             ci-output/ui-screenshots/menus/*.png
           if-no-files-found: warn
-      - name: Test packaged launcher startup, database authentication and path compatibility
+      - name: Test packaged launcher startup, database authentication, path compatibility and PHP branch swaps
         if: always() && steps.package.outcome == 'success'
         env:
           PACKAGE_NAME: ${{ steps.package.outputs.name }}
         shell: pwsh
-        run: ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios
+        run: |
+          python tests/build_php_swaps.py --out ci-output/php-swaps 8.3 8.5 8.6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios -PhpSwaps ci-output/php-swaps
       - name: Test the WinForms status-strip accessibility lifecycle
         if: always() && steps.package.outcome == 'success'
         env:

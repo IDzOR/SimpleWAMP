@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $PackageZip,
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $WorkDirectory,
+    [Parameter(ParameterSetName = 'Package')] [string] $PhpSwaps,
     [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../docs/GUIDE.md'),
     [Parameter(Mandatory, ParameterSetName = 'Screenshots')] [string] $ScreenshotDirectory
 )
@@ -217,8 +218,35 @@ function Get-PhpStartupWarnings([string] $Folder) {
     }
 }
 
+function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
+    $secret = [IO.File]::ReadAllText((Join-Path $Folder 'app/settings/phpmyadmin.secret'))
+    if ($secret -cnotmatch '\A[0-9a-f]{32}\z') { throw 'The launcher did not create the phpMyAdmin cookie key' }
+    $url = "http://127.0.0.1:$Port/phpmyadmin/index.php?route=/"
+    $page = Invoke-WebRequest -Uri $url -SessionVariable session -NoProxy -TimeoutSec 60
+    $token = [regex]::Match($page.Content, 'name="token" value="([^"]+)"').Groups[1].Value
+    if (!$token) { throw 'phpMyAdmin did not show its login form' }
+    $form = @{ pma_username = 'root'; pma_password = 'simplew'; server = '1'; route = '/'; token = [Net.WebUtility]::HtmlDecode($token) }
+    $page = Invoke-WebRequest -Uri $url -Method Post -Body $form -WebSession $session -NoProxy -TimeoutSec 60
+    if ($page.Content -match 'name="pma_username"' -or $page.Content -notmatch 'route=/logout') {
+        throw 'phpMyAdmin did not log in as root'
+    }
+    if ($page.Content -match 'blowfish_secret') { throw 'phpMyAdmin rejected its cookie key' }
+}
+
+function Invoke-PhpSwapScenarios {
+    # Replace only components/php, exactly like a user who changes the PHP branch.
+    foreach ($swap in Get-ChildItem -LiteralPath $PhpSwaps -Directory) {
+        $folder = New-Copy "PHP swap $($swap.Name)"
+        $php = Join-Path $folder 'components/php'
+        Remove-Item -LiteralPath $php -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $swap.FullName 'php') -Destination $php -Recurse
+        [void](Invoke-PhpPathProbe $folder "PHP $($swap.Name) swap" -ExpectedPhp $swap.Name)
+        Assert-NoStackProcesses $folder
+    }
+}
+
 function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
-    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded) {
+    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '') {
     $ports = @(New-Ports 2)
     Set-Ports $Folder $ports[0] $ports[1]
     $probe = Join-Path $Folder 'root/probe-mysqli.php'
@@ -310,6 +338,16 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
                 throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
             }
             Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION() ($mechanism)"
+            if ($ExpectedPhp) {
+                if (!([string] $reply.version).StartsWith("$ExpectedPhp.")) { throw "Expected PHP $ExpectedPhp, got $($reply.version)" }
+                $phpLog = Join-Path $Folder 'app/logs/php_error.log'
+                if ((Test-Path -LiteralPath $phpLog) -and (Get-Item -LiteralPath $phpLog).Length) {
+                    Get-Content -LiteralPath $phpLog | Write-Host
+                    throw "PHP $ExpectedPhp reported problems with the packaged php.ini"
+                }
+            }
+            Assert-PhpMyAdminLogin $Folder $ports[0]
+            Write-Host "PASS $Label`: phpMyAdmin login on PHP $($reply.version)"
             $outcome = "PASS ($mechanism)"
         }
         if ($noAlias) {
@@ -626,6 +664,8 @@ public static class SimpleWampCiWindow
     $publicCopy = Join-Path (Join-Path $env:PUBLIC 'Documents') ("SimpleWAMP CI " + [Guid]::NewGuid().ToString('N'))
     $pathCompatibilityFailure = $null
     try { Invoke-PathCompatibilityScenarios } catch { $pathCompatibilityFailure = $_; Write-Host "Path compatibility check failed: $_" }
+
+    if ($PhpSwaps) { Invoke-PhpSwapScenarios }
 
     # Kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'
