@@ -102,7 +102,8 @@ function Wait-StackReady([string] $Folder, [int] $WebPort, [int] $DbPort) {
 
 function Assert-HttpOk([int] $Port) {
     $reply = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -NoProxy -TimeoutSec 10
-    if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch 'PHP Version \d+\.\d+') {
+    if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch 'PHP <strong>\d+\.\d+' -or
+        $reply.Content -notmatch 'Apache <strong>2\.\d+\.\d+<' -or $reply.Content -notmatch 'MariaDB <strong>\d+\.\d+\.\d+<') {
         throw "The package did not serve its PHP start page on port $Port"
     }
 }

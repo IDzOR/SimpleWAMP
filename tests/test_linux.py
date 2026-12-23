@@ -173,10 +173,14 @@ try:
     procs.append(subprocess.Popen(['php', '-S', f'127.0.0.1:{rootport}', '-t', os.path.join(PKG, 'root')],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     wait_port(rootport)
-    page = urllib.request.urlopen(f'http://127.0.0.1:{rootport}/index.php').read().decode('latin-1')
+    start = f'http://127.0.0.1:{rootport}/'
+    page = urllib.request.urlopen(start + 'index.php').read().decode()
     errs = re.findall(r'(Fatal error|Parse error|Warning|Deprecated)</b>', page)
-    check('root/index.php renders', 'phpinfo' in page.lower() or 'PHP Version' in page, f'php errors: {errs or "none"}')
-    check('start page lists new versions', 'MariaDB 11' in page and 'Apache 2.4' in page)
+    check('root/index.php renders', 'PHP <strong>' in page and not errs, f'php errors: {errs or "none"}')
+    pma_version = glob.glob(os.path.join(COMPONENTS, 'phpmyadmin/RELEASE-DATE-*'))[0].rsplit('-', 1)[1]
+    check('start page reads versions from the installed components',
+          'MariaDB <strong>11.4.' in page and 'Apache <strong>2.4.' in page and f'phpMyAdmin <strong>{pma_version}<' in page)
+    check('start page offers phpinfo', 'PHP Version' in urllib.request.urlopen(start + '?phpinfo').read().decode())
 
     # ------------------------------------------------- httpd.conf syntax
     conf = open(os.path.join(PKG, 'app/settings/httpd.conf'), encoding='utf-8').read()

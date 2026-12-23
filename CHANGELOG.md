@@ -10,6 +10,7 @@ changes. Versions before 1.0.0 are part of the development series.
 
 - PHP can be replaced with another branch from 8.3 to 8.6 without editing the Apache configuration. The PHP folder now names its own libraries in `httpd-php.conf`.
 - phpMyAdmin settings moved to `app/settings/phpmyadmin.php`, so replacing phpMyAdmin no longer loses them.
+- The start page lists the sites and files in the web root and shows `phpinfo()` in a collapsible section. Its versions come from the installed components.
 
 ### Fixed
 

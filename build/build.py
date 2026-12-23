@@ -8,7 +8,6 @@ Linux binary of the exact same version. Python 3.12+, standard library only.
 """
 import argparse
 import hashlib
-import html
 import json
 import os
 import re
@@ -640,7 +639,8 @@ def check_templates(out, components):
     if not php:
         log('php not found on build host, skipping template syntax checks')
         return
-    for path in (os.path.join(components, 'phpmyadmin/config.inc.php'), os.path.join(out, SETTINGS, 'phpmyadmin.php')):
+    for path in (os.path.join(components, 'phpmyadmin/config.inc.php'), os.path.join(out, SETTINGS, 'phpmyadmin.php'),
+                 os.path.join(out, 'root/index.php')):
         r = subprocess.run([php, '-l', path], capture_output=True, text=True)
         if r.returncode:
             raise SystemExit(r.stdout + r.stderr)
@@ -649,7 +649,7 @@ def check_templates(out, components):
     r = subprocess.run([php, '-n', '-r', code, os.path.join(out, SETTINGS, 'php.ini')], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f'{SETTINGS}/php.ini does not parse: ' + r.stdout + r.stderr)
-    log(f'php.ini template parses ({r.stdout} keys), phpMyAdmin settings syntax OK')
+    log(f'php.ini template parses ({r.stdout} keys), phpMyAdmin settings and start page syntax OK')
 
 
 # ------------------------------------------------------------------ main
@@ -667,7 +667,7 @@ def archive_package(out, name):
     return archive
 
 
-def stage_launcher(exe, out, sources):
+def stage_launcher(exe, out):
     copy(exe, os.path.join(out, 'SimpleWAMP.exe'))
     shutil.copytree(os.path.join(REPO, 'launcher/lang'), os.path.join(out, LANG))
     copy(os.path.join(REPO, 'LICENSE'), os.path.join(out, 'LICENSE'))
@@ -682,8 +682,8 @@ def stage_launcher(exe, out, sources):
     os.makedirs(root)
     with open(os.path.join(TEMPLATES, 'root/index.php'), encoding='utf-8') as f:
         page = f.read()
-    for key in ('apache', 'mariadb', 'pma'):
-        page = page.replace(f'@@{key.upper()}@@', html.escape(sources[key]['version']))
+    with open(os.path.join(REPO, 'assets/logo.svg'), encoding='utf-8') as f:
+        page = page.replace('@@LOGO@@', f.read().strip())
     with open(os.path.join(root, 'index.php'), 'w', encoding='utf-8') as f:
         f.write(page)
 
@@ -759,7 +759,7 @@ def main():
     os.makedirs(out)
 
     components = os.path.join(out, COMPONENTS)
-    stage_launcher(a.launcher_exe, out, src)
+    stage_launcher(a.launcher_exe, out)
 
     def component(key):
         return unpack(paths[key], a.cache, f'{key}-{digests[key][:16]}')
