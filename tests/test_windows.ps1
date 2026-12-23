@@ -294,15 +294,18 @@ function Invoke-PhpPageScenario {
         Press 'Use'
         Wait-Until "Apache with PHP $Branch" { (Count-Log 'Apache: ready on') -gt $ready }
         $phpLog = Join-Path $folder 'app/logs/php_error.log'
-        $before = if (Test-Path -LiteralPath $phpLog) { (Get-Item -LiteralPath $phpLog).Length } else { 0 }
+        $before = if (Test-Path -LiteralPath $phpLog) { @(Get-Content -LiteralPath $phpLog).Count } else { 0 }
         $reply = (Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 20).Content | ConvertFrom-Json
         if (!([string] $reply.version).StartsWith("$Branch.") -or $reply.db_version -notmatch 'MariaDB' -or $reply.error) {
             throw "PHP $Branch did not answer correctly: $($reply | ConvertTo-Json -Compress)"
         }
         Assert-HttpOk $ports[0]
         Assert-PhpMyAdminLogin $folder $ports[0]
-        $after = if (Test-Path -LiteralPath $phpLog) { (Get-Item -LiteralPath $phpLog).Length } else { 0 }
-        if ($after -ne $before) { Get-Content -LiteralPath $phpLog -Tail 30 | Write-Host; throw "PHP $Branch wrote to its error log" }
+        # phpMyAdmin 5.2.3 is older than PHP 8.6 and logs harmless deprecations of its own code there.
+        $new = @(if (Test-Path -LiteralPath $phpLog) {
+            Get-Content -LiteralPath $phpLog | Select-Object -Skip $before | Where-Object { $_ -notmatch 'PHP Deprecated: .*[\\/]phpmyadmin[\\/]vendor[\\/]' }
+        })
+        if ($new.Count) { $new | Select-Object -Last 30 | Write-Host; throw "PHP $Branch wrote to its error log" }
         Write-Host "PASS PHP page: $($reply.version), database, start page and phpMyAdmin"
     }
 
@@ -328,13 +331,15 @@ function Invoke-PhpPageScenario {
             Press 'Delete'
             Wait-Until "deletion of PHP $branch" { !(Test-Path -LiteralPath (Join-Path $folder "components/php-$branch")) } 30
         }
-        if ($source) {
-            [IO.Compression.ZipFile]::ExtractToDirectory($source.FullName, (Join-Path $folder 'components/from php.net'))
+        if (!$source) { throw 'The php.net archive of PHP 8.3 is not in the build cache' }
+        else {
+            $foreign = Join-Path $folder "components/php.net $([char]0x017E)"
+            [IO.Compression.ZipFile]::ExtractToDirectory($source.FullName, $foreign)
             Press 'Overview'
             Press 'PHP versions'
             Use-Php '8.3'
-            if (Test-Path -LiteralPath (Join-Path $folder 'components/from php.net/php.ini')) { throw 'The php.net folder was changed' }
-            Write-Host 'PASS PHP page: unmodified php.net archive'
+            if (Test-Path -LiteralPath (Join-Path $foreign 'php.ini')) { throw 'The php.net folder was changed' }
+            Write-Host 'PASS PHP page: unmodified php.net archive in a folder with an accent'
         }
         if (@(Get-ChildItem -LiteralPath (Join-Path $folder 'app/tmp') -Directory | Where-Object Name -match '^(download|delete)-').Count) { throw 'Temporary folders were left behind' }
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw 'The launcher did not exit gracefully' }

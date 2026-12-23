@@ -173,7 +173,7 @@ namespace SimpleWamp.App.Ui
             }
 
             legacyCard = new Rectangle(padX, detailCard.Bottom + gap, width, Px(40));
-            legacy.Bounds = new Rectangle(legacyCard.X + cardX, legacyCard.Y + Px(3), width - 2 * cardX, legacyCard.Height - Px(6));
+            legacy.Bounds = new Rectangle(legacyCard.X + cardX - Px(2), legacyCard.Y + Px(3), width - 2 * cardX + 2 * Px(2), legacyCard.Height - Px(6));
             legacy.ApplyStyle(theme, scale);
 
             int Place(int from, int to, int startY)

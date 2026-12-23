@@ -42,7 +42,7 @@ function Assert-DefaultLauncherIni([string] $Text) {
     $actual = $Text.Replace("`r`n", "`n")
     foreach ($language in 'cs', 'en') {
         $expected = @(
-            '[servers]', 'apache_port=8080', 'mariadb_port=3307', '',
+            '[servers]', 'apache_port=8080', 'mariadb_port=3307', 'php=8.4', 'legacy_sql=0', '',
             '[launcher]', 'root_directory={path}/root', "language=$language", 'auto_start=1',
             'open_browser=0', 'start_minimized=0', 'minimize_to_tray=0', 'close_to_tray=1', 'theme=system', ''
         ) -join "`n"

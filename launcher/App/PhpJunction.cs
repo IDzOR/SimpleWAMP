@@ -141,11 +141,10 @@ namespace SimpleWamp.App
 
                 if (!MatchesTarget(alias, substitute))
                     throw new IOException("Existing entry is not a junction to this package: " + path);
-                var layout = new PackageLayout(path);
-                if (!File.Exists(System.IO.Path.Combine(layout.At(PackageLayout.Relative.PhpExt), "php_mysqli.dll")) ||
-                    !Directory.Exists(layout.LogsDir) ||
-                    !Directory.Exists(layout.TmpDir))
-                    throw new IOException("Junction did not resolve to the PHP package files: " + path);
+                // The target is the package or a single PHP folder; both must show the same folders through the alias.
+                var folders = Directory.GetDirectories(substitute.Substring(@"\??\".Length));
+                if (folders.Length == 0 || !Array.TrueForAll(folders, item => Directory.Exists(System.IO.Path.Combine(path, System.IO.Path.GetFileName(item)))))
+                    throw new IOException("Junction did not resolve to its target folder: " + path);
                 keep = true;
                 return new PhpJunction(root, path, rootHandle, alias, owned, mode, log);
             }

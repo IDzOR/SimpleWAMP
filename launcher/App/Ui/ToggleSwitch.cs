@@ -91,11 +91,12 @@ namespace SimpleWamp.App.Ui
             {
                 int half = Height / 2;
                 TextRenderer.DrawText(g, Note, noteFont, new Rectangle(textRect.X, half, textRect.Width, Height - half), theme.Muted,
-                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 textRect.Height = half;
             }
             TextRenderer.DrawText(g, Text, font ?? Font, textRect, Enabled ? theme.Text : theme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                (Note == null ? TextFormatFlags.Default : TextFormatFlags.NoPadding));
 
             var trackRect = new RectangleF(trackX, trackY, trackW, trackH);
             DrawHelpers.FillRounded(g, trackRect, trackH / 2f, Checked ? theme.Accent : theme.TrackOff);

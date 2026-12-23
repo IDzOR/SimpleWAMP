@@ -765,7 +765,7 @@ Get-ReleasePackageFiles @argsForCheck | ConvertTo-Json -Compress
         pwsh = shutil.which('pwsh')
         if pwsh is None:
             self.skipTest('pwsh not available')
-        fixture = ('[servers]\r\napache_port=8080\r\nmariadb_port=3307\r\n\r\n[launcher]\r\n'
+        fixture = ('[servers]\r\napache_port=8080\r\nmariadb_port=3307\r\nphp=8.4\r\nlegacy_sql=0\r\n\r\n[launcher]\r\n'
                    'root_directory={path}/root\r\nlanguage=en\r\nauto_start=1\r\nopen_browser=0\r\n'
                    'start_minimized=0\r\nminimize_to_tray=0\r\nclose_to_tray=1\r\ntheme=system\r\n')
         smoke = ROOT / 'tests/test_windows_smoke.ps1'
