@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $PackageZip,
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $WorkDirectory,
-    [Parameter(ParameterSetName = 'Package')] [string] $PhpSwaps,
+    [Parameter(ParameterSetName = 'Package')] [string] $ComponentZips,
+    [Parameter(ParameterSetName = 'Package')] [switch] $OnlyComponents,
     [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../docs/GUIDE.md'),
     [Parameter(Mandatory, ParameterSetName = 'Screenshots')] [string] $ScreenshotDirectory
 )
@@ -235,19 +236,35 @@ function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
     if ($page.Content -match '/check-relations') { throw 'phpMyAdmin has no configuration storage in the packaged database' }
 }
 
-function Invoke-PhpSwapScenarios {
-    # Replace only components/php in an open launcher with stopped servers, then start them with the Overview buttons.
-    foreach ($swap in Get-ChildItem -LiteralPath $PhpSwaps -Directory) {
-        $folder = New-Copy "PHP swap $($swap.Name)"
-        [void](Invoke-PhpPathProbe $folder "PHP $($swap.Name) swap" -ExpectedPhp $swap.Name -NewPhp (Join-Path $swap.FullName 'php'))
+function Invoke-ComponentScenarios {
+    # Replace components in an open launcher with stopped servers, then start them with the Overview buttons.
+    # Every PHP is tested together with all other component ZIPs in the folder.
+    $all = @(Get-ChildItem -LiteralPath $ComponentZips -Filter '*.zip' -File)
+    $phpZips = @($all | Where-Object Name -match '^php-\d')
+    $others = @($all | Where-Object Name -notmatch '^php-\d')
+    if (!$phpZips) { throw "No PHP component in $ComponentZips" }
+    foreach ($zip in $phpZips) {
+        $branch = [regex]::Match($zip.Name, '^php-(\d+\.\d+)\.').Groups[1].Value
+        $folder = New-Copy "components $($zip.BaseName)"
+        [void](Invoke-PhpPathProbe $folder "PHP $branch swap" -ExpectedPhp $branch -NewComponents (@($zip) + $others).FullName)
         Assert-NoStackProcesses $folder
+        Write-Host "PASS components: $($zip.BaseName) with $(if ($others) { $others.BaseName -join ', ' } else { 'the packaged components' })"
     }
 }
 
+function Install-Component([string] $Folder, [string] $Zip) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try { $roots = @($archive.Entries.FullName | ForEach-Object { ($_ -split '/')[0..1] -join '/' } | Sort-Object -Unique) }
+    finally { $archive.Dispose() }
+    if ($roots.Count -ne 1 -or $roots[0] -notmatch '^components/\w+$') { throw "Unexpected folders in $Zip`: $roots" }
+    Remove-Item -LiteralPath (Join-Path $Folder $roots[0]) -Recurse -Force
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Folder)
+}
+
 function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
-    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '', [string] $NewPhp = '') {
+    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '', [string[]] $NewComponents = @()) {
     $ports = @(New-Ports 2)
-    Set-Ports $Folder $ports[0] $ports[1] -NoAutoStart:([bool] $NewPhp)
+    Set-Ports $Folder $ports[0] $ports[1] -NoAutoStart:($NewComponents.Count -gt 0)
     $probe = Join-Path $Folder 'root/probe-mysqli.php'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
     $exitId = [Guid]::NewGuid().ToString('N')
@@ -292,11 +309,9 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         if ($ExpectedMechanism -and $mechanism -notlike $ExpectedMechanism) {
             throw "Expected PHP path mechanism '$ExpectedMechanism', got '$mechanism'"
         }
-        if ($NewPhp) {
+        if ($NewComponents) {
             Wait-Until 'the Start buttons' { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
-            $php = Join-Path $Folder 'components/php'
-            Remove-Item -LiteralPath $php -Recurse -Force
-            Copy-Item -LiteralPath $NewPhp -Destination $php -Recurse
+            foreach ($zip in $NewComponents) { Install-Component $Folder $zip }
             # The first server's button changes to Stop, so the second click starts the other one.
             foreach ($ready in 1, 2) {
                 Wait-Until "Start button $ready" { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
@@ -674,6 +689,12 @@ public static class SimpleWampCiWindow
     public static bool ClosePhpPathWarning(IntPtr dialog) => PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
 }
 '@
+    if ($OnlyComponents) {
+        Invoke-ComponentScenarios
+        $global:LASTEXITCODE = 0
+        return
+    }
+
     # First headless run: use free ports on the runner and a fresh ZIP copy with a space in its path.
     $self = New-Copy 'self test'
     $currentIni = Join-Path $self 'app/settings/simplewamp.ini'
@@ -713,7 +734,7 @@ public static class SimpleWampCiWindow
     $pathCompatibilityFailure = $null
     try { Invoke-PathCompatibilityScenarios } catch { $pathCompatibilityFailure = $_; Write-Host "Path compatibility check failed: $_" }
 
-    if ($PhpSwaps) { Invoke-PhpSwapScenarios }
+    if ($ComponentZips) { Invoke-ComponentScenarios }
 
     # Kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'

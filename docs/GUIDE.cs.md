@@ -21,6 +21,10 @@ Kořen webu se nadále použije stiskem **Enter** nebo opuštěním pole. Musí 
 
 Okno lze táhnout levým tlačítkem myši za libovolnou neinteraktivní plochu, včetně karet a textu. Pole, tlačítka, přepínače, nabídky a odkazy fungují beze změny.
 
+### Balíčky komponent
+
+Hotové balíčky podporovaných větví jsou v [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Zastavte oba servery, smažte starou složku komponenty (například `components/php`), rozbalte ZIP do složky, ve které je `SimpleWAMP.exe`, a spusťte servery. Weby, databáze a nastavení zůstanou zachované. Zbytek kapitoly platí jen pro původní archivy výrobců.
+
 ### Ruční výměna komponent
 
 Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` nebo `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` je pouze záložní zdroj. Při startu spouštěč kontroluje přítomnost základních souborů (`components/apache2/bin/httpd.exe`, `components/php/php.exe`, `components/php/ext`, `components/php/httpd-php.conf`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) a při chybějících částech vypíše srozumitelnou hlášku.

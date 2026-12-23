@@ -212,9 +212,18 @@ class BuildTests(unittest.TestCase):
                 build.build_php(str(root / 'src'), str(root / 'out'), str(root), str(root / 'cacert.pem'))
             conf = (root / 'out/php/httpd-php.conf').read_text(encoding='ascii').splitlines()
             self.assertEqual([line for line in conf if not line.startswith('#')],
-                             ['LoadFile "../php/libcrypto-4-x64.dll"', 'LoadFile "../php/libssl-4-x64.dll"',
-                              'LoadModule php_module "../php/php8apache2_4.dll"'])
+                             ['LoadFile "${PHP_DIR}/libcrypto-4-x64.dll"', 'LoadFile "${PHP_DIR}/libssl-4-x64.dll"',
+                              'LoadModule php_module "${PHP_DIR}/php8apache2_4.dll"'])
             self.assertTrue((root / 'out/php/cacert.pem').is_file())
+
+    def test_component_index_lists_every_tested_php_set(self):
+        import build_components as bc
+        packages = [dict(component=c, version=v, revision=r)
+                    for c, v, r in (('php', '8.5.14', 1), ('php', '8.6.1', 2), ('apache', '2.4.72', 1))]
+        self.assertEqual(bc.tested_sets(packages), [{'php': '8.5.14-1', 'apache': '2.4.72-1'},
+                                                    {'php': '8.6.1-2', 'apache': '2.4.72-1'}])
+        self.assertTrue(bc.in_branch('8.4.29', '8.4'))
+        self.assertFalse(bc.in_branch('8.40.1', '8.4'))
 
     def test_php_ini_template_drops_directives_removed_in_later_branches(self):
         with tempfile.TemporaryDirectory() as work:
@@ -2158,7 +2167,7 @@ class OfflinePackageTests(unittest.TestCase):
                     self.assertIn(f'{directory}/{dll}', files)
             for name, lines in {
                 'httpd.conf': ('ServerRoot "{path}/components/apache2"', 'DocumentRoot "{rootdir}"',
-                               'Include "{path}/components/php/httpd-php.conf"',
+                               'Define PHP_DIR "{path}/components/php"', 'Include "{path}/components/php/httpd-php.conf"',
                                'PHPIniDir "{path}/components/php"', 'DefaultRuntimeDir "{path}/app/tmp"',
                                'PidFile "{path}/app/tmp/httpd.pid"', 'ErrorLog "{path}/app/logs/error.log"',
                                'Alias /phpmyadmin "{path}/components/phpmyadmin/"'),

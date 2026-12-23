@@ -54,9 +54,9 @@ jobs:
           PACKAGE_NAME: ${{ steps.package.outputs.name }}
         shell: pwsh
         run: |
-          python tests/build_php_swaps.py --out ci-output/php-swaps 8.3 8.5 8.6
+          python build/build_components.py --out ci-output/components --php 8.3 8.5 8.6
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios -PhpSwaps ci-output/php-swaps
+          ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios -ComponentZips ci-output/components
       - name: Test the WinForms status-strip accessibility lifecycle
         if: always() && steps.package.outcome == 'success'
         env:

@@ -289,12 +289,12 @@ def build_php(src_dir, out, vc_dir, cacert):
     for f in ('license.txt', 'php.ini-development', 'php.ini-production'):
         copy(os.path.join(src_dir, f), os.path.join(out, 'php', f))
     copy(cacert, os.path.join(out, 'php/cacert.pem'))
-    # Library names differ between PHP branches, so they belong to the component. Apache resolves
-    # them against its ServerRoot (components/apache2).
-    lines = ['# Included by app/settings/httpd.conf. Paths are relative to components/apache2.',
+    # Library names differ between PHP branches, so they belong to the component. The folder name
+    # does not: httpd.conf defines PHP_DIR, so the same files work from any folder.
+    lines = ['# Included by app/settings/httpd.conf, which defines PHP_DIR as this folder.',
              '# This folder is not on the DLL search path of httpd: preload the libraries, dependencies first.',
-             *(f'LoadFile "../php/{n}"' for n in topo_order(set(libs), files)),
-             'LoadModule php_module "../php/php8apache2_4.dll"', '']
+             *(f'LoadFile "${{PHP_DIR}}/{n}"' for n in topo_order(set(libs), files)),
+             'LoadModule php_module "${PHP_DIR}/php8apache2_4.dll"', '']
     with open(os.path.join(out, 'php/httpd-php.conf'), 'w', encoding='ascii', newline='\r\n') as f:
         f.write('\n'.join(lines))
 
@@ -622,10 +622,14 @@ def check_dependencies(out):
     log('DLL dependency check: OK (only Windows system DLLs are external)')
 
 
-def check_vc_runtime(out, vc_ver):
-    need = max(linker_version(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
+def newest_linker(out):
+    return max(linker_version(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
                if f.lower().endswith(('.exe', '.dll', '.so'))
                and not f.lower().startswith(('vcruntime', 'msvcp')))
+
+
+def check_vc_runtime(out, vc_ver):
+    need = newest_linker(out)
     if vc_ver[:2] < need:
         raise SystemExit(f'VC runtime {vc_ver} older than newest linker {need}')
     log(f'VC runtime {vc_ver[0]}.{vc_ver[1]} >= newest linker {need[0]}.{need[1]}: OK')

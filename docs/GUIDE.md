@@ -21,6 +21,10 @@ The web root still applies on **Enter** or on leaving the field. Choose an exist
 
 Drag the window with the left mouse button from any non-interactive area, including cards and text. Inputs, buttons, switches, dropdowns and links keep their normal behaviour.
 
+### Component packages
+
+Ready-made packages of supported branches are in [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Stop both servers, delete the old component folder (for example `components/php`), extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers. Sites, databases and settings are kept. The rest of this chapter applies only to upstream archives.
+
 ### Manual component swap
 
 Versions shown in **About** are read directly from the actual files (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` or `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` is only a fallback. On startup the launcher verifies the required package files (`components/apache2/bin/httpd.exe`, `components/php/php.exe`, `components/php/ext`, `components/php/httpd-php.conf`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) and reports any missing parts clearly.
