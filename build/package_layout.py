@@ -25,7 +25,7 @@ EXACT_CONTENTS = {
     COMPONENTS: frozenset(f'{COMPONENTS}/{name}/' for name in ('apache2', 'php', 'mysql', 'phpmyadmin')),
     DATA: frozenset({f'{MARIA_DATA}/'}),
     DOCS: frozenset(f'{DOCS}/{name}' for name in ('GUIDE.md', 'GUIDE.cs.md', 'THIRD-PARTY.md', 'BUILD-INFO.txt', 'CHANGELOG.md')),
-    SETTINGS: frozenset({f'{LANG}/', *(f'{SETTINGS}/{name}' for name in ('httpd.conf', 'php.ini', 'my.ini'))}),
+    SETTINGS: frozenset({f'{LANG}/', *(f'{SETTINGS}/{name}' for name in ('httpd.conf', 'php.ini', 'my.ini', 'phpmyadmin.php'))}),
     LANG: frozenset(f'{LANG}/{name}.ini' for name in ('cs', 'en')),
     TMP: frozenset({f'{TMP}/.keep'}),
 }

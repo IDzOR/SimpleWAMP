@@ -106,6 +106,7 @@ namespace SimpleWamp.App
                 if (leavingSettings) settingsPage.RevertInvalidFields();
             }
             CurrentPage = page;
+            if (page == Page.About) aboutPage.RefreshVersions();
             foreach (var entry in pages) entry.Value.Visible = entry.Key == page;
             navRail.SetActivePage(page);
             if (theme != null) LayoutAll();
@@ -213,6 +214,7 @@ namespace SimpleWamp.App
             bool hadConflict = !string.IsNullOrEmpty(serverConflicts[index]);
             bool hasConflict = !string.IsNullOrEmpty(conflictMessage);
             bool conflictChanged = (serverConflicts[index] != conflictMessage);
+            if (CurrentPage == Page.About && serverStatuses[index] != status) aboutPage.RefreshVersions();
             serverStatuses[index] = status;
             serverCanStop[index] = canStop;
             controlsEnabled = enabled;

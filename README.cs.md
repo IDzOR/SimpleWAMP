@@ -20,7 +20,7 @@
   <img src="assets/screenshots/about-dark-cs.png" width="48%" alt="O programu">
 </p>
 
-SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdmin** s nativním spouštěčem WinForms (~360 KB) do jediného přenosného archivu o velikosti **~39 MB**. Žádný instalátor, žádné služby Windows, žádný zápis do registrů, žádný těžkopádný Electron — stačí rozbalit kamkoli (klidně na flash disk) a spustit.
+SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdmin** s nativním spouštěčem WinForms (~400 KB) do jediného přenosného archivu o velikosti **~39 MB**. Žádný instalátor, žádné služby Windows, žádný zápis do registrů, žádný těžkopádný Electron — stačí rozbalit kamkoli (klidně na flash disk) a spustit.
 
 ## Proč SimpleWAMP?
 
@@ -32,17 +32,19 @@ SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdm
 - **Chytrá detekce obsazených portů** — když port `8080` nebo `3307` drží jiný program, SimpleWAMP ukáže jeho název a PID a jedním kliknutím vás přepne přímo na pole portu.
 - **Zvládá mezery i diakritiku** — bez potíží běží ve složkách s mezerami a pro rozšíření PHP si u cest s diakritikou umí automaticky pomoci ASCII aliasem.
 - **Bezpečný a soukromý ve výchozím nastavení** — Apache i MariaDB poslouchají jen na loopbacku (`127.0.0.1`), při ukončení se vypínají ladně a aplikace nikam neodesílá žádná data.
-- **Průhledný a snadno udržovatelný** — čitelné šablony konfigurací v `app/settings/`, logy na jedno kliknutí, skutečné verze čtené přímo ze souborů a snadná ruční výměna komponent.
+- **Výměna komponent bez ztráty práce** — zastavíte servery, vyměníte jednu složku a znovu je spustíte. Na výběr je PHP 8.3, 8.4, 8.5 a 8.6; weby, databáze i nastavení zůstanou a spouštěč může být celou dobu otevřený.
+- **Užitečná úvodní stránka** — `http://localhost:8080/` vypíše weby v kořenové složce, ukáže nainstalované verze a `phpinfo()` má na jedno kliknutí.
+- **Průhledný a snadno udržovatelný** — čitelné šablony konfigurací v `app/settings/`, logy na jedno kliknutí, a čísla verzí čtená přímo z nainstalovaných souborů.
 
 ## Co je uvnitř
 
 | Komponenta | Větev / cíl | Poznámka |
 |---|---|---|
-| **Spouštěč SimpleWAMP** | .NET Framework 4.8 (x64) | Nativní WinForms GUI, ~360 KB, GPL-3.0 |
+| **Spouštěč SimpleWAMP** | .NET Framework 4.8 (x64) | Nativní WinForms GUI, ~400 KB, GPL-3.0 |
 | **Apache HTTP Server** | 2.4.x (VS18 x64) | Build Apache Lounge Win64, `mod_rewrite`, `headers`, `expires`, `deflate` |
-| **PHP** | 8.4.x Thread Safe (x64) | 17 zapnutých rozšíření: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
+| **PHP** | 8.4.x Thread Safe (x64) | Lze vyměnit za 8.3, 8.5 nebo 8.6. 17 zapnutých rozšíření: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
 | **MariaDB** | 11.4.x (x64) | Předinicializovaný `utf8mb4` datadir, pouze loopback |
-| **phpMyAdmin** | 5.2.x | Připravený na `/phpmyadmin/` |
+| **phpMyAdmin** | 5.2.x | Připravený na `/phpmyadmin/`, včetně oblíbených a uložených dotazů |
 | **VC++ Runtime** | Přibalené DLL | Přímo vedle binárek — není nutné instalovat Redistributable |
 
 ## Rychlý start
@@ -52,11 +54,29 @@ SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdm
 1. Stáhněte ZIP balík a rozbalte jej do zapisovatelné složky.
 2. Spusťte `SimpleWAMP.exe`.
 3. Otevřete prohlížeč:
-   - **Lokální web:** `http://localhost:8080/` (soubory patří do `root\`)
+   - **Lokální web:** `http://localhost:8080/` (každý web dejte do vlastní složky v `root\`)
    - **phpMyAdmin:** `http://localhost:8080/phpmyadmin/`
    - **MariaDB:** `127.0.0.1:3307` — uživatel `root`, počáteční heslo `simplew`
 
 > Určeno pro lokální vývoj. Pro jakákoli reálná data změňte výchozí heslo `root` a nezpřístupňujte server do nedůvěryhodné sítě.
+
+## Výměna komponent
+
+Hotové balíčky Apache, PHP 8.3–8.6, MariaDB a phpMyAdmin vycházejí v **[SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components)**.
+
+1. Zastavte oba servery.
+2. Smažte starou složku komponenty, například `components\php`.
+3. Rozbalte balíček do složky, ve které je `SimpleWAMP.exe`, a spusťte servery.
+
+Před výměnou MariaDB zazálohujte `data\mysql`. Použít jde i původní archivy výrobců, jen s několika kroky navíc podle [návodu](docs/GUIDE.cs.md).
+
+## Přechod ze starší verze
+
+1. Ukončete starý SimpleWAMP a novou verzi rozbalte do **nové složky**. Nerozbalujte ji přes starou.
+2. Před prvním spuštěním nahraďte novou složku `data\mysql` tou starou a ze starého `root` zkopírujte složky s weby. Starý `root\index.php` vynechte, pokud to není vaše vlastní stránka.
+3. Spusťte novou verzi a v Nastavení upravte porty a další volby. Starou složku si nechte, dokud weby nezkontrolujete.
+
+Pokud pak phpMyAdmin hlásí nedostupné úložiště nastavení, otevřete odkaz v hlášce a klikněte na **Vytvořit**. Novinky jsou v [seznamu změn](CHANGELOG.md).
 
 ## Struktura balíku
 
@@ -80,6 +100,7 @@ SimpleWAMP-…/
     ├── docs/
     │   ├── GUIDE.md
     │   ├── GUIDE.cs.md
+    │   ├── CHANGELOG.md
     │   ├── THIRD-PARTY.md
     │   └── BUILD-INFO.txt
     └── tmp/
@@ -89,7 +110,7 @@ Weby patří do `root/`. Nastavení spouštěče a šablony jsou v `app/settings
 
 ## Dokumentace
 
-Kompletní uživatelský a technický návod — nastavení, ruční výměna komponent, ikona v trayi, řešení problémů, `--selftest` a sestavení ze zdrojových kódů:
+Kompletní uživatelský a technický návod — nastavení, výměna komponent, ikona v trayi, řešení problémů, `--selftest` a sestavení ze zdrojových kódů:
 
 - **[Uživatelský a technický návod (Čeština)](docs/GUIDE.cs.md)**
 - **[User & Technical Guide (English)](docs/GUIDE.md)**

@@ -26,6 +26,7 @@ namespace SimpleWamp.Core
             CheckFile("Apache", PackageLayout.Relative.ApacheExe);
             CheckFile("PHP", PackageLayout.Relative.PhpExe);
             CheckDirectory("PHP", PackageLayout.Relative.PhpExt);
+            CheckFile("PHP", PackageLayout.Relative.PhpApacheConf);
             CheckFile("MariaDB", PackageLayout.Relative.MariaDbExe);
             var missingData = CheckServerData(folder, ServerKind.MariaDb);
             if (missingData != null) missing.Add(missingData);

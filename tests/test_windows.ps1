@@ -2,6 +2,8 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $PackageZip,
     [Parameter(Mandatory, ParameterSetName = 'Package')] [string] $WorkDirectory,
+    [Parameter(ParameterSetName = 'Package')] [string] $ComponentZips,
+    [Parameter(ParameterSetName = 'Package')] [switch] $OnlyComponents,
     [Parameter(ParameterSetName = 'Package')] [string] $Readme = (Join-Path $PSScriptRoot '../docs/GUIDE.md'),
     [Parameter(Mandatory, ParameterSetName = 'Screenshots')] [string] $ScreenshotDirectory
 )
@@ -100,7 +102,8 @@ function Wait-StackReady([string] $Folder, [int] $WebPort, [int] $DbPort) {
 
 function Assert-HttpOk([int] $Port) {
     $reply = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -NoProxy -TimeoutSec 10
-    if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch 'PHP Version \d+\.\d+') {
+    if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch 'PHP <strong>\d+\.\d+' -or
+        $reply.Content -notmatch 'Apache <strong>2\.\d+\.\d+<' -or $reply.Content -notmatch 'MariaDB <strong>\d+\.\d+\.\d+<') {
         throw "The package did not serve its PHP start page on port $Port"
     }
 }
@@ -128,10 +131,11 @@ function Read-IniShared([string] $Path) {
     } finally { $fs.Dispose() }
 }
 
-function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized) {
+function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized, [switch] $NoAutoStart) {
     $ini = Join-Path $Folder 'app/settings/simplewamp.ini'
     $lines = @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort", '[launcher]', 'language=en', 'close_to_tray=1')
     if ($StartMinimized) { $lines += 'start_minimized=1' }
+    if ($NoAutoStart) { $lines += 'auto_start=0' }
     [IO.File]::WriteAllLines($ini, $lines, [Text.UTF8Encoding]::new($false))
 }
 
@@ -217,10 +221,51 @@ function Get-PhpStartupWarnings([string] $Folder) {
     }
 }
 
+function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
+    $secret = [IO.File]::ReadAllText((Join-Path $Folder 'app/settings/phpmyadmin.secret'))
+    if ($secret -cnotmatch '\A[0-9a-f]{32}\z') { throw 'The launcher did not create the phpMyAdmin cookie key' }
+    $url = "http://127.0.0.1:$Port/phpmyadmin/index.php?route=/"
+    $page = Invoke-WebRequest -Uri $url -SessionVariable session -NoProxy -TimeoutSec 60
+    $token = [regex]::Match($page.Content, 'name="token" value="([^"]+)"').Groups[1].Value
+    if (!$token) { throw 'phpMyAdmin did not show its login form' }
+    $form = @{ pma_username = 'root'; pma_password = 'simplew'; server = '1'; route = '/'; token = [Net.WebUtility]::HtmlDecode($token) }
+    $page = Invoke-WebRequest -Uri $url -Method Post -Body $form -WebSession $session -NoProxy -TimeoutSec 60
+    if ($page.Content -match 'name="pma_username"' -or $page.Content -notmatch 'route=/logout') {
+        throw 'phpMyAdmin did not log in as root'
+    }
+    if ($page.Content -match 'blowfish_secret') { throw 'phpMyAdmin rejected its cookie key' }
+    if ($page.Content -match '/check-relations') { throw 'phpMyAdmin has no configuration storage in the packaged database' }
+}
+
+function Invoke-ComponentScenarios {
+    # Replace components in an open launcher with stopped servers, then start them with the Overview buttons.
+    # Every PHP is tested together with all other component ZIPs in the folder.
+    $all = @(Get-ChildItem -LiteralPath $ComponentZips -Filter '*.zip' -File)
+    $phpZips = @($all | Where-Object Name -match '^php-\d')
+    $others = @($all | Where-Object Name -notmatch '^php-\d')
+    if (!$phpZips) { throw "No PHP component in $ComponentZips" }
+    foreach ($zip in $phpZips) {
+        $branch = [regex]::Match($zip.Name, '^php-(\d+\.\d+)\.').Groups[1].Value
+        $folder = New-Copy "components $($zip.BaseName)"
+        [void](Invoke-PhpPathProbe $folder "PHP $branch swap" -ExpectedPhp $branch -NewComponents (@($zip) + $others).FullName)
+        Assert-NoStackProcesses $folder
+        Write-Host "PASS components: $($zip.BaseName) with $(if ($others) { $others.BaseName -join ', ' } else { 'the packaged components' })"
+    }
+}
+
+function Install-Component([string] $Folder, [string] $Zip) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try { $roots = @($archive.Entries.FullName | ForEach-Object { ($_ -split '/')[0..1] -join '/' } | Sort-Object -Unique) }
+    finally { $archive.Dispose() }
+    if ($roots.Count -ne 1 -or $roots[0] -notmatch '^components/\w+$') { throw "Unexpected folders in $Zip`: $roots" }
+    Remove-Item -LiteralPath (Join-Path $Folder $roots[0]) -Recurse -Force
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Folder)
+}
+
 function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
-    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded) {
+    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '', [string[]] $NewComponents = @()) {
     $ports = @(New-Ports 2)
-    Set-Ports $Folder $ports[0] $ports[1]
+    Set-Ports $Folder $ports[0] $ports[1] -NoAutoStart:($NewComponents.Count -gt 0)
     $probe = Join-Path $Folder 'root/probe-mysqli.php'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
     $exitId = [Guid]::NewGuid().ToString('N')
@@ -264,6 +309,18 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         }
         if ($ExpectedMechanism -and $mechanism -notlike $ExpectedMechanism) {
             throw "Expected PHP path mechanism '$ExpectedMechanism', got '$mechanism'"
+        }
+        if ($NewComponents) {
+            Wait-Until 'the Start buttons' { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
+            foreach ($zip in $NewComponents) { Install-Component $Folder $zip }
+            # The first server's button changes to Stop, so the second click starts the other one.
+            foreach ($ready in 1, 2) {
+                Wait-Until "Start button $ready" { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
+                if (![SimpleWampCiWindow]::Click([SimpleWampCiWindow]::FindButton($proc.Id, 'Start'))) { throw 'Could not click Start' }
+                Wait-Until "$ready started server(s)" {
+                    @(Select-String -LiteralPath $launcherLog -Pattern '(Apache|MariaDB): ready on').Count -ge $ready
+                }
+            }
         }
         Wait-StackReady $Folder $ports[0] $ports[1]
         if ($noAlias) {
@@ -310,6 +367,16 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
                 throw 'HTTP PHP did not complete mysqli and SELECT VERSION() without PHP Startup warnings'
             }
             Write-Host "PASS $Label`: HTTP mysqli extension, TCP authentication and SELECT VERSION() ($mechanism)"
+            if ($ExpectedPhp) {
+                if (!([string] $reply.version).StartsWith("$ExpectedPhp.")) { throw "Expected PHP $ExpectedPhp, got $($reply.version)" }
+                $phpLog = Join-Path $Folder 'app/logs/php_error.log'
+                if ((Test-Path -LiteralPath $phpLog) -and (Get-Item -LiteralPath $phpLog).Length) {
+                    Get-Content -LiteralPath $phpLog | Write-Host
+                    throw "PHP $ExpectedPhp reported problems with the packaged php.ini"
+                }
+            }
+            Assert-PhpMyAdminLogin $Folder $ports[0]
+            Write-Host "PASS $Label`: phpMyAdmin login on PHP $($reply.version)"
             $outcome = "PASS ($mechanism)"
         }
         if ($noAlias) {
@@ -585,9 +652,50 @@ public static class SimpleWampCiWindow
         return found;
     }
 
+    public static IntPtr FindButton(uint launcherId, string name)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != launcherId || !IsWindowVisible(window)) return true;
+            EnumChildWindows(window, (child, unused) =>
+            {
+                if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+                var kind = new StringBuilder(256);
+                GetClassName(child, kind, kind.Capacity);
+                if (!kind.ToString().StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase)) return true;
+                var text = new StringBuilder(256);
+                IntPtr ignored;
+                SendMessageTimeout(child, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out ignored); // WM_GETTEXT
+                if (text.ToString() != name) return true;
+                found = child;
+                return false;
+            }, IntPtr.Zero);
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static bool Click(IntPtr button)
+    {
+        IntPtr ignored;
+        return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, null, 2, 5000, out ignored) != IntPtr.Zero; // BM_CLICK
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
+
     public static bool ClosePhpPathWarning(IntPtr dialog) => PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
 }
 '@
+    if ($OnlyComponents) {
+        Invoke-ComponentScenarios
+        $global:LASTEXITCODE = 0
+        return
+    }
+
     # First headless run: use free ports on the runner and a fresh ZIP copy with a space in its path.
     $self = New-Copy 'self test'
     $currentIni = Join-Path $self 'app/settings/simplewamp.ini'
@@ -626,6 +734,8 @@ public static class SimpleWampCiWindow
     $publicCopy = Join-Path (Join-Path $env:PUBLIC 'Documents') ("SimpleWAMP CI " + [Guid]::NewGuid().ToString('N'))
     $pathCompatibilityFailure = $null
     try { Invoke-PathCompatibilityScenarios } catch { $pathCompatibilityFailure = $_; Write-Host "Path compatibility check failed: $_" }
+
+    if ($ComponentZips) { Invoke-ComponentScenarios }
 
     # Kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'

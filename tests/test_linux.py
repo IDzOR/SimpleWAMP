@@ -70,7 +70,7 @@ def wait_port(port, t=30):
 validate_package_layout(PKG)
 check('staged package layout', True)
 check('settings directory ships only templates and languages',
-      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'lang'})
+      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'phpmyadmin.php', 'lang'})
 zpath = PKG.rstrip('/') + '.zip'
 version, _ = validate_package_identity(PKG, zpath if os.path.isfile(zpath) else None)
 with open(os.path.join(PKG, 'SimpleWAMP.exe'), 'rb') as exe:
@@ -144,6 +144,9 @@ try:
     os.makedirs(os.path.join(tmp, 'app/settings'))
     with open(os.path.join(tmp, 'app/settings/simplewamp.ini'), 'w', encoding='utf-8') as ini:
         ini.write(f'[servers]\nmariadb_port={dbport}\n')
+    shutil.copy(os.path.join(PKG, 'app/settings/phpmyadmin.php'), os.path.join(tmp, 'app/settings'))
+    with open(os.path.join(tmp, 'app/settings/phpmyadmin.secret'), 'w', encoding='ascii') as secret:
+        secret.write(os.urandom(16).hex())  # The launcher creates it on Windows.
     os.makedirs(os.path.join(tmp, 'app/tmp/phpmyadmin'))
     webport = free_port()
     procs.append(subprocess.Popen(
@@ -161,6 +164,7 @@ try:
     page = op.open(base + 'index.php?route=/', body).read().decode()
     logged = 'logout' in page.lower() and 'pma_username' not in page
     check('phpMyAdmin cookie login root/simplew', logged)
+    check('phpMyAdmin configuration storage is ready', logged and '/check-relations' not in page)
     page = op.open(base + 'index.php?route=/server/databases').read().decode()
     check('phpMyAdmin server info', '11.4' in page or 'MariaDB' in page or 'information_schema' in page)
 
@@ -169,17 +173,21 @@ try:
     procs.append(subprocess.Popen(['php', '-S', f'127.0.0.1:{rootport}', '-t', os.path.join(PKG, 'root')],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     wait_port(rootport)
-    page = urllib.request.urlopen(f'http://127.0.0.1:{rootport}/index.php').read().decode('latin-1')
+    start = f'http://127.0.0.1:{rootport}/'
+    page = urllib.request.urlopen(start + 'index.php').read().decode()
     errs = re.findall(r'(Fatal error|Parse error|Warning|Deprecated)</b>', page)
-    check('root/index.php renders', 'phpinfo' in page.lower() or 'PHP Version' in page, f'php errors: {errs or "none"}')
-    check('start page lists new versions', 'MariaDB 11' in page and 'Apache 2.4' in page)
+    check('root/index.php renders', 'PHP <strong>' in page and not errs, f'php errors: {errs or "none"}')
+    pma_version = glob.glob(os.path.join(COMPONENTS, 'phpmyadmin/RELEASE-DATE-*'))[0].rsplit('-', 1)[1]
+    check('start page reads versions from the installed components',
+          'MariaDB <strong>11.4.' in page and 'Apache <strong>2.4.' in page and f'phpMyAdmin <strong>{pma_version}<' in page)
+    check('start page offers phpinfo', 'PHP Version' in urllib.request.urlopen(start + '?phpinfo').read().decode())
 
     # ------------------------------------------------- httpd.conf syntax
     conf = open(os.path.join(PKG, 'app/settings/httpd.conf'), encoding='utf-8').read()
     conf = conf.replace('{rootdir}', '{path}/root').replace('{path}', PKG).replace('{port}', str(free_port()))
     out = []
     for line in conf.splitlines():
-        if line.startswith(('LoadFile', 'LoadModule php_module', 'PHPIniDir', 'ThreadsPerChild')):
+        if line.startswith(('Include ', 'PHPIniDir', 'ThreadsPerChild')):
             continue
         mm = re.match(r'LoadModule (\w+) modules/(mod_\w+\.so)', line)
         if mm:

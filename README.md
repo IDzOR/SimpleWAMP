@@ -20,7 +20,7 @@
   <img src="assets/screenshots/about-dark.png" width="48%" alt="About">
 </p>
 
-SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack with a native WinForms launcher (~360 KB) in a single **~39 MB** portable archive. No installer, no Windows services, no registry entries, no heavy Electron shell — extract to any folder (even a USB stick) and run.
+SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack with a native WinForms launcher (~400 KB) in a single **~39 MB** portable archive. No installer, no Windows services, no registry entries, no heavy Electron shell — extract to any folder (even a USB stick) and run.
 
 ## Why SimpleWAMP?
 
@@ -32,17 +32,19 @@ SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack
 - **Smart port-conflict detection** — if another program holds port `8080` or `3307`, SimpleWAMP identifies the process and PID and jumps straight to the port field in one click.
 - **Spaces & diacritics ready** — works out of the box in folders with spaces and handles non-ASCII paths automatically for PHP extensions.
 - **Safe & private by default** — Apache and MariaDB bind exclusively to loopback (`127.0.0.1`), shut down gracefully on exit, and never phone home.
-- **Transparent & easy to maintain** — clean config templates in `app/settings/`, one-click access to all logs, live version inspection directly from binaries, and straightforward manual component swaps.
+- **Swap components, keep your work** — stop the servers, replace one component folder and start again. Choose PHP 8.3, 8.4, 8.5 or 8.6; sites, databases and settings stay untouched, and the launcher can stay open.
+- **Useful start page** — `http://localhost:8080/` lists the sites in your web root, shows the installed versions and has `phpinfo()` one click away.
+- **Transparent & easy to maintain** — clean config templates in `app/settings/`, one-click access to all logs, and version numbers read directly from the installed files.
 
 ## What's inside
 
 | Component | Branch / Target | Notes |
 |---|---|---|
-| **SimpleWAMP Launcher** | .NET Framework 4.8 (x64) | Native WinForms GUI, ~360 KB, GPL-3.0 |
+| **SimpleWAMP Launcher** | .NET Framework 4.8 (x64) | Native WinForms GUI, ~400 KB, GPL-3.0 |
 | **Apache HTTP Server** | 2.4.x (VS18 x64) | Apache Lounge Win64 build, `mod_rewrite`, `headers`, `expires`, `deflate` |
-| **PHP** | 8.4.x Thread Safe (x64) | 17 extensions pre-enabled: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
+| **PHP** | 8.4.x Thread Safe (x64) | Replaceable with 8.3, 8.5 or 8.6. 17 extensions pre-enabled: `curl`, `exif`, `fileinfo`, `gd`, `mbstring`, `mysqli`, `openssl`, `pdo_mysql`, `pdo_pgsql`, `pdo_sqlite`, `pgsql`, `soap`, `sockets`, `sodium`, `sqlite3`, `tidy`, `zip` |
 | **MariaDB** | 11.4.x (x64) | Pre-initialized `utf8mb4` datadir, loopback-only |
-| **phpMyAdmin** | 5.2.x | Ready at `/phpmyadmin/` |
+| **phpMyAdmin** | 5.2.x | Ready at `/phpmyadmin/`, including bookmarks and saved queries |
 | **VC++ Runtime** | App-local DLLs | Bundled next to binaries — no separate redistributable needed |
 
 ## Quick start
@@ -52,11 +54,29 @@ SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack
 1. Download the package ZIP and extract it to a writable folder.
 2. Run `SimpleWAMP.exe`.
 3. Open your browser:
-   - **Local web:** `http://localhost:8080/` (files live in `root\`)
+   - **Local web:** `http://localhost:8080/` (put each site in its own folder in `root\`)
    - **phpMyAdmin:** `http://localhost:8080/phpmyadmin/`
    - **MariaDB:** `127.0.0.1:3307` — user `root`, initial password `simplew`
 
 > For local development only. Change the initial `root` password before storing real data, and do not expose the stack to untrusted networks.
+
+## Changing components
+
+Ready-made packages of Apache, PHP 8.3–8.6, MariaDB and phpMyAdmin are published in **[SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components)**.
+
+1. Stop both servers.
+2. Delete the old component folder, for example `components\php`.
+3. Extract the package into the folder with `SimpleWAMP.exe` and start the servers.
+
+Back up `data\mysql` before replacing MariaDB. Upstream archives work too, with a few extra steps described in the [guide](docs/GUIDE.md).
+
+## Updating from an older version
+
+1. Exit the old SimpleWAMP and extract the new version into a **new folder**. Do not extract it over the old one.
+2. Before the first start, replace the new `data\mysql` with the old one and copy your site folders from the old `root`. Leave out the old `root\index.php` unless it is your own page.
+3. Start the new version and set your ports and other options in Settings. Keep the old folder until you have checked your sites.
+
+If phpMyAdmin then reports missing configuration storage, open the link in the message and click **Create**. See the [changelog](CHANGELOG.md) for what is new.
 
 ## Package structure
 
@@ -80,6 +100,7 @@ SimpleWAMP-…/
     ├── docs/
     │   ├── GUIDE.md
     │   ├── GUIDE.cs.md
+    │   ├── CHANGELOG.md
     │   ├── THIRD-PARTY.md
     │   └── BUILD-INFO.txt
     └── tmp/
@@ -89,7 +110,7 @@ Put sites in `root/`. Launcher settings and templates are in `app/settings/`; lo
 
 ## Documentation
 
-Full technical documentation — settings, manual component swapping, tray icons, troubleshooting, `--selftest`, and building from source:
+Full technical documentation — settings, component swapping, tray icons, troubleshooting, `--selftest`, and building from source:
 
 - **[User & Technical Guide (English)](docs/GUIDE.md)**
 - **[Uživatelský a technický návod (Čeština)](docs/GUIDE.cs.md)**

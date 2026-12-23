@@ -4,6 +4,20 @@ Notable changes are recorded here. Versions use `MAJOR.MINOR.PATCH`: PATCH for
 fixes or small changes, MINOR for new features, and MAJOR for incompatible
 changes. Versions before 1.0.0 are part of the development series.
 
+## [0.5.2]
+
+### Changed
+
+- PHP can be replaced with another branch from 8.3 to 8.6 without editing the Apache configuration. The PHP folder now names its own libraries in `httpd-php.conf`.
+- phpMyAdmin settings moved to `app/settings/phpmyadmin.php`, so replacing phpMyAdmin no longer loses them.
+- The start page lists the sites and files in the web root and shows `phpinfo()` in a collapsible section. Its versions come from the installed components.
+
+### Fixed
+
+- Every extracted package creates its own phpMyAdmin cookie key on first start. The key used to be the same in all downloads of a version.
+- The package contains the `phpmyadmin` database, so phpMyAdmin no longer reports missing configuration storage. With databases copied from an older version, create it once from the link in that message.
+- A component can be replaced while SimpleWAMP is open and its servers are stopped. Starting a server now recreates its configuration, and **About** shows the new version.
+
 ## [0.5.1]
 
 First public release.

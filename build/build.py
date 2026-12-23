@@ -8,11 +8,9 @@ Linux binary of the exact same version. Python 3.12+, standard library only.
 """
 import argparse
 import hashlib
-import html
 import json
 import os
 import re
-import secrets
 import shutil
 import socket
 import struct
@@ -29,7 +27,7 @@ from cab import extract_cab  # noqa: E402
 from peimports import closure, imports  # noqa: E402
 from launcher_version import assert_launcher_details, assert_launcher_version  # noqa: E402
 from package_layout import (  # noqa: E402
-    COMMIT_ID, COMPONENTS, DOCS, LANG, LOGS, MARIA_DATA, PMA_TMP, SETTINGS, TMP,
+    COMMIT_ID, COMPONENTS, DOCS, LANG, LOGS, MARIA_DATA, SETTINGS, TMP,
     changelog_errors, package_name, valid_version, validate_package_identity, validate_package_layout,
 )
 
@@ -117,14 +115,16 @@ def download(url, cache, name, sha256=None, *, refresh_mismatch=False):
     return dest, digest
 
 
-def resolve_sources():
-    src = {}
-    # PHP
-    rel = json.loads(fetch('https://windows.php.net/downloads/releases/releases.json', False))[PHP_BRANCH]
+def php_source(branch):
+    rel = json.loads(fetch('https://windows.php.net/downloads/releases/releases.json', False))[branch]
     key = next(k for k in rel if k.startswith('ts-') and k.endswith('-x64'))
     z = rel[key]['zip']
-    src['php'] = dict(version=rel['version'], name=z['path'], sha256=z['sha256'],
-                      url='https://windows.php.net/downloads/releases/' + z['path'])
+    return dict(version=rel['version'], name=z['path'], sha256=z['sha256'],
+                url='https://windows.php.net/downloads/releases/' + z['path'])
+
+
+def resolve_sources():
+    src = {'php': php_source(PHP_BRANCH)}
     # MariaDB (Windows zip + Linux bintar of the same version for datadir init)
     j = json.loads(fetch(f'https://downloads.mariadb.org/rest-api/mariadb/{MARIADB_BRANCH}/latest/', False))
     files = [f for r in j['releases'].values() for f in r['files']]
@@ -271,7 +271,7 @@ def build_apache(src_dir, out, vc_dir):
     return '\n'.join(lines)
 
 
-def build_php(src_dir, out, vc_dir):
+def build_php(src_dir, out, vc_dir, cacert):
     start = ['php8apache2_4.dll', 'php.exe'] + [f'php_{e}.dll' for e in PHP_EXTENSIONS]
     for s in start:
         if not os.path.exists(os.path.join(src_dir, 'ext' if s.startswith('php_') else '', s)):
@@ -287,8 +287,15 @@ def build_php(src_dir, out, vc_dir):
         copy(os.path.join(vc_dir, dll), os.path.join(out, 'php', dll))
     for f in ('license.txt', 'php.ini-development', 'php.ini-production'):
         copy(os.path.join(src_dir, f), os.path.join(out, 'php', f))
-    order = topo_order(set(libs), files)
-    return '\n'.join(f'LoadFile "{{path}}/{COMPONENTS}/php/{n}"' for n in order)
+    copy(cacert, os.path.join(out, 'php/cacert.pem'))
+    # Library names differ between PHP branches, so they belong to the component. The folder name
+    # does not: httpd.conf defines PHP_DIR, so the same files work from any folder.
+    lines = ['# Included by app/settings/httpd.conf, which defines PHP_DIR as this folder.',
+             '# This folder is not on the DLL search path of httpd: preload the libraries, dependencies first.',
+             *(f'LoadFile "${{PHP_DIR}}/{n}"' for n in topo_order(set(libs), files)),
+             'LoadModule php_module "${PHP_DIR}/php8apache2_4.dll"', '']
+    with open(os.path.join(out, 'php/httpd-php.conf'), 'w', encoding='ascii', newline='\r\n') as f:
+        f.write('\n'.join(lines))
 
 
 def php_ini_template(src_dir):
@@ -317,6 +324,9 @@ def php_ini_template(src_dir):
     setv('mysqli.default_port', '{mysqlport}')
     setv('curl.cainfo', package_path(f'{COMPONENTS}/php/cacert.pem'))
     setv('openssl.cafile', package_path(f'{COMPONENTS}/php/cacert.pem'))
+    # Removed or deprecated in PHP 8.5; both lines only repeat the default. One template serves every branch.
+    for key in ('disable_classes', 'report_memleaks'):
+        t = re.sub(rf'^(?={key}\s*=)', ';', t, flags=re.M)
     for e in PHP_EXTENSIONS:
         pat = re.compile(rf'^;extension={re.escape(e)}\s*$', re.M)
         if pat.search(t):
@@ -362,21 +372,6 @@ def build_pma(src_dir, out):
     shutil.copytree(src_dir, dst, ignore=ign)
     with open(os.path.join(TEMPLATES, 'config.inc.php'), encoding='utf-8') as template:
         cfg = template.read()
-    cfg = cfg.replace('@@BLOWFISH@@', secrets.token_hex(16)).replace('@@PMA_TMP@@', PMA_TMP)  # 32 chars
-    port_config = """// An empty port uses mysqli.default_port from php.ini.
-$cfg['Servers'][$i]['port'] = '';
-// Read the current port from the launcher's settings.
-$launcherIni = dirname(__DIR__, 2) . '/@@SETTINGS@@/simplewamp.ini';
-if (is_file($launcherIni)) {
-    $settings = parse_ini_file($launcherIni, true, INI_SCANNER_RAW);
-    $port = filter_var($settings['servers']['mariadb_port'] ?? null, FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1, 'max_range' => 65535]]);
-    if ($port !== false) {
-        $cfg['Servers'][$i]['port'] = (string) $port;
-    }
-}
-""".rstrip()
-    cfg = cfg.replace('// @@DBPORT@@', port_config.replace('@@SETTINGS@@', SETTINGS))
     with open(os.path.join(dst, 'config.inc.php'), 'w', encoding='utf-8', newline='\r\n') as f:
         f.write(cfg)
 
@@ -389,7 +384,13 @@ def free_port():
     return p
 
 
-def init_datadir(linux_dir, datadir, work):
+def pma_storage_sql(components):
+    """The database phpMyAdmin uses for bookmarks, saved queries and other optional features."""
+    with open(os.path.join(components, 'phpmyadmin/sql/create_tables.sql'), encoding='utf-8') as f:
+        return f.read()
+
+
+def init_datadir(linux_dir, components, datadir, work):
     """Create the MariaDB system tables with the Linux build of the same version."""
     shutil.rmtree(datadir, ignore_errors=True)
     os.makedirs(work, exist_ok=True)
@@ -424,6 +425,9 @@ def init_datadir(linux_dir, datadir, work):
             sql += [f"CREATE USER 'root'@'{h}' IDENTIFIED BY '{pw}';",
                     f"GRANT ALL PRIVILEGES ON *.* TO 'root'@'{h}' WITH GRANT OPTION;"]
         sql += ['FLUSH PRIVILEGES;']
+        # Runs before the accounts change: root has no password yet.
+        subprocess.run([cli, '--no-defaults', f'--socket={sock}', '-uroot'], input=pma_storage_sql(components),
+                       check=True, encoding='utf-8')
         subprocess.run([cli, '--no-defaults', f'--socket={sock}', '-uroot', '-e', '\n'.join(sql)], check=True)
         # verify TCP login exactly like PHP/phpMyAdmin will do it
         r = subprocess.run([cli, '--no-defaults', '-h127.0.0.1', f'-P{port}', '-uroot', f'-p{ROOT_PASSWORD}',
@@ -443,7 +447,7 @@ def init_datadir(linux_dir, datadir, work):
     return r
 
 
-def harden_windows_root(bindir, port):
+def harden_windows_root(bindir, port, storage_sql):
     """Diagnose the installer accounts, then enforce password-only loopback root."""
     tcp = ['--no-defaults', '--protocol=TCP', '--host=127.0.0.1', f'--port={port}',
            '--user=root', '--connect-timeout=5']
@@ -506,6 +510,7 @@ def harden_windows_root(bindir, port):
             'DROP DATABASE IF EXISTS test;', 'FLUSH PRIVILEGES;']
     require_success(query('\n'.join(sql), stage='account hardening'), 'account hardening')
 
+    require_success(query(storage_sql, stage='phpMyAdmin storage'), 'phpMyAdmin storage')
     check = require_success(query('SELECT VERSION(), CURRENT_USER();'), 'root TCP login')
     log(f'DB check over TCP: {check}')
     for label, credential in (('wrong password', wrong), ('empty password', empty)):
@@ -562,7 +567,7 @@ def init_datadir_windows(components, datadir, cache):
                 else:
                     raise SystemExit('Windows MariaDB did not become ready during bootstrap')
 
-                check = harden_windows_root(bindir, port)
+                check = harden_windows_root(bindir, port, pma_storage_sql(components))
                 if srv.wait(timeout=60) != 0:
                     raise SystemExit('Windows MariaDB bootstrap exited with an error after shutdown')
                 with open(errlog, 'rb') as f:
@@ -616,10 +621,14 @@ def check_dependencies(out):
     log('DLL dependency check: OK (only Windows system DLLs are external)')
 
 
-def check_vc_runtime(out, vc_ver):
-    need = max(linker_version(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
+def newest_linker(out):
+    return max(linker_version(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs
                if f.lower().endswith(('.exe', '.dll', '.so'))
                and not f.lower().startswith(('vcruntime', 'msvcp')))
+
+
+def check_vc_runtime(out, vc_ver):
+    need = newest_linker(out)
     if vc_ver[:2] < need:
         raise SystemExit(f'VC runtime {vc_ver} older than newest linker {need}')
     log(f'VC runtime {vc_ver[0]}.{vc_ver[1]} >= newest linker {need[0]}.{need[1]}: OK')
@@ -630,15 +639,17 @@ def check_templates(out, components):
     if not php:
         log('php not found on build host, skipping template syntax checks')
         return
-    r = subprocess.run([php, '-l', os.path.join(components, 'phpmyadmin/config.inc.php')], capture_output=True, text=True)
-    if r.returncode:
-        raise SystemExit(r.stdout + r.stderr)
+    for path in (os.path.join(components, 'phpmyadmin/config.inc.php'), os.path.join(out, SETTINGS, 'phpmyadmin.php'),
+                 os.path.join(out, 'root/index.php')):
+        r = subprocess.run([php, '-l', path], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(r.stdout + r.stderr)
     code = ("$a=parse_ini_file($argv[1],false,INI_SCANNER_RAW); if($a===false) exit(1); "
             "echo count($a);")
     r = subprocess.run([php, '-n', '-r', code, os.path.join(out, SETTINGS, 'php.ini')], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f'{SETTINGS}/php.ini does not parse: ' + r.stdout + r.stderr)
-    log(f'php.ini template parses ({r.stdout} keys), config.inc.php syntax OK')
+    log(f'php.ini template parses ({r.stdout} keys), phpMyAdmin settings and start page syntax OK')
 
 
 # ------------------------------------------------------------------ main
@@ -656,7 +667,7 @@ def archive_package(out, name):
     return archive
 
 
-def stage_launcher(exe, out, sources):
+def stage_launcher(exe, out):
     copy(exe, os.path.join(out, 'SimpleWAMP.exe'))
     shutil.copytree(os.path.join(REPO, 'launcher/lang'), os.path.join(out, LANG))
     copy(os.path.join(REPO, 'LICENSE'), os.path.join(out, 'LICENSE'))
@@ -671,8 +682,8 @@ def stage_launcher(exe, out, sources):
     os.makedirs(root)
     with open(os.path.join(TEMPLATES, 'root/index.php'), encoding='utf-8') as f:
         page = f.read()
-    for key in ('apache', 'mariadb', 'pma'):
-        page = page.replace(f'@@{key.upper()}@@', html.escape(sources[key]['version']))
+    with open(os.path.join(REPO, 'assets/logo.svg'), encoding='utf-8') as f:
+        page = page.replace('@@LOGO@@', f.read().strip())
     with open(os.path.join(root, 'index.php'), 'w', encoding='utf-8') as f:
         f.write(page)
 
@@ -748,7 +759,7 @@ def main():
     os.makedirs(out)
 
     components = os.path.join(out, COMPONENTS)
-    stage_launcher(a.launcher_exe, out, src)
+    stage_launcher(a.launcher_exe, out)
 
     def component(key):
         return unpack(paths[key], a.cache, f'{key}-{digests[key][:16]}')
@@ -763,8 +774,7 @@ def main():
     modules = build_apache(ap_src, components, vc_dir)
     log('assemble PHP')
     php_src = component('php')
-    loadfiles = build_php(php_src, components, vc_dir)
-    copy(paths['cacert'], os.path.join(components, 'php/cacert.pem'))
+    build_php(php_src, components, vc_dir, paths['cacert'])
     log('assemble MariaDB')
     build_mariadb(component('mariadb'), components, vc_dir, native_init)
     log('assemble phpMyAdmin')
@@ -772,13 +782,15 @@ def main():
 
     # The launcher regenerates the runtime configs from these templates.
     httpd = open(os.path.join(TEMPLATES, 'httpd.conf'), encoding='utf-8').read()
-    httpd = httpd.replace('@@MODULES@@', modules).replace('@@LOADFILES@@', loadfiles)
+    httpd = httpd.replace('@@MODULES@@', modules)
     my_ini = open(os.path.join(TEMPLATES, 'my.ini'), encoding='utf-8').read()
     for token, value in {'COMPONENTS': COMPONENTS, 'SETTINGS': SETTINGS, 'LOGS': LOGS,
                          'TMP': TMP, 'MARIA_DATA': MARIA_DATA}.items():
         httpd = httpd.replace(f'@@{token}@@', value)
         my_ini = my_ini.replace(f'@@{token}@@', value)
-    tpl = {f'{SETTINGS}/httpd.conf': httpd, f'{SETTINGS}/my.ini': my_ini,
+    with open(os.path.join(TEMPLATES, 'phpmyadmin.php'), encoding='utf-8') as f:
+        pma_settings = f.read()
+    tpl = {f'{SETTINGS}/phpmyadmin.php': pma_settings, f'{SETTINGS}/httpd.conf': httpd, f'{SETTINGS}/my.ini': my_ini,
            f'{SETTINGS}/php.ini': php_ini_template(php_src)}
     for rel, text in tpl.items():
         with open(os.path.join(out, rel), 'w', encoding='utf-8', newline='\r\n') as f:
@@ -797,7 +809,7 @@ def main():
         dbcheck = init_datadir_windows(components, datadir, a.cache)
     else:
         linux = component('mariadb_linux')
-        dbcheck = init_datadir(linux, datadir, os.path.join(a.cache, 'dbinit'))
+        dbcheck = init_datadir(linux, components, datadir, os.path.join(a.cache, 'dbinit'))
 
     # checks
     check_dependencies(components)
