@@ -1,6 +1,6 @@
 <?php
 // CI only: copied to disposable packages served on loopback; not shipped in the ZIP.
-declare(strict_types=1);
+// Keep the syntax of PHP 5.6, the oldest PHP served by the package.
 header('Content-Type: application/json');
 
 $result = [
@@ -29,8 +29,8 @@ try {
     $result['db_version'] = mysqli_fetch_row($query)[0];
     mysqli_free_result($query);
     mysqli_close($connection);
-} catch (Throwable $e) {
+} catch (Exception $e) {
     $result['error'] = $e->getMessage();
 }
 // Even a failed mysqli check returns its diagnostics as JSON.
-echo json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+echo json_encode($result, JSON_PARTIAL_OUTPUT_ON_ERROR);

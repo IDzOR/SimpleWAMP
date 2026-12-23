@@ -7,9 +7,9 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App
 {
-    internal enum Page { General, Settings, About }
+    internal enum Page { General, Settings, Php, About }
 
-    // V2 "Lišta" root client view: 52px vertical icon rail (with bottom service status icons) + 3 pages + bottom-right transient message + optional non-modal notice.
+    // V2 "Lišta" root client view: 52px vertical icon rail (with bottom service status icons) + 4 pages + bottom-right transient message + optional non-modal notice.
     // All positioning is explicit pixel math from ONE scale factor; zero AutoScaleMode or nested TableLayoutPanel guessing.
     internal sealed class LauncherView : Panel
     {
@@ -25,12 +25,14 @@ namespace SimpleWamp.App
         private readonly OverviewPage overviewPage;
         private readonly SettingsPage settingsPage;
         private readonly AboutPage aboutPage;
+        private readonly PhpPage phpPage;
         private readonly Dictionary<Page, Control> pages;
         private readonly ServerStatus[] serverStatuses = new ServerStatus[2];
         private readonly bool[] serverCanStop = new bool[2];
         private readonly string[] serverConflicts = new string[2];
         private readonly bool[] serverFailures = new bool[2];
         private readonly int[] serverPorts = new int[2];
+        private string phpBranch;
         private bool controlsEnabled = true;
         private UiTheme theme;
         private double scale = 1.0;
@@ -41,19 +43,22 @@ namespace SimpleWamp.App
         internal int RequiredLogicalHeight => UiLayout.ComputeRequiredClientLogicalHeight(IsNoticeVisible);
         internal Control LogsAnchor => overviewPage.LogsButton;
         internal event Action<LauncherSettings, string> SettingsApplyRequested;
+        internal event Action<PhpAction, string> PhpActionRequested;
+        internal event Action<bool> LegacySqlRequested;
         internal event Action NoticeDismissed;
         internal event Action<bool> NoticeVisibilityChanged;
         internal event Action<Page> PageChanged;
 
         internal LauncherView(string folder, LauncherSettings settings, Localizer text, UiTheme theme,
             Action<string> dispatch, double initialScale, IFolderPicker folderPicker,
-            Func<ServerKind, int, PortProbeResult> probePort, Action<string> probeLog)
+            Func<ServerKind, int, PortProbeResult> probePort, Action<string> probeLog, bool preview = false)
         {
             this.text = text;
             this.theme = theme;
             scale = initialScale > 0 ? initialScale : 1.0;
             serverPorts[0] = settings.ApachePort;
             serverPorts[1] = settings.MariaDbPort;
+            phpBranch = settings.PhpBranch;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Dock = DockStyle.Fill;
             Margin = Padding.Empty;
@@ -75,12 +80,16 @@ namespace SimpleWamp.App
             {
                 if (CurrentPage == Page.Settings) transientMessage.UpdateLivePortConflict(service, message, refresh);
             };
-            aboutPage = new AboutPage(folder, dispatch) { Name = "AboutPage", Visible = false };
+            phpPage = new PhpPage(folder, settings, text, preview) { Name = "PhpPage", Visible = false };
+            phpPage.ActionRequested += (action, branch) => PhpActionRequested?.Invoke(action, branch);
+            phpPage.LegacySqlRequested += value => LegacySqlRequested?.Invoke(value);
+            aboutPage = new AboutPage(folder, phpBranch, dispatch) { Name = "AboutPage", Visible = false };
 
             pages = new Dictionary<Page, Control>
             {
                 { Page.General, overviewPage },
                 { Page.Settings, settingsPage },
+                { Page.Php, phpPage },
                 { Page.About, aboutPage }
             };
 
@@ -89,6 +98,7 @@ namespace SimpleWamp.App
             Controls.Add(navRail);
             Controls.Add(overviewPage);
             Controls.Add(settingsPage);
+            Controls.Add(phpPage);
             Controls.Add(aboutPage);
 
             ApplyText(text);
@@ -106,7 +116,8 @@ namespace SimpleWamp.App
                 if (leavingSettings) settingsPage.RevertInvalidFields();
             }
             CurrentPage = page;
-            if (page == Page.About) aboutPage.RefreshVersions();
+            if (page == Page.Php || page == Page.General) RescanPhp();
+            if (page == Page.About) aboutPage.RefreshVersions(phpBranch);
             foreach (var entry in pages) entry.Value.Visible = entry.Key == page;
             navRail.SetActivePage(page);
             if (theme != null) LayoutAll();
@@ -118,6 +129,7 @@ namespace SimpleWamp.App
             var overflows = new List<string>();
             if (page == Page.General) overviewPage.CollectTextOverflows(overflows);
             else if (page == Page.Settings) settingsPage.CollectTextOverflows(overflows);
+            else if (page == Page.Php) phpPage.CollectTextOverflows(overflows);
             else if (page == Page.About) aboutPage.CollectTextOverflows(overflows);
             return overflows;
         }
@@ -144,9 +156,11 @@ namespace SimpleWamp.App
             bool dbPortChanged = serverPorts[1] != settings.MariaDbPort;
             serverPorts[0] = settings.ApachePort;
             serverPorts[1] = settings.MariaDbPort;
+            phpBranch = settings.PhpBranch;
             if (apachePortChanged) transientMessage.OnPortChangedOrReverted(ServerKind.Apache);
             if (dbPortChanged) transientMessage.OnPortChangedOrReverted(ServerKind.MariaDb);
             settingsPage.SyncFromSettings(settings, localizer);
+            phpPage.Sync(settings, localizer);
             if (languageChanged) ApplyText(localizer);
             else SyncServerCards();
         }
@@ -201,10 +215,12 @@ namespace SimpleWamp.App
             var pageBounds = new Rectangle(railW, 0, contentW, bodyH);
             overviewPage.Bounds = pageBounds;
             settingsPage.Bounds = pageBounds;
+            phpPage.Bounds = pageBounds;
             aboutPage.Bounds = pageBounds;
 
             overviewPage.ApplyLayout(theme, scale, text);
             settingsPage.ApplyLayout(theme, scale, text);
+            phpPage.ApplyLayout(theme, scale, text);
             aboutPage.ApplyLayout(theme, scale, text);
             Invalidate(true);
         }
@@ -214,7 +230,8 @@ namespace SimpleWamp.App
             bool hadConflict = !string.IsNullOrEmpty(serverConflicts[index]);
             bool hasConflict = !string.IsNullOrEmpty(conflictMessage);
             bool conflictChanged = (serverConflicts[index] != conflictMessage);
-            if (CurrentPage == Page.About && serverStatuses[index] != status) aboutPage.RefreshVersions();
+            if (serverStatuses[index] != status) RescanPhp();
+            if (CurrentPage == Page.About && serverStatuses[index] != status) aboutPage.RefreshVersions(phpBranch);
             serverStatuses[index] = status;
             serverCanStop[index] = canStop;
             controlsEnabled = enabled;
@@ -229,6 +246,7 @@ namespace SimpleWamp.App
 
         private void SyncServerCards()
         {
+            overviewPage.ApacheCard.Extra = phpPage.ActiveVersion == null ? null : "PHP " + phpPage.ActiveVersion;
             overviewPage.ApacheCard.UpdateState(serverStatuses[0], serverCanStop[0], controlsEnabled, serverPorts[0], serverConflicts[0], text);
             overviewPage.MariaDbCard.UpdateState(serverStatuses[1], serverCanStop[1], controlsEnabled, serverPorts[1], serverConflicts[1], text);
             bool anyConflict = overviewPage.ApacheCard.HasConflict || overviewPage.MariaDbCard.HasConflict;
@@ -249,12 +267,24 @@ namespace SimpleWamp.App
         }
 
         internal int SettingsVisit { get; private set; }
-        private bool IsSettingsVisit(int visit) => CurrentPage == Page.Settings && SettingsVisit == visit;
+        private bool IsSettingsVisit(int visit) => (CurrentPage == Page.Settings || CurrentPage == Page.Php) && SettingsVisit == visit;
 
         internal void RevertPortDrafts() => settingsPage.RevertPortDrafts();
 
         internal void RecoverSavedRoot() => settingsPage.RecoverSavedRoot();
-        internal void SetSettingsInputBlocked(bool blocked) => settingsPage.SetInputBlocked(blocked);
+        internal void SetSettingsInputBlocked(bool blocked)
+        {
+            settingsPage.SetInputBlocked(blocked);
+            phpPage.SetBlocked(blocked);
+        }
+
+        internal PhpPageModel Php => phpPage.Model;
+        internal void RefreshPhpState() => phpPage.RefreshState();
+        internal void RescanPhp()
+        {
+            phpPage.Rescan(phpBranch);
+            SyncServerCards();
+        }
 
         internal void ShowClosing(string message)
         {

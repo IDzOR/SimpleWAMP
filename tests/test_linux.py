@@ -70,7 +70,7 @@ def wait_port(port, t=30):
 validate_package_layout(PKG)
 check('staged package layout', True)
 check('settings directory ships only templates and languages',
-      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'phpmyadmin.php', 'lang'})
+      set(os.listdir(os.path.join(PKG, 'app/settings'))) == {'httpd.conf', 'my.ini', 'php.ini', 'phpmyadmin.php', 'cacert.pem', 'lang'})
 zpath = PKG.rstrip('/') + '.zip'
 version, _ = validate_package_identity(PKG, zpath if os.path.isfile(zpath) else None)
 with open(os.path.join(PKG, 'SimpleWAMP.exe'), 'rb') as exe:
@@ -184,7 +184,8 @@ try:
 
     # ------------------------------------------------- httpd.conf syntax
     conf = open(os.path.join(PKG, 'app/settings/httpd.conf'), encoding='utf-8').read()
-    conf = conf.replace('{rootdir}', '{path}/root').replace('{path}', PKG).replace('{port}', str(free_port()))
+    conf = conf.replace('{rootdir}', '{path}/root').replace('{phpmyadmin}', '{path}/components/phpmyadmin').replace('{php}', '{path}/components/php-8.4')\
+        .replace('{path}', PKG).replace('{port}', str(free_port()))
     out = []
     for line in conf.splitlines():
         if line.startswith(('Include ', 'PHPIniDir', 'ThreadsPerChild')):

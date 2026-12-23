@@ -22,6 +22,7 @@ namespace SimpleWamp.App.Ui
         internal bool ShowChevronCorner { get; set; }
         internal bool Active { get; set; }
         internal bool ShowAmberBadge { get; set; }
+        internal bool Muted { get; set; } // Looks disabled but still explains itself when clicked.
         internal bool DrawText { get; set; } = true;
 
         internal FlatButton()
@@ -144,7 +145,8 @@ namespace SimpleWamp.App.Ui
             {
                 fill = !Enabled ? theme.GrayBg : hovered ? theme.Hover : theme.Card;
                 border = Enabled ? theme.ControlBorder : theme.Border;
-                fg = iconColor = Enabled ? theme.Text : theme.Muted;
+                fg = iconColor = Enabled && !Muted ? theme.Text : theme.Muted;
+                if (Muted) border = theme.Border;
             }
 
             if (fill.A > 0) DrawHelpers.FillRounded(g, rect, radius, fill);

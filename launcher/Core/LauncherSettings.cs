@@ -9,6 +9,8 @@ namespace SimpleWamp.Core
     {
         public int ApachePort { get; set; } = 8080;
         public int MariaDbPort { get; set; } = 3307;
+        public string PhpBranch { get; set; } = string.Empty; // Empty: the newest installed PHP.
+        public bool LegacySql { get; set; }
         public string RootDirectory { get; set; } = PackageLayout.DefaultRootSetting;
         public string Language { get; set; } = "en";
         public bool AutoStart { get; set; } = true;
@@ -22,6 +24,8 @@ namespace SimpleWamp.Core
         {
             ApachePort = ApachePort,
             MariaDbPort = MariaDbPort,
+            PhpBranch = PhpBranch,
+            LegacySql = LegacySql,
             RootDirectory = RootDirectory,
             Language = Language,
             AutoStart = AutoStart,
@@ -93,6 +97,8 @@ namespace SimpleWamp.Core
                 writer.WriteLine("[servers]");
                 writer.WriteLine("apache_port=" + ApachePort.ToString(CultureInfo.InvariantCulture));
                 writer.WriteLine("mariadb_port=" + MariaDbPort.ToString(CultureInfo.InvariantCulture));
+                writer.WriteLine("php=" + PhpBranch);
+                writer.WriteLine("legacy_sql=" + FlagValue(LegacySql));
                 writer.WriteLine();
                 writer.WriteLine("[launcher]");
                 writer.WriteLine("root_directory=" + RootDirectory);
@@ -114,6 +120,8 @@ namespace SimpleWamp.Core
             {
                 ApachePort = Port(ini.Get("servers", "apache_port"), 8080),
                 MariaDbPort = Port(ini.Get("servers", "mariadb_port"), 3307),
+                PhpBranch = Branch(ini.Get("servers", "php")),
+                LegacySql = Flag(ini.Get("servers", "legacy_sql"), false),
                 RootDirectory = Launcher("root_directory") ?? PackageLayout.DefaultRootSetting,
                 Language = Localizer.LanguageCode(Launcher("language")) ?? "en",
                 AutoStart = Flag(Launcher("auto_start"), true),
@@ -128,6 +136,9 @@ namespace SimpleWamp.Core
         private static int Port(string value, int fallback) =>
             int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port > 0 && port <= 65535
                 ? port : fallback;
+
+        private static string Branch(string value) =>
+            value != null && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A\d{1,2}\.\d{1,2}\z") ? value : string.Empty;
 
         private static string Text(string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
 

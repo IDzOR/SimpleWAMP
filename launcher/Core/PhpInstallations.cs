@@ -10,7 +10,7 @@ namespace SimpleWamp.Core
 
     public sealed class PhpInstallation
     {
-        internal PhpInstallation(string folder, string version, string module, PhpProblem problem, string detail)
+        public PhpInstallation(string folder, string version, string module, PhpProblem problem, string detail)
         {
             Folder = folder;
             Version = version;

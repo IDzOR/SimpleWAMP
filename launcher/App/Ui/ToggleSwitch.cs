@@ -12,9 +12,10 @@ namespace SimpleWamp.App.Ui
         private UiTheme theme;
         private double scale = 1.0;
         private bool hovered;
-        private Font font;
+        private Font font, noteFont;
 
         internal bool ShowTopDivider { get; set; }
+        internal string Note { get; set; }
 
         internal ToggleSwitch()
         {
@@ -30,6 +31,7 @@ namespace SimpleWamp.App.Ui
             theme = palette;
             scale = uiScale;
             UiFonts.Replace(ref font, this, 12f, scale, FontStyle.Regular);
+            if (Note != null) UiFonts.ReplaceOwned(ref noteFont, 11f, scale, FontStyle.Regular);
             Invalidate();
         }
 
@@ -48,6 +50,7 @@ namespace SimpleWamp.App.Ui
             int trackX = Width - trackW - DrawHelpers.Px(2, scale);
             int textAvail = Math.Max(0, trackX - DrawHelpers.Px(10, scale));
             UiOverflowCheck.Check(overflows, elementName, Text, activeFont, textAvail, noPadding: false);
+            if (Note != null && noteFont != null) UiOverflowCheck.Check(overflows, elementName + ".Note", Note, noteFont, textAvail, noPadding: false);
         }
 
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -84,6 +87,13 @@ namespace SimpleWamp.App.Ui
             int trackY = (Height - trackH) / 2;
 
             var textRect = new Rectangle(DrawHelpers.Px(2, scale), 0, Math.Max(0, trackX - DrawHelpers.Px(10, scale)), Height);
+            if (Note != null && noteFont != null)
+            {
+                int half = Height / 2;
+                TextRenderer.DrawText(g, Note, noteFont, new Rectangle(textRect.X, half, textRect.Width, Height - half), theme.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                textRect.Height = half;
+            }
             TextRenderer.DrawText(g, Text, font ?? Font, textRect, Enabled ? theme.Text : theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
@@ -102,7 +112,7 @@ namespace SimpleWamp.App.Ui
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (disposing) UiFonts.DisposeOwned(ref font);
+            if (disposing) { UiFonts.DisposeOwned(ref font); UiFonts.DisposeOwned(ref noteFont); }
         }
     }
 }

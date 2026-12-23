@@ -11,7 +11,7 @@ permissions:
 jobs:
   package-and-test:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build launcher and package
@@ -23,7 +23,7 @@ jobs:
           PACKAGE_NAME: ${{ steps.package.outputs.name }}
         shell: pwsh
         run: ./tests/test_windows_smoke.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/smoke
-      - name: Render 36 English and Czech launcher screenshots and inspect tray commands (simulated DPI)
+      - name: Render 48 English and Czech launcher screenshots and inspect tray commands (simulated DPI)
         if: always() && steps.package.outcome == 'success'
         env:
           PACKAGE_NAME: ${{ steps.package.outputs.name }}
@@ -54,7 +54,7 @@ jobs:
           PACKAGE_NAME: ${{ steps.package.outputs.name }}
         shell: pwsh
         run: |
-          python build/build_components.py --out ci-output/components --php 8.3 8.5 8.6
+          python build/build_components.py --out ci-output/components --php 5.6 7.0 7.1 7.2 7.3 7.4 8.0 8.1 8.3 8.5 8.6
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tests/test_windows.ps1 -PackageZip "dist/$env:PACKAGE_NAME.zip" -WorkDirectory ci-output/scenarios -ComponentZips ci-output/components
       - name: Test the WinForms status-strip accessibility lifecycle

@@ -18,7 +18,9 @@ namespace SimpleWamp.App.Ui
         Check,
         External,
         Restart,
-        Close
+        Close,
+        Download,
+        Trash
     }
 
     // Original monoline vector icons (viewBox 24x24, stroke 1.65, round cap/join).
@@ -160,6 +162,20 @@ namespace SimpleWamp.App.Ui
                         case UiIcon.Restart:
                             g.DrawArc(pen, 4.5f, 4.5f, 15f, 15f, 40f, 290f);
                             g.DrawLines(pen, new[] { new PointF(16.5f, 4.5f), new PointF(19.5f, 7.5f), new PointF(16f, 8.5f) });
+                            break;
+
+                        case UiIcon.Download:
+                            g.DrawLine(pen, 12f, 3.5f, 12f, 15f);
+                            g.DrawLines(pen, new[] { new PointF(7f, 10.5f), new PointF(12f, 15.5f), new PointF(17f, 10.5f) });
+                            g.DrawLine(pen, 4.5f, 20f, 19.5f, 20f);
+                            break;
+
+                        case UiIcon.Trash:
+                            g.DrawLine(pen, 4f, 6.5f, 20f, 6.5f);
+                            g.DrawLines(pen, new[] { new PointF(9f, 6.5f), new PointF(9f, 3.5f), new PointF(15f, 3.5f), new PointF(15f, 6.5f) });
+                            g.DrawLines(pen, new[] { new PointF(6f, 6.5f), new PointF(7f, 20.5f), new PointF(17f, 20.5f), new PointF(18f, 6.5f) });
+                            g.DrawLine(pen, 10f, 10.5f, 10f, 16.5f);
+                            g.DrawLine(pen, 14f, 10.5f, 14f, 16.5f);
                             break;
 
                         case UiIcon.Close:

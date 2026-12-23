@@ -59,6 +59,9 @@ namespace SimpleWamp.App.Ui
             }
         }
 
+        internal string Extra { get; set; } // Shown after the port.
+        private string PortText => text.Format("PortLabel", port.ToString(CultureInfo.InvariantCulture)) + (Extra == null ? string.Empty : " · " + Extra);
+
         internal bool HasConflict => !string.IsNullOrEmpty(conflictMessage) && status == ServerStatus.Stopped;
 
         internal int DesiredHeight(double uiScale) => DrawHelpers.Px(HasConflict ? UiLayout.ServerCardConflictHeightLogical : UiLayout.ServerCardRowHeightLogical, uiScale);
@@ -188,7 +191,7 @@ namespace SimpleWamp.App.Ui
             UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Title", serviceName, nameFont, textW, noPadding: false);
             if (!HasConflict)
             {
-                string portText = text.Format("PortLabel", port.ToString(CultureInfo.InvariantCulture));
+                string portText = PortText;
                 UiOverflowCheck.Check(overflows, "ServerCard." + serviceName + ".Port", portText, subFont, textW, noPadding: false);
             }
             if (restartButton != null && restartButton.Visible)
@@ -276,7 +279,7 @@ namespace SimpleWamp.App.Ui
                 int topY = (rowH - (nameH + subH)) / 2;
                 TextRenderer.DrawText(g, serviceName, nameFont, new Rectangle(textX, topY, textW, nameH), theme.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                string portText = text.Format("PortLabel", port.ToString(CultureInfo.InvariantCulture));
+                string portText = PortText;
                 TextRenderer.DrawText(g, portText, subFont, new Rectangle(textX, topY + nameH, textW, subH), theme.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }

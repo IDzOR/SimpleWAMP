@@ -21,24 +21,38 @@ The web root still applies on **Enter** or on leaving the field. Choose an exist
 
 Drag the window with the left mouse button from any non-interactive area, including cards and text. Inputs, buttons, switches, dropdowns and links keep their normal behaviour.
 
+### PHP versions
+
+The **PHP versions** page (the arrow in the left rail) shows all offered branches. A filled tile is in use, a tile with a check mark is downloaded and a dashed one can be downloaded. Clicking a tile only selects it; the actions are on the buttons below.
+
+- **Download** is the only place where SimpleWAMP connects to the internet. It reads the package list from GitHub, downloads the selected branch, verifies its SHA-256 and stores it in its own folder, for example `components/php-8.6`. The version is not used until you click **Use**.
+- **Use** switches all sites at once and restarts only Apache. If Apache does not start with the new version, the previous one is restored.
+- **Delete** removes the folder of that version. Sites and databases are kept. The version in use cannot be deleted.
+- PHP 8.1 and older no longer receive security fixes. Use them only to test old sites. The first of PHP 5.6 to 7.1 also downloads phpMyAdmin 4.9, because the current one does not support them.
+- **Mode for old sites** turns off strict data checks in MariaDB (an empty `sql_mode`). It helps sites that store, for example, an empty text in a number column. It restarts only MariaDB and applies to all databases.
+
+One `app/settings/php.ini` serves all versions. Extensions that a version does not have are skipped.
+
+**Your own PHP:** extract an archive from [windows.php.net](https://windows.php.net/download/) into a folder with any name in `components/`. It must be the **x64 Thread Safe** build. The launcher recognizes PHP by its files, not by the folder name, and creates the Apache settings it needs in `app/tmp/php`; the archive stays unchanged. Unsuitable or incomplete builds are marked with the reason. Of two folders with the same branch, the newer one is used. PHP 5 from php.net also needs `msvcr110.dll` from Visual C++ 2012 x64.
+
 ### Component packages
 
-Ready-made packages of supported branches are in [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Stop both servers, delete the old component folder (for example `components/php`), extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers. Sites, databases and settings are kept. The rest of this chapter applies only to upstream archives.
+Ready-made packages of supported branches are in [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Stop both servers, delete the old component folder (for example `components/apache2`), extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers. Sites, databases and settings are kept. PHP versions are easiest to add on the **PHP versions** page. The rest of this chapter applies only to upstream archives.
 
 ### Manual component swap
 
-Versions shown in **About** are read directly from the actual files (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` or `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` is only a fallback. On startup the launcher verifies the required package files (`components/apache2/bin/httpd.exe`, `components/php/php.exe`, `components/php/ext`, `components/php/httpd-php.conf`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) and reports any missing parts clearly.
+Versions shown in **About** are read directly from the actual files (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` or `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` is only a fallback. On startup the launcher verifies the required package files (`components/apache2/bin/httpd.exe`, a usable PHP in any folder of `components/`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) and reports any missing parts clearly.
 
-- **What to replace:** stop both servers and exit SimpleWAMP. Replace only the component directory (`components/apache2/`, `components/php/`, `components/mysql/`, or `components/phpmyadmin/`). For Apache, PHP and MariaDB, keep or replace the matching VC++ DLLs as described below.
+- **What to replace:** stop both servers and exit SimpleWAMP. Replace only the component directory (`components/apache2/`, the PHP folder, `components/mysql/`, or `components/phpmyadmin/`). For Apache, PHP and MariaDB, keep or replace the matching VC++ DLLs as described below.
 - **Apache:** copy the contents of the upstream `Apache24/` directory directly into `components/apache2/`, not the `Apache24/` directory itself.
-- **PHP:** copy `cacert.pem` from your old `components/php/` into the replacement. Both `curl.cainfo` and `openssl.cafile` in `app/settings/php.ini` reference it; HTTPS certificate verification can fail without it. Also copy `httpd-php.conf`, which Apache includes, and check every `LoadFile` in it: the named DLLs must exist in the new PHP folder. PHP 8.3 to 8.5 use `libcrypto-3-x64.dll` and `libssl-3-x64.dll`; PHP 8.6 uses `libcrypto-4-x64.dll` and `libssl-4-x64.dll`. Do not copy DLLs from the old PHP version.
+- **PHP:** extract the archive into a new folder in `components/`, see **PHP versions** above. The HTTPS certificates are shared in `app/settings/cacert.pem`.
 - **MariaDB:** replace `components/mysql/` without touching `data/`.
 - **Template paths not supplied by the upstream archives:**
-  <!-- TEMPLATE_PATHS --> Keep `components/php/cacert.pem` and `components/php/httpd-php.conf`; your databases live in `data/mysql`.
+  <!-- TEMPLATE_PATHS --> Your databases live in `data/mysql`.
   <!-- TEMPLATE_PATHS --> At runtime the services use or create `app/tmp`, `app/tmp/httpd.pid`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log` and `data/mysql/mysql_error.log`. Do not copy these from old component folders.
   Your own settings select the web root and any `cgi-bin` directory beneath it; neither comes from a component archive.
 - **Never overwrite:** leave `root/` (sites), `data/` (databases in `data/mysql/`) and `app/` (settings, logs and documentation) untouched. phpMyAdmin settings live in `app/settings/phpmyadmin.php`; when replacing phpMyAdmin, only copy the small `components/phpmyadmin/config.inc.php` that points to them. The launcher recreates `app/tmp/phpmyadmin/` if it is missing.
-- **Branch compatibility:** supported branches are Apache **2.4.x** (x64), PHP **8.3 to 8.6 Thread Safe (TS) x64** including matching `php8apache2_4.dll`, MariaDB **11.4.x** (x64), and phpMyAdmin **5.2.x**. Other branches may require updating templates in `app/settings/`.
+- **Branch compatibility:** supported branches are Apache **2.4.x** (x64), PHP **5.6 to 8.6 Thread Safe (TS) x64**, MariaDB **11.4.x** (x64), and phpMyAdmin **5.2.x** (**4.9.x** for PHP 5.6 to 7.1). Other branches may require updating templates in `app/settings/`.
 - **Missing system tables:** if `data/mysql/mysql/` is missing, the launcher and Apache can still run, but MariaDB cannot. Exit SimpleWAMP and restore `data/mysql/` from a backup. If you have no databases to recover, extract a fresh package into a separate folder. The launcher does not initialize an empty database.
 - **MariaDB cannot be downgraded:** the `data/mysql/` format is forward-only. Back up `data/mysql/` or create a SQL dump (`mariadb-dump`) before upgrading MariaDB.
 - **VC++ runtime pairing:** newer Apache and PHP builds (e.g. VS17/VS18) may require matching or newer Visual C++ runtime DLLs. If a DLL load fails, update `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` in all three directories: `components\apache2\bin\`, `components\php\`, and `components\mysql\bin\`.

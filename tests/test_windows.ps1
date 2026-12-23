@@ -11,20 +11,20 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($PSCmdlet.ParameterSetName -eq 'Screenshots') {
-    if (@(Get-ChildItem -LiteralPath $ScreenshotDirectory -Filter '*.png' -File).Count -ne 36) {
-        throw 'Expected exactly 36 PNG screenshots'
+    if (@(Get-ChildItem -LiteralPath $ScreenshotDirectory -Filter '*.png' -File).Count -ne 48) {
+        throw 'Expected exactly 48 PNG screenshots'
     }
     foreach ($language in 'en','cs') {
         foreach ($theme in 'light','dark') {
             foreach ($dpi in 100,150,200) {
-                foreach ($page in 'general','settings','about') {
+                foreach ($page in 'general','settings','php','about') {
                     $png = Join-Path $ScreenshotDirectory "$page-$theme-$dpi-$language.png"
                     if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing screenshot $png" }
                 }
             }
         }
     }
-    Write-Host 'PASS: 36 screenshots named <page>-<theme>-<dpi>-<language>.png (en/cs)'
+    Write-Host 'PASS: 48 screenshots named <page>-<theme>-<dpi>-<language>.png (en/cs)'
     exit 0
 }
 
@@ -224,25 +224,35 @@ function Get-PhpStartupWarnings([string] $Folder) {
 function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
     $secret = [IO.File]::ReadAllText((Join-Path $Folder 'app/settings/phpmyadmin.secret'))
     if ($secret -cnotmatch '\A[0-9a-f]{32}\z') { throw 'The launcher did not create the phpMyAdmin cookie key' }
-    $url = "http://127.0.0.1:$Port/phpmyadmin/index.php?route=/"
-    $page = Invoke-WebRequest -Uri $url -SessionVariable session -NoProxy -TimeoutSec 60
-    $token = [regex]::Match($page.Content, 'name="token" value="([^"]+)"').Groups[1].Value
-    if (!$token) { throw 'phpMyAdmin did not show its login form' }
-    $form = @{ pma_username = 'root'; pma_password = 'simplew'; server = '1'; route = '/'; token = [Net.WebUtility]::HtmlDecode($token) }
-    $page = Invoke-WebRequest -Uri $url -Method Post -Body $form -WebSession $session -NoProxy -TimeoutSec 60
-    if ($page.Content -match 'name="pma_username"' -or $page.Content -notmatch 'route=/logout') {
-        throw 'phpMyAdmin did not log in as root'
+    $base = "http://127.0.0.1:$Port/phpmyadmin/"
+    $page = Invoke-WebRequest -Uri "${base}index.php" -SessionVariable session -NoProxy -TimeoutSec 60
+    $form = @{}
+    foreach ($field in [regex]::Matches($page.Content, '<input[^>]*type="hidden"[^>]*>')) {
+        $name = [regex]::Match($field.Value, 'name="([^"]+)"').Groups[1].Value
+        if ($name) { $form[$name] = [Net.WebUtility]::HtmlDecode([regex]::Match($field.Value, 'value="([^"]*)"').Groups[1].Value) }
     }
+    if (!$form.token) { throw 'phpMyAdmin did not show its login form' }
+    $form.pma_username = 'root'
+    $form.pma_password = 'simplew'
+    $form.server = '1'
+    # Series 4.9 has separate pages, 5.x uses routes.
+    $old = $page.Content -notmatch 'route='
+    if (!$old) { $form.route = '/' }
+    $page = Invoke-WebRequest -Uri "${base}index.php$(if (!$old) { '?route=/' })" -Method Post -Body $form -WebSession $session -NoProxy -TimeoutSec 60
     if ($page.Content -match 'blowfish_secret') { throw 'phpMyAdmin rejected its cookie key' }
-    if ($page.Content -match '/check-relations') { throw 'phpMyAdmin has no configuration storage in the packaged database' }
+    if ($page.Content -match '/check-relations|chk_rel\.php') { throw 'phpMyAdmin has no configuration storage in the packaged database' }
+    # The first page can look logged in although the login cookies were never set.
+    $page = Invoke-WebRequest -Uri "$base$(if ($old) { 'server_databases.php' } else { 'index.php?route=/server/databases' })" -WebSession $session -NoProxy -TimeoutSec 60
+    if ($page.Content -match 'name="pma_username"' -or $page.Content -notmatch 'logout') { throw 'phpMyAdmin did not stay logged in as root' }
 }
 
 function Invoke-ComponentScenarios {
     # Replace components in an open launcher with stopped servers, then start them with the Overview buttons.
     # Every PHP is tested together with all other component ZIPs in the folder.
     $all = @(Get-ChildItem -LiteralPath $ComponentZips -Filter '*.zip' -File)
-    $phpZips = @($all | Where-Object Name -match '^php-\d')
-    $others = @($all | Where-Object Name -notmatch '^php-\d')
+    # Old branches bring their own folder and are installed from the PHP page.
+    $phpZips = @($all | Where-Object { $_.Name -match '^php-\d' -and (Get-ComponentFolder $_.FullName) -eq 'components/php' })
+    $others = @($all | Where-Object Name -notmatch '^(php-\d|phpmyadmin-4)')
     if (!$phpZips) { throw "No PHP component in $ComponentZips" }
     foreach ($zip in $phpZips) {
         $branch = [regex]::Match($zip.Name, '^php-(\d+\.\d+)\.').Groups[1].Value
@@ -253,12 +263,108 @@ function Invoke-ComponentScenarios {
     }
 }
 
-function Install-Component([string] $Folder, [string] $Zip) {
+function Invoke-PhpPageScenario {
+    # Download, use and delete PHP versions on the PHP page while both servers run. A local server replaces GitHub.
+    $served = (New-Item -ItemType Directory -Force -Path (Join-Path $WorkDirectory 'served')).FullName
+    Copy-Item -Path (Join-Path $ComponentZips '*.zip') -Destination $served
+    $folder = New-Copy 'PHP page'
+    $ports = @(New-Ports 3)
+    $index = [IO.File]::ReadAllText((Join-Path $ComponentZips 'components.json')) | ConvertFrom-Json
+    foreach ($package in $index.packages) { $package.url = "http://127.0.0.1:$($ports[2])/$($package.id).zip" }
+    [IO.File]::WriteAllText((Join-Path $served 'components.json'), ($index | ConvertTo-Json -Depth 5))
+    $branches = @($index.packages | Where-Object { $_.component -eq 'php' -and $_.branch -ne '8.4' } | ForEach-Object branch)
+    Set-Ports $folder $ports[0] $ports[1]
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination (Join-Path $folder 'root/probe-mysqli.php')
+    $log = Join-Path $folder 'app/logs/simplewamp.log'
+    $exitId = [Guid]::NewGuid().ToString('N')
+    $signal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "Local\SimpleWAMP.CI.Exit.$exitId")
+    $exitSignals.Add($signal)
+    $web = Start-Process python -ArgumentList '-m', 'http.server', $ports[2], '--bind', '127.0.0.1' -WorkingDirectory $served -PassThru `
+        -RedirectStandardOutput (Join-Path $WorkDirectory 'served-out.log') -RedirectStandardError (Join-Path $WorkDirectory 'served-err.log')
+    $launchers.Add($web)
+
+    function Press([string] $Name) {
+        Wait-Until "button '$Name'" { [SimpleWampCiWindow]::FindButton($proc.Id, $Name) -ne [IntPtr]::Zero } 30
+        if (![SimpleWampCiWindow]::Click([SimpleWampCiWindow]::FindButton($proc.Id, $Name))) { throw "Could not click $Name" }
+    }
+    function Count-Log([string] $Pattern) { @(Select-String -LiteralPath $log -Pattern $Pattern).Count }
+    function Use-Php([string] $Branch) {
+        Press $Branch
+        $ready = Count-Log 'Apache: ready on'
+        Press 'Use'
+        Wait-Until "Apache with PHP $Branch" { (Count-Log 'Apache: ready on') -gt $ready }
+        $phpLog = Join-Path $folder 'app/logs/php_error.log'
+        $before = if (Test-Path -LiteralPath $phpLog) { (Get-Item -LiteralPath $phpLog).Length } else { 0 }
+        $reply = (Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 20).Content | ConvertFrom-Json
+        if (!([string] $reply.version).StartsWith("$Branch.") -or $reply.db_version -notmatch 'MariaDB' -or $reply.error) {
+            throw "PHP $Branch did not answer correctly: $($reply | ConvertTo-Json -Compress)"
+        }
+        Assert-HttpOk $ports[0]
+        Assert-PhpMyAdminLogin $folder $ports[0]
+        $after = if (Test-Path -LiteralPath $phpLog) { (Get-Item -LiteralPath $phpLog).Length } else { 0 }
+        if ($after -ne $before) { Get-Content -LiteralPath $phpLog -Tail 30 | Write-Host; throw "PHP $Branch wrote to its error log" }
+        Write-Host "PASS PHP page: $($reply.version), database, start page and phpMyAdmin"
+    }
+
+    $env:SIMPLEWAMP_TEST_COMPONENT_INDEX = "http://127.0.0.1:$($ports[2])/components.json"
+    try {
+        $proc = Start-Launcher $folder $exitId $WorkDirectory
+        Wait-StackReady $folder $ports[0] $ports[1]
+        Press 'PHP versions'
+        foreach ($branch in $branches) {
+            Press $branch
+            Press 'Download'
+            Wait-Until "download of PHP $branch" { (Count-Log "Installed php-$([regex]::Escape($branch))\.\S+ into php-$([regex]::Escape($branch))$") -eq 1 } 120
+            Use-Php $branch
+        }
+        # A plain archive from php.net in a folder with any name works without edits.
+        $source = @(Get-ChildItem -Path (Join-Path $PSScriptRoot '../.cache/php-8.3.*-x64.zip'))[-1]
+        Press '8.4'
+        Press 'Use'
+        Wait-Until 'PHP 8.4' { (Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 20 -SkipHttpErrorCheck).Content -match '"version":"8\.4\.' }
+        foreach ($branch in $branches) {
+            Press $branch
+            Press 'Delete'
+            Press 'Delete'
+            Wait-Until "deletion of PHP $branch" { !(Test-Path -LiteralPath (Join-Path $folder "components/php-$branch")) } 30
+        }
+        if ($source) {
+            [IO.Compression.ZipFile]::ExtractToDirectory($source.FullName, (Join-Path $folder 'components/from php.net'))
+            Press 'Overview'
+            Press 'PHP versions'
+            Use-Php '8.3'
+            if (Test-Path -LiteralPath (Join-Path $folder 'components/from php.net/php.ini')) { throw 'The php.net folder was changed' }
+            Write-Host 'PASS PHP page: unmodified php.net archive'
+        }
+        if (@(Get-ChildItem -LiteralPath (Join-Path $folder 'app/tmp') -Directory | Where-Object Name -match '^(download|delete)-').Count) { throw 'Temporary folders were left behind' }
+        if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw 'The launcher did not exit gracefully' }
+        Assert-NoStackProcesses $folder
+    } catch {
+        foreach ($name in 'app/logs/simplewamp.log', 'app/logs/apache-console.log', 'app/logs/error.log', 'app/logs/php_error.log') {
+            $path = Join-Path $folder $name
+            if (Test-Path -LiteralPath $path) { Write-Host "--- $name"; Get-Content -LiteralPath $path -Tail 60 | Write-Host }
+        }
+        throw
+    } finally {
+        $env:SIMPLEWAMP_TEST_COMPONENT_INDEX = $null
+        if (!$web.HasExited) { $web.Kill() }
+    }
+}
+
+function Get-ComponentFolder([string] $Zip) {
     $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     try { $roots = @($archive.Entries.FullName | ForEach-Object { ($_ -split '/')[0..1] -join '/' } | Sort-Object -Unique) }
     finally { $archive.Dispose() }
-    if ($roots.Count -ne 1 -or $roots[0] -notmatch '^components/\w+$') { throw "Unexpected folders in $Zip`: $roots" }
-    Remove-Item -LiteralPath (Join-Path $Folder $roots[0]) -Recurse -Force
+    if ($roots.Count -ne 1 -or $roots[0] -notmatch '^components/[\w.-]+$') { throw "Unexpected folders in $Zip`: $roots" }
+    return $roots[0]
+}
+
+function Install-Component([string] $Folder, [string] $Zip) {
+    $target = Get-ComponentFolder $Zip
+    # The package has PHP in components/php-X.Y, a published PHP ZIP in components/php.
+    $old = if ($target -eq 'components/php') { @(Get-ChildItem -LiteralPath (Join-Path $Folder 'components') -Directory -Filter 'php-*').FullName }
+        else { Join-Path $Folder $target }
+    $old | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Folder)
 }
 
@@ -266,6 +372,7 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
     [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '', [string[]] $NewComponents = @()) {
     $ports = @(New-Ports 2)
     Set-Ports $Folder $ports[0] $ports[1] -NoAutoStart:($NewComponents.Count -gt 0)
+    $phpFolder = if ($NewComponents) { 'components/php' } else { 'components/php-8.4' }
     $probe = Join-Path $Folder 'root/probe-mysqli.php'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
     $exitId = [Guid]::NewGuid().ToString('N')
@@ -344,11 +451,11 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         $response = Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 10
         $reply = $response.Content | ConvertFrom-Json
         Write-Host ("PHP via Apache [{0}, cwd {1}]: {2}" -f $Label, $cwd, ($reply | ConvertTo-Json -Compress))
-        $expectedDir = [regex]::Match((Read-IniShared (Join-Path $Folder 'components/php/php.ini')), '(?m)^extension_dir\s*=\s*"([^"]+)"').Groups[1].Value
+        $expectedDir = [regex]::Match((Read-IniShared (Join-Path $Folder "$phpFolder/php.ini")), '(?m)^extension_dir\s*=\s*"([^"]+)"').Groups[1].Value
         $effectiveRoot = if ($phpAlias) { $phpAlias } else { $Folder }
-        $expectedAliasIni = (Join-Path $effectiveRoot 'components/php/php.ini').Replace('\', '/')
-        $expectedRealIni = (Join-Path $Folder 'components/php/php.ini').Replace('\', '/')
-        $expectedAliasExt = (Join-Path $effectiveRoot 'components/php/ext').Replace('\', '/')
+        $expectedAliasIni = (Join-Path $effectiveRoot "$phpFolder/php.ini").Replace('\', '/')
+        $expectedRealIni = (Join-Path $Folder "$phpFolder/php.ini").Replace('\', '/')
+        $expectedAliasExt = (Join-Path $effectiveRoot "$phpFolder/ext").Replace('\', '/')
         if ($response.StatusCode -ne 200 -or $reply.sapi -ne 'apache2handler' -or
             ([string] $reply.loaded_ini).Replace('\', '/') -notin @($expectedAliasIni, $expectedRealIni) -or
             $expectedDir -ne $expectedAliasExt -or ([string] $reply.extension_dir).Replace('\', '/') -ne $expectedDir -or
@@ -692,6 +799,7 @@ public static class SimpleWampCiWindow
 '@
     if ($OnlyComponents) {
         Invoke-ComponentScenarios
+        Invoke-PhpPageScenario
         $global:LASTEXITCODE = 0
         return
     }
@@ -735,7 +843,7 @@ public static class SimpleWampCiWindow
     $pathCompatibilityFailure = $null
     try { Invoke-PathCompatibilityScenarios } catch { $pathCompatibilityFailure = $_; Write-Host "Path compatibility check failed: $_" }
 
-    if ($ComponentZips) { Invoke-ComponentScenarios }
+    if ($ComponentZips) { Invoke-ComponentScenarios; Invoke-PhpPageScenario }
 
     # Kill only the launcher and observe both Apache processes and MariaDB exit.
     $abrupt = New-Copy 'abrupt launcher termination'

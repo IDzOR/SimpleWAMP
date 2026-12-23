@@ -7,10 +7,13 @@ namespace SimpleWamp.App
 {
     internal static class PackageVersions
     {
-        internal static IReadOnlyList<KeyValuePair<string, string>> Read(string folder) =>
-            ComponentVersions.Read(folder, ReadPeVersion);
+        internal static IReadOnlyList<KeyValuePair<string, string>> Read(string folder, string phpBranch)
+        {
+            var php = PhpInstallations.Select(PhpRuntime.Scan(folder), phpBranch);
+            return ComponentVersions.Read(folder, ReadPeVersion, php);
+        }
 
-        private static string ReadPeVersion(string path)
+        internal static string ReadPeVersion(string path)
         {
             try
             {

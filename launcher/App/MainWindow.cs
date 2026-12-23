@@ -17,7 +17,8 @@ namespace SimpleWamp.App
 {
     internal sealed class MainWindow : Form
     {
-        private readonly string folder, phpFolder, phpWarning;
+        private readonly string folder, phpWarning;
+        private readonly PhpRuntime phpRuntime;
         private LauncherSettings settings;
         private Localizer text;
         private readonly LauncherLog log;
@@ -40,6 +41,8 @@ namespace SimpleWamp.App
         private Font trayMenuFont, logsMenuFont;
         private RegisteredWaitHandle activationWait, testExitWait;
         private Task pending = Task.CompletedTask;
+        private Task download = Task.CompletedTask;
+        private CancellationTokenSource downloadToken;
         private readonly string[] serverConflicts = new string[2];
         private readonly string[] serverFailures = new string[2];
         private readonly HashSet<string> loggedOverflows = new HashSet<string>(StringComparer.Ordinal);
@@ -53,10 +56,10 @@ namespace SimpleWamp.App
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
             ServerController apache, ServerController db, EventWaitHandle activation,
             IReadOnlyList<string> startupWarnings, EventWaitHandle testExit = null, double previewScale = 0,
-            string phpFolder = null, string phpWarning = null)
+            PhpRuntime phpRuntime = null, string phpWarning = null)
         {
             this.folder = folder;
-            this.phpFolder = phpFolder;
+            this.phpRuntime = phpRuntime;
             this.phpWarning = phpWarning;
             this.settings = settings;
             this.text = text;
@@ -200,7 +203,14 @@ namespace SimpleWamp.App
             BackColor = theme.Page;
             view = new LauncherView(folder, settings, text, theme, Dispatch, currentScale,
                 new NativeFolderPicker(message => log?.Write(message)), Preview ? (Func<ServerKind, int, PortProbeResult>)null : ProbeSettingsPort,
-                message => log?.Write(message));
+                message => log?.Write(message), Preview);
+            view.PhpActionRequested += HandlePhpAction;
+            view.LegacySqlRequested += value =>
+            {
+                var choice = settings.Clone();
+                choice.LegacySql = value;
+                RequestApplySettings(choice, null);
+            };
             view.SettingsApplyRequested += RequestApplySettings;
             view.NoticeDismissed += () => view.HideNotice();
             view.NoticeVisibilityChanged += _ => OnNoticeVisibilityChanged();
@@ -709,7 +719,8 @@ namespace SimpleWamp.App
         // A component folder replaced while the launcher is open no longer has its generated configuration.
         private void RefreshConfiguration(ServerKind kind)
         {
-            try { Configuration.GenerateFor(kind, folder, settings, System.Text.Encoding.Default, null, phpFolder); }
+            var php = phpRuntime.Resolve(settings.PhpBranch);
+            try { Configuration.GenerateFor(kind, folder, settings, System.Text.Encoding.Default, null, phpRuntime.PackageAlias, php); }
             catch (Exception e) when (Configuration.IsIoError(e) && HasConfiguration())
             {
                 log.Write("Warning: keeping the previous configuration: " + e.Message);
@@ -719,7 +730,7 @@ namespace SimpleWamp.App
             {
                 var layout = new PackageLayout(folder);
                 return kind == ServerKind.MariaDb ? File.Exists(layout.At(PackageLayout.Relative.MariaDbIni))
-                    : File.Exists(layout.At(PackageLayout.Relative.ApacheConf)) && File.Exists(layout.At(PackageLayout.Relative.PhpIni));
+                    : File.Exists(layout.At(PackageLayout.Relative.ApacheConf)) && File.Exists(php?.IniPath ?? layout.At(PackageLayout.Relative.PhpIni));
             }
         }
 
@@ -809,8 +820,10 @@ namespace SimpleWamp.App
             var runtime = new WindowSettingsRuntime(this, visit, choice);
             try
             {
-                var result = await SettingsApplier.TryApplyAsync(folder, settings, choice, runtime, closingToken.Token);
+                var previous = settings;
+                var result = await SettingsApplier.TryApplyAsync(folder, previous, choice, runtime, closingToken.Token);
                 if (closing) return;
+                if (await RestorePhpAsync(previous, choice, result, visit)) return;
                 if (result.Succeeded)
                 {
                     log.Write("Settings applied");
@@ -840,6 +853,101 @@ namespace SimpleWamp.App
                 }
             }
             catch (OperationCanceledException) when (closing) { }
+        }
+
+        private void HandlePhpAction(PhpAction action, string branch)
+        {
+            if (Preview || closing) return;
+            switch (action)
+            {
+                case PhpAction.Use:
+                    var choice = settings.Clone();
+                    choice.PhpBranch = branch;
+                    RequestApplySettings(choice, null);
+                    break;
+                case PhpAction.Blocked: view.SetGlobalStatus(SettingsStatusKind.Reverted, text.Get("PhpSwitchFirst")); break;
+                case PhpAction.Download: if (download.IsCompleted) download = DownloadPhpAsync(branch); break;
+                case PhpAction.Cancel: downloadToken?.Cancel(); break;
+                case PhpAction.Delete: SafeUi(() => DeletePhp(branch)); break;
+            }
+        }
+
+        // Runs beside server operations: a slow connection must not block starting and stopping.
+        private async Task DownloadPhpAsync(string branch)
+        {
+            using (downloadToken = CancellationTokenSource.CreateLinkedTokenSource(closingToken.Token))
+            {
+                string error = null;
+                bool cancelled = false;
+                view.Php.DownloadStarted(branch);
+                view.RefreshPhpState();
+                try
+                {
+                    log.Write("PHP " + branch + ": download started");
+                    var ui = SynchronizationContext.Current;
+                    int shown = -1;
+                    await PhpDownloader.InstallAsync(folder, branch, testExit == null ? null : Environment.GetEnvironmentVariable(PhpDownloader.TestIndexVariable),
+                        (received, total) =>
+                        {
+                            int percent = (int)(received * 100 / total);
+                            if (Interlocked.Exchange(ref shown, percent) != percent)
+                                ui.Post(_ => { if (!IsDisposed && view.Php.DownloadProgress(received, total)) view.RefreshPhpState(); }, null);
+                        }, log, downloadToken.Token);
+                }
+                catch (OperationCanceledException) when (downloadToken.IsCancellationRequested) { cancelled = true; }
+                catch (Exception e)
+                {
+                    log.Write("Warning: PHP " + branch + " was not downloaded: " + e.Message + (e.InnerException == null ? "" : " " + e.InnerException.Message));
+                    error = PhpDownloader.Describe(e, text);
+                }
+                if (closing) return;
+                view.Php.DownloadEnded(error);
+                view.RescanPhp();
+                if (cancelled) view.SetGlobalStatus(SettingsStatusKind.Reverted, text.Get("PhpDownloadCancelled"));
+                else if (error == null) view.SetGlobalStatus(SettingsStatusKind.Applied, text.Get("PhpDownloaded"));
+            }
+        }
+
+        private void DeletePhp(string branch)
+        {
+            if (!pending.IsCompleted) return;
+            view.RescanPhp(); // The folders may have changed since the page was drawn.
+            var php = view.Php.Installation(branch);
+            if (php == null || branch == view.Php.ActiveBranch) return;
+            try { ComponentInstaller.Remove(folder, php.Folder); }
+            catch (Exception e) when (Configuration.IsIoError(e))
+            {
+                log.Write("Warning: " + php.FolderName + " was not deleted: " + e.Message);
+                view.Php.AskDelete(false);
+                view.RescanPhp();
+                view.SetGlobalStatus(SettingsStatusKind.Error, text.Format("PhpDeleteFailed", branch));
+                return;
+            }
+            log.Write("Deleted " + php.FolderName + " (PHP " + php.Version + ")");
+            view.Php.AskDelete(false);
+            view.RescanPhp();
+            view.SetGlobalStatus(SettingsStatusKind.Applied, text.Get("PhpDeleted"));
+        }
+
+        // A PHP that Apache cannot start must not leave the user without a working server.
+        private async Task<bool> RestorePhpAsync(LauncherSettings previous, LauncherSettings choice, SettingsApplyResult result, int visit)
+        {
+            if (result.Succeeded || !result.Committed || previous.PhpBranch == choice.PhpBranch || result.Failure is PortConflictException) return false;
+            var working = phpRuntime.Resolve(previous.PhpBranch);
+            if (working == null || working.Php.Branch == choice.PhpBranch) return false;
+            log.Write("PHP " + choice.PhpBranch + " did not start: " + Describe(result.Failure));
+            var restored = settings.Clone();
+            restored.PhpBranch = working.Php.Branch;
+            var attempt = await SettingsApplier.TryApplyAsync(folder, settings, restored, new WindowSettingsRuntime(this, visit, restored), closingToken.Token);
+            if (closing) return true;
+            if (attempt.Succeeded && !apache.HasProcesses) await Start(apache);
+            if (closing) return true;
+            string message = text.Format("PhpRestored", choice.PhpBranch, working.Php.Branch);
+            log.Write("Warning: " + message);
+            view.ShowApplyFailure(settings, text, message, visit, true);
+            view.ShowNotice(message);
+            RefreshStatus();
+            return true;
         }
 
         private static ServerKind? ExtractSingleConflictService(Exception failure)
@@ -907,7 +1015,8 @@ namespace SimpleWamp.App
             }
 
             public void SaveConfiguration(LauncherSettings choice, Action<string> ansiFallback) =>
-                Configuration.Save(owner.folder, choice, System.Text.Encoding.Default, ansiFallback, owner.phpFolder);
+                Configuration.Save(owner.folder, choice, System.Text.Encoding.Default, ansiFallback, owner.phpRuntime.PackageAlias,
+                    php: owner.phpRuntime.Resolve(choice.PhpBranch));
 
             public void CommitLiveSettings(LauncherSettings choice, bool languageChanged)
             {
@@ -1044,7 +1153,7 @@ namespace SimpleWamp.App
             closingToken.Cancel();
             RefreshStatus();
             await Task.Yield();
-            await pending;
+            await Task.WhenAll(pending, download);
             try { await Both(() => StopCheckedAsync(apache), () => StopCheckedAsync(db)); }
             catch (Exception failure) { ExitCode = 1; log.Write("Error: " + Describe(failure)); }
             timer.Stop();

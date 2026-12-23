@@ -57,7 +57,7 @@ namespace SimpleWamp.App
                     string ansiIni = null;
                     settings = LauncherSettings.Load(folder, Encoding.Default, culture.Name, path => ansiIni = path);
                     text = Localizer.Load(folder, settings.Language);
-                    var missingComponents = PackageValidator.Check(folder);
+                    var missingComponents = PackageValidator.Check(folder, PhpRuntime.Scan(folder));
                     if (missingComponents.Any(issue => PackageValidator.BlocksLauncherStartup(issue, headless)))
                         throw new InvalidOperationException(PackageValidator.FormatMessage(missingComponents, text));
                     var warnings = new List<string>();
@@ -79,14 +79,20 @@ namespace SimpleWamp.App
                     }
                     if (settings.ApachePort == settings.MariaDbPort) throw new InvalidOperationException(text.Get("DistinctPortsAtStartup"));
                     new PackageLayout(folder).EnsureRuntimeDirectories();
+                    ComponentInstaller.RemoveLeftovers(folder);
                     // Outlive both server controllers so Apache can use the alias until it stops.
-                    using var phpPath = new PhpPath(folder, log);
-                    string phpWarning = phpPath.Unavailable ? text.Format("PhpPathUnavailable", folder) : null;
+                    using var phpRuntime = new PhpRuntime(folder, log);
+                    var php = phpRuntime.Resolve(settings.PhpBranch);
+                    // Remember the PHP of a new copy, so that downloading another one never switches by itself.
+                    bool phpChosen = settings.PhpBranch.Length == 0 && php != null;
+                    if (phpChosen) settings.PhpBranch = php.Php.Branch;
+                    log.Write("PHP " + php?.Php.Version + " from " + php?.Php.FolderName);
+                    string phpWarning = phpRuntime.AliasUnavailable ? text.Format("PhpPathUnavailable", folder) : null;
                     if (phpWarning != null) log.Write("Warning: " + phpWarning);
-                    if (rootChanged)
-                        Configuration.Save(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpPath.Alias);
+                    if (rootChanged || (phpChosen && !headless))
+                        Configuration.Save(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpRuntime.PackageAlias, php: php);
                     else
-                        Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpPath.Alias);
+                        Configuration.Generate(folder, settings, Encoding.Default, path => Warn("AnsiTemplate", path), phpRuntime.PackageAlias, php: php);
 
                     try { if (PhpMyAdminSecret.Ensure(folder)) log.Write("phpMyAdmin: created a new cookie key"); }
                     catch (Exception e) when (Configuration.IsIoError(e))
@@ -112,7 +118,7 @@ namespace SimpleWamp.App
                         // Opt-in integration hook: wait on a per-run event created by the test. Ordinary launches have no exit event.
                         using (var exitSignal = integrationWindow ? EventWaitHandle.OpenExisting(@"Local\SimpleWAMP.CI.Exit." + args[1]) : null)
                         using (var window = new MainWindow(folder, settings, text, log, apache, db, instance.Activate, warnings, exitSignal,
-                            phpFolder: phpPath.Alias, phpWarning: phpWarning))
+                            phpRuntime: phpRuntime, phpWarning: phpWarning))
                         {
                             window.Run();
                             return window.ExitCode;
@@ -173,7 +179,7 @@ namespace SimpleWamp.App
                         window.RenderPages(directory, percent);
                 }
             }
-            Console.WriteLine("PASS: seven tray commands; generated 36 en/cs client-area images with simulated DPI scaling.");
+            Console.WriteLine("PASS: seven tray commands; generated 48 en/cs client-area images with simulated DPI scaling.");
             return 0;
         }
     }

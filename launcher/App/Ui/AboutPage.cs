@@ -29,10 +29,10 @@ namespace SimpleWamp.App.Ui
         private int logoGlowSize, logoGlowPadding;
         private bool logoGlowDark;
 
-        internal AboutPage(string folder, Action<string> dispatch)
+        internal AboutPage(string folder, string phpBranch, Action<string> dispatch)
         {
             this.folder = folder;
-            components = PackageVersions.Read(folder).ToArray();
+            components = PackageVersions.Read(folder, phpBranch).ToArray();
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
             githubButton = new FlatButton
@@ -48,9 +48,9 @@ namespace SimpleWamp.App.Ui
         }
 
         // Components can be replaced while the launcher is open.
-        internal void RefreshVersions()
+        internal void RefreshVersions(string phpBranch)
         {
-            components = PackageVersions.Read(folder).ToArray();
+            components = PackageVersions.Read(folder, phpBranch).ToArray();
             Invalidate();
         }
 

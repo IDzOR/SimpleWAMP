@@ -31,10 +31,12 @@ namespace SimpleWamp.Core
             public const string PhpMyAdminTmp = Tmp + "/phpmyadmin";
             public const string Lang = Settings + "/lang";
             public const string Tmp = App + "/tmp";
+            public const string PhpGenerated = Tmp + "/php";
             public const string Docs = App + "/docs";
             public const string BuildInfo = Docs + "/BUILD-INFO.txt";
             public const string Settings = App + "/settings";
             public const string SettingsIni = Settings + "/simplewamp.ini";
+            public const string Certificates = Settings + "/cacert.pem";
             public const string PhpMyAdminSecret = Settings + "/phpmyadmin.secret";
             public const string Logs = App + "/logs";
             public const string Root = "root";

@@ -77,7 +77,7 @@ namespace SimpleWamp.Tests
         {
             using var pkg = new TempPackage();
             var missingAll = PackageValidator.Check(pkg.Folder);
-            Assert.Equal(7, missingAll.Count);
+            Assert.Equal(6, missingAll.Count);
             var cs = Localizer.Load(AppContext.BaseDirectory, "cs");
             var en = Localizer.Load(AppContext.BaseDirectory, "en");
             var csMsg = PackageValidator.FormatMessage(missingAll, cs);
@@ -141,7 +141,7 @@ namespace SimpleWamp.Tests
             pkg.Write("phpmyadmin/index.php", "<?php");
             Assert.All(PackageValidator.Check(pkg.Folder), m => Assert.True(
                 m.RelativePath.StartsWith("components/") || m.RelativePath == "data/mysql/mysql"));
-            Assert.Equal(7, PackageValidator.Check(pkg.Folder).Count);
+            Assert.Equal(6, PackageValidator.Check(pkg.Folder).Count);
         }
 
         [Fact]

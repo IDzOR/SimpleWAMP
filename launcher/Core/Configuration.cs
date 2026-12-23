@@ -10,7 +10,7 @@ namespace SimpleWamp.Core
     public static class Configuration
     {
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-        private static readonly Regex Placeholders = new Regex(@"\{(?:path|port|rootdir|mysqlport)\}", RegexOptions.CultureInvariant);
+        private static readonly Regex Placeholders = new Regex(@"\{(?:path|port|rootdir|mysqlport|php|phpini|phpconf|phpmyadmin|cacert|sqlmode)\}", RegexOptions.CultureInvariant);
 
         private static readonly Regex PhpIniDirective = new Regex(@"^([ 	]*PHPIniDir[ 	]+[^\r\n]*)",
             RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
@@ -50,10 +50,11 @@ namespace SimpleWamp.Core
         private static bool IsAsciiPath(string path) => !string.IsNullOrEmpty(path) && !NeedsPhpShortPath(path);
 
         public static string Render(string template, string folder, LauncherSettings settings, int port) =>
-            Render(template, folder, settings, port, folder);
+            Render(template, folder, settings, port, folder, null, false);
 
-        private static string Render(string template, string folder, LauncherSettings settings, int port, string pathFolder)
+        private static string Render(string template, string folder, LauncherSettings settings, int port, string pathFolder, PhpEnvironment php, bool readByPhp)
         {
+            bool aliased = !string.Equals(pathFolder, folder, StringComparison.Ordinal);
             // Templates append their own separator; even C:/ is a prefix (C:) here.
             var path = pathFolder.Replace('\\', '/').TrimEnd('/');
             var root = ResolveRoot(folder, settings.RootDirectory);
@@ -67,9 +68,22 @@ namespace SimpleWamp.Core
                         int end = match.Index + match.Length;
                         // A bare drive/POSIX root must remain absolute; a template suffix supplies its separator.
                         return end < template.Length && (template[end] == '/' || template[end] == '\\') ? root.TrimEnd('/') : root;
+                    case "{php}": return Slashes(php == null ? Under(PackageLayout.Relative.Php)
+                        : readByPhp ? php.PhpFolderAlias : php.Php.Folder);
+                    case "{phpini}": return Slashes(php == null ? Under(PackageLayout.Relative.Php)
+                        : php.GeneratesOutside ? Under(PackageLayout.Relative.PhpGenerated) : php.PhpFolderAlias);
+                    case "{phpconf}": return Slashes(php == null ? folder + "/" + PackageLayout.Relative.PhpApacheConf : php.ApacheConfigurationPath);
+                    case "{phpmyadmin}": return Slashes(php == null ? folder + "/" + PackageLayout.Relative.PhpMyAdmin : php.PhpMyAdminFolder);
+                    case "{cacert}": return Slashes(php == null ? Under(PackageLayout.Relative.Certificates)
+                        : php.CertificatesPath(aliased ? pathFolder : null, folder));
+                    // MariaDB rejects inexact values by default; an empty mode accepts them like old MySQL did.
+                    case "{sqlmode}": return settings.LegacySql ? "sql_mode = \"\"" : "# sql_mode: MariaDB default";
                     default: return settings.MariaDbPort.ToString(CultureInfo.InvariantCulture);
                 }
             });
+
+            string Under(string relative) => path + "/" + relative;
+            string Slashes(string value) => value.Replace('\\', '/').TrimEnd('/');
         }
 
         public static string ResolveRoot(string folder, string rootDirectory)
@@ -106,28 +120,28 @@ namespace SimpleWamp.Core
         }
 
         public static void Generate(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
-            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
-            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, fileSystem, sleep);
+            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null, PhpEnvironment php = null) =>
+            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, fileSystem, sleep, php);
 
         // Writes only the files read by one server, so the other server may be running or starting.
         public static void GenerateFor(ServerKind kind, string folder, LauncherSettings settings, Encoding ansi = null,
-            Action<string> fallback = null, string phpFolder = null) =>
-            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, null, null, kind);
+            Action<string> fallback = null, string phpFolder = null, PhpEnvironment php = null) =>
+            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, null, null, php, kind);
 
         public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
-            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
-            WriteConfigs(folder, settings, true, ansi, fallback, phpFolder, fileSystem, sleep);
+            string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null, PhpEnvironment php = null) =>
+            WriteConfigs(folder, settings, true, ansi, fallback, phpFolder, fileSystem, sleep, php);
 
         private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback,
-            string phpFolder, IFileSystem fileSystem, Action<int> sleep, ServerKind? only = null)
+            string phpFolder, IFileSystem fileSystem, Action<int> sleep, PhpEnvironment php, ServerKind? only = null)
         {
             var fs = fileSystem ?? FileIo.Default;
             var layout = new PackageLayout(folder);
             folder = layout.Folder;
             var files = new List<PendingFile>();
-            if (only != ServerKind.MariaDb) Add("httpd.conf", PackageLayout.Relative.ApacheConf, settings.ApachePort);
-            if (only != ServerKind.Apache) Add("my.ini", PackageLayout.Relative.MariaDbIni, settings.MariaDbPort);
-            if (only != ServerKind.MariaDb) Add("php.ini", PackageLayout.Relative.PhpIni, settings.ApachePort);
+            if (only != ServerKind.MariaDb) Add("httpd.conf", layout.At(PackageLayout.Relative.ApacheConf), settings.ApachePort);
+            if (only != ServerKind.Apache) Add("my.ini", layout.At(PackageLayout.Relative.MariaDbIni), settings.MariaDbPort);
+            if (only != ServerKind.MariaDb) Add("php.ini", php?.IniPath ?? layout.At(PackageLayout.Relative.PhpIni), settings.ApachePort);
             if (save)
             {
                 var settingsPath = layout.At(PackageLayout.Relative.SettingsIni);
@@ -150,17 +164,23 @@ namespace SimpleWamp.Core
                     text = ansi.GetString(bytes);
                     fallback?.Invoke(path);
                 }
+                if (php != null && template == "php.ini")
+                {
+                    if (php.GeneratesOutside)
+                        files.Add(new PendingFile(php.ApacheConfigurationPath, php.CreateApacheConfiguration(text), fs, sleep));
+                    text = php.AdaptIni(text);
+                }
                 // Only PHP consumes this alias. Leave Apache's load directives, roots and aliases alone.
                 string output;
                 if (phpFolder != null && template == "httpd.conf")
                 {
                     var parts = PhpIniDirective.Split(text); // Odd elements are the captured PHPIniDir lines.
                     for (int i = 0; i < parts.Length; ++i)
-                        parts[i] = Render(parts[i], folder, settings, port, i % 2 == 0 ? folder : phpFolder);
+                        parts[i] = Render(parts[i], folder, settings, port, i % 2 == 0 ? folder : phpFolder, php, false);
                     output = string.Concat(parts);
                 }
-                else output = Render(text, folder, settings, port, template == "php.ini" ? phpFolder ?? folder : folder);
-                files.Add(new PendingFile(layout.At(destination), output, fs, sleep));
+                else output = Render(text, folder, settings, port, template == "php.ini" ? phpFolder ?? folder : folder, php, template == "php.ini");
+                files.Add(new PendingFile(destination, output, fs, sleep));
             }
         }
 

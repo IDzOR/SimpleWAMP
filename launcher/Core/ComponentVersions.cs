@@ -14,7 +14,7 @@ namespace SimpleWamp.Core
         private static readonly Regex PhpVersionConst = new Regex(@"VERSION\s*=\s*['""]([^'""]+)['""]", RegexOptions.CultureInvariant);
         private static readonly Regex JsonVersion = new Regex(@"""version""\s*:\s*""([^""]+)""", RegexOptions.CultureInvariant);
 
-        public static IReadOnlyList<KeyValuePair<string, string>> Read(string folder, Func<string, string> readBinaryVersion)
+        public static IReadOnlyList<KeyValuePair<string, string>> Read(string folder, Func<string, string> readBinaryVersion, PhpInstallation selectedPhp = null)
         {
             var layout = new PackageLayout(folder);
             var fallback = ReadBuildInfo(layout, out string fallbackVc);
@@ -31,9 +31,10 @@ namespace SimpleWamp.Core
                 fallback.TryGetValue(key, out string v) ? NormalizeVersion(v, trimFourthZero) : null;
 
             var apache = Binary(PackageLayout.Relative.ApacheExe, true) ?? Fallback("apache", true);
-            var php = Binary(PackageLayout.Relative.PhpExe, true) ?? Fallback("php", true);
+            var php = selectedPhp?.Version ?? Binary(PackageLayout.Relative.PhpExe, true) ?? Fallback("php", true);
             var mariadb = Binary(PackageLayout.Relative.MariaDbExe, true) ?? Fallback("mariadb", true);
-            var pma = ReadPhpMyAdminVersion(folder) ?? Fallback("pma", false);
+            var pmaFolder = selectedPhp == null ? null : PhpMyAdminInstallations.Select(folder, selectedPhp.Branch);
+            var pma = (pmaFolder == null ? ReadPhpMyAdminVersion(folder) : ReadPhpMyAdminFolder(pmaFolder)) ?? Fallback("pma", false);
             var vc = Binary(PackageLayout.Relative.ApacheBin + "/vcruntime140.dll", false)
                 ?? Binary(PackageLayout.Relative.Php + "/vcruntime140.dll", false)
                 ?? fallbackVc;
@@ -48,9 +49,10 @@ namespace SimpleWamp.Core
             };
         }
 
-        public static string ReadPhpMyAdminVersion(string folder)
+        public static string ReadPhpMyAdminVersion(string folder) => ReadPhpMyAdminFolder(new PackageLayout(folder).PhpMyAdminDir);
+
+        public static string ReadPhpMyAdminFolder(string pmaDir)
         {
-            var pmaDir = new PackageLayout(folder).PhpMyAdminDir;
             if (!Directory.Exists(pmaDir)) return null;
 
             // 1. RELEASE-DATE-<version> file shipped in phpMyAdmin releases.

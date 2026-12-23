@@ -2,8 +2,8 @@
 /**
  * phpMyAdmin settings for SimpleWAMP. Edit THIS file; it survives a phpMyAdmin replacement.
  * Login: root / simplew  (change it in phpMyAdmin > User accounts)
+ * Keep the syntax of PHP 5.6: the same file serves every selectable PHP.
  */
-declare(strict_types=1);
 
 // Created by SimpleWAMP.exe for this copy only. Encrypts the login cookie.
 $secretFile = __DIR__ . '/phpmyadmin.secret';
@@ -19,7 +19,7 @@ $cfg['Servers'][$i]['port'] = '';
 $launcherIni = __DIR__ . '/simplewamp.ini';
 if (is_file($launcherIni)) {
     $settings = parse_ini_file($launcherIni, true, INI_SCANNER_RAW);
-    $port = filter_var($settings['servers']['mariadb_port'] ?? null, FILTER_VALIDATE_INT,
+    $port = filter_var(isset($settings['servers']['mariadb_port']) ? $settings['servers']['mariadb_port'] : null, FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1, 'max_range' => 65535]]);
     if ($port !== false) {
         $cfg['Servers'][$i]['port'] = (string) $port;

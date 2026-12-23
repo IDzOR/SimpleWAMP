@@ -21,24 +21,38 @@ Kořen webu se nadále použije stiskem **Enter** nebo opuštěním pole. Musí 
 
 Okno lze táhnout levým tlačítkem myši za libovolnou neinteraktivní plochu, včetně karet a textu. Pole, tlačítka, přepínače, nabídky a odkazy fungují beze změny.
 
+### Verze PHP
+
+Stránka **Verze PHP** (šipka v levé liště) ukazuje všechny nabízené větve. Plná dlaždice se právě používá, dlaždice s fajfkou je stažená a čárkovanou lze stáhnout. Kliknutí verzi jen vybere; akce jsou na tlačítkách pod dlaždicemi.
+
+- **Stáhnout** je jediné místo, kde se SimpleWAMP připojuje k internetu. Načte seznam balíčků z GitHubu, stáhne vybranou větev, ověří SHA-256 a uloží ji do vlastní složky, například `components/php-8.6`. Používat se začne až tlačítkem **Použít**.
+- **Použít** přepne všechny weby najednou a restartuje jen Apache. Pokud Apache s novou verzí nenaběhne, vrátí se předchozí.
+- **Smazat** odstraní složku verze. Weby a databáze zůstanou. Používanou verzi smazat nejde.
+- PHP 8.1 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů. S PHP 5.6 až 7.1 se poprvé stáhne i phpMyAdmin 4.9, protože novější tato PHP nepodporuje.
+- **Režim pro staré weby** vypne přísnou kontrolu dat v MariaDB (prázdný `sql_mode`). Pomůže webům, které ukládají třeba prázdný text do číselného pole. Restartuje jen MariaDB a platí pro všechny databáze.
+
+Jedno `app/settings/php.ini` platí pro všechny verze. Rozšíření, která některá verze nemá, se u ní přeskočí.
+
+**Vlastní PHP:** rozbalte archiv z [windows.php.net](https://windows.php.net/download/) do libovolně pojmenované složky v `components/`. Musí to být varianta **x64 Thread Safe**. Spouštěč pozná PHP podle souborů, ne podle názvu složky, a potřebné nastavení pro Apache si vytvoří v `app/tmp/php`; archiv nemění. Nevhodné nebo neúplné PHP označí a napíše důvod. Ze dvou složek stejné větve použije novější. PHP 5 z php.net potřebuje navíc `msvcr110.dll` z Visual C++ 2012 x64.
+
 ### Balíčky komponent
 
-Hotové balíčky podporovaných větví jsou v [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Zastavte oba servery, smažte starou složku komponenty (například `components/php`), rozbalte ZIP do složky, ve které je `SimpleWAMP.exe`, a spusťte servery. Weby, databáze a nastavení zůstanou zachované. Zbytek kapitoly platí jen pro původní archivy výrobců.
+Hotové balíčky podporovaných větví jsou v [SimpleWAMP-components](https://github.com/IDzOR/SimpleWAMP-components/releases). Zastavte oba servery, smažte starou složku komponenty (například `components/apache2`), rozbalte ZIP do složky, ve které je `SimpleWAMP.exe`, a spusťte servery. Weby, databáze a nastavení zůstanou zachované. Verze PHP se nejsnáz přidávají na stránce **Verze PHP**. Zbytek kapitoly platí jen pro původní archivy výrobců.
 
 ### Ruční výměna komponent
 
-Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` nebo `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` je pouze záložní zdroj. Při startu spouštěč kontroluje přítomnost základních souborů (`components/apache2/bin/httpd.exe`, `components/php/php.exe`, `components/php/ext`, `components/php/httpd-php.conf`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) a při chybějících částech vypíše srozumitelnou hlášku.
+Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd.exe`, `php.exe`, `mariadbd.exe`, `components/phpmyadmin/RELEASE-DATE-*` nebo `Version.php`/`package.json`, `vcruntime140.dll`); `app/docs/BUILD-INFO.txt` je pouze záložní zdroj. Při startu spouštěč kontroluje přítomnost základních souborů (`components/apache2/bin/httpd.exe`, použitelné PHP v některé složce `components/`, `components/mysql/bin/mariadbd.exe`, `components/phpmyadmin/index.php`, `data/mysql/mysql/`) a při chybějících částech vypíše srozumitelnou hlášku.
 
-- **Co nahrazovat:** zastavte oba servery a ukončete SimpleWAMP. Vyměňte pouze složku příslušné komponenty (`components/apache2/`, `components/php/`, `components/mysql/` nebo `components/phpmyadmin/`). U Apache, PHP a MariaDB zachovejte nebo nahraďte odpovídající VC++ knihovny podle bodu níže.
+- **Co nahrazovat:** zastavte oba servery a ukončete SimpleWAMP. Vyměňte pouze složku příslušné komponenty (`components/apache2/`, složku PHP, `components/mysql/` nebo `components/phpmyadmin/`). U Apache, PHP a MariaDB zachovejte nebo nahraďte odpovídající VC++ knihovny podle bodu níže.
 - **Apache:** zkopírujte obsah adresáře `Apache24/` z originálního ZIPu přímo do `components/apache2/`, ne adresář `Apache24/` samotný.
-- **PHP:** zkopírujte `cacert.pem` ze staré složky `components/php/` do nové. Šablona `app/settings/php.ini` na něj odkazuje v `curl.cainfo` a `openssl.cafile`; bez něj může selhat ověřování HTTPS. Zkopírujte také `httpd-php.conf`, který načítá Apache, a zkontrolujte v něm všechny příkazy `LoadFile`: uvedené DLL musí být v nové složce PHP. PHP 8.3 až 8.5 používá `libcrypto-3-x64.dll` a `libssl-3-x64.dll`, PHP 8.6 `libcrypto-4-x64.dll` a `libssl-4-x64.dll`. Nekopírujte DLL ze staré verze.
+- **PHP:** stačí rozbalit archiv do nové složky v `components/`, viz **Verze PHP** výše. Certifikáty pro HTTPS jsou společné v `app/settings/cacert.pem`.
 - **MariaDB:** vyměňte `components/mysql/`; `data/` nechte na místě.
 - **Cesty ze šablon mimo upstream archivy:**
-  <!-- TEMPLATE_PATHS --> Doplňuje se `components/php/cacert.pem` a `components/php/httpd-php.conf`; uživatelská data jsou v `data/mysql`.
+  <!-- TEMPLATE_PATHS --> Uživatelská data jsou v `data/mysql`.
   <!-- TEMPLATE_PATHS --> Při běhu se používají či vznikají `app/tmp`, `app/tmp/httpd.pid`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log` a `data/mysql/mysql_error.log`. Tyto soubory ze starých složek komponent nekopírujte.
   Kořen webu a případný `cgi-bin` se řídí vaším nastavením, nikoli obsahem ZIPu komponenty.
 - **Na co nikdy nesahat:** nepřepisujte `root/` (weby), `data/` (databáze v `data/mysql/`) ani `app/` (nastavení, logy a návod). Nastavení phpMyAdmin je v `app/settings/phpmyadmin.php`; při výměně phpMyAdmin zkopírujte jen malý soubor `components/phpmyadmin/config.inc.php`, který na něj odkazuje. Dočasnou složku `app/tmp/phpmyadmin/` vytvoří spouštěč, pokud chybí.
-- **Kompatibilita větví:** podporované větve jsou Apache **2.4.x** (x64), PHP **8.3 až 8.6 Thread Safe (TS) x64** včetně odpovídajícího `php8apache2_4.dll`, MariaDB **11.4.x** (x64) a phpMyAdmin **5.2.x**. Jiná větev může vyžadovat úpravu šablon v `app/settings/`.
+- **Kompatibilita větví:** podporované větve jsou Apache **2.4.x** (x64), PHP **5.6 až 8.6 Thread Safe (TS) x64**, MariaDB **11.4.x** (x64) a phpMyAdmin **5.2.x** (pro PHP 5.6 až 7.1 **4.9.x**). Jiná větev může vyžadovat úpravu šablon v `app/settings/`.
 - **Chybějící systémové tabulky:** pokud chybí `data/mysql/mysql/`, aplikace i Apache dál fungují, ale neběží MariaDB. Ukončete SimpleWAMP a obnovte `data/mysql/` ze zálohy. Pokud žádné databáze nepotřebujete obnovit, rozbalte nový balík do jiné složky. Spouštěč prázdnou databázi nevytváří.
 - **MariaDB nelze downgradovat:** formát datového adresáře `data/mysql/` je dopředný. Před každou aktualizací MariaDB si zazálohujte `data/mysql/` nebo udělejte SQL dump (`mariadb-dump`).
 - **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17/VS18) můžou vyžadovat přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy. Při chybě načtení DLL aktualizujte i knihovny Microsoft Visual C++ (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) ve třech složkách: `components\apache2\bin\`, `components\php\` a `components\mysql\bin\`.

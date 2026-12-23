@@ -136,12 +136,12 @@ function Get-AboutIdentityInkBounds([Drawing.Bitmap] $Bitmap, [int] $Scale, [int
 
 $aboutType = $assembly.GetType('SimpleWamp.App.Ui.AboutPage', $true)
 $themeType = $assembly.GetType('SimpleWamp.App.UiTheme', $true)
-$aboutCtor = Get-RequiredStripMember $aboutType '.ctor' ([type[]] @([string], [Action[string]]))
+$aboutCtor = Get-RequiredStripMember $aboutType '.ctor' ([type[]] @([string], [string], [Action[string]]))
 $themeCtor = Get-RequiredStripMember $themeType '.ctor' ([type[]] @([bool]))
 $aboutLayout = Get-RequiredStripMember $aboutType 'ApplyLayout' ([type[]] @($themeType, [double], $localizerType))
 $lightTheme = Invoke-StripMember $themeCtor $null @{ dark = $false }
 foreach ($scale in 1, 2) {
-    $about = Invoke-StripMember $aboutCtor $null @{ folder = $packageFolder; dispatch = $null }
+    $about = Invoke-StripMember $aboutCtor $null @{ folder = $packageFolder; phpBranch = ''; dispatch = $null }
     $first = [Drawing.Bitmap]::new((459 * $scale), (262 * $scale))
     $second = [Drawing.Bitmap]::new($first.Width, $first.Height)
     try {

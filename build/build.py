@@ -33,6 +33,7 @@ from package_layout import (  # noqa: E402
 
 # ----------------------------------------------------------------- config
 PHP_BRANCH = '8.4'
+PHP_FOLDER = f'php-{PHP_BRANCH}'
 MARIADB_BRANCH = '11.4'
 APACHE_VS = 'VS18'
 ROOT_PASSWORD = 'simplew'       # Published default for freshly initialized local development data
@@ -64,8 +65,32 @@ VC_DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']
 SYSTEM_DLLS = set('''kernel32 advapi32 user32 gdi32 ws2_32 wsock32 mswsock shell32 shlwapi ole32
 oleaut32 rpcrt4 crypt32 bcrypt ncrypt secur32 iphlpapi dnsapi wldap32 normaliz dbghelp
 icuuc icuin userenv psapi version winmm ntdll comdlg32 netapi32 imm32 setupapi cfgmgr32
-powrprof comctl32 winhttp wininet mpr dwmapi uxtheme
+odbc32 imagehlp powrprof comctl32 winhttp wininet mpr dwmapi uxtheme
 libapr-1 libaprutil-1 libhttpd'''.split())
+
+# Branches without further releases: name and SHA-256 of the last archive.
+OLD_PHP = {
+    '5.6': ('php-5.6.40-Win32-VC11-x64.zip',
+            'b312df0b16ec645adfd7ad39ce6f9dd294a4dfeb8130ee8041f8af0f89f62904'),
+    '7.0': ('php-7.0.33-Win32-VC14-x64.zip',
+            '8a22c93732b576507888e011b147df80beee7b7e24f527cb6e1282b5228350c2'),
+    '7.1': ('php-7.1.33-Win32-VC14-x64.zip',
+            '2f6b0c6b62de88cf5cc16e68ac6d5e3b73fc01bcb03b51fe8c8534965b8e808c'),
+    '7.2': ('php-7.2.34-Win32-VC15-x64.zip',
+            '3a3d026aacf8da57ff01ace2f78f8f57494744bfb669f8545cc8f9c4ff0450a5'),
+    '7.3': ('php-7.3.33-Win32-VC15-x64.zip',
+            'eabf265d817ea534eeeeb51995693a8fd215bc6cfc42d5fcd5e5cd56a1d5da53'),
+    '7.4': ('php-7.4.33-Win32-vc15-x64.zip',
+            'cdbb85b45f38f282f05764ca08648b5f92db99c75b2fb3848eb4a559f6553b48'),
+    '8.0': ('php-8.0.30-Win32-vs16-x64.zip',
+            '8697972b5f704885e3444422ede2b5c25d025f614ea96dc67de74dc582471562'),
+    '8.1': ('php-8.1.34-Win32-vs16-x64.zip',
+            '8e17e0804fe48d3a032c9bef16f0f922996e0b1b237061b7ce94485394db5d1b'),
+}
+OLD_PMA = ('4.9.11', 'd17c762d312b85ae3a8a2c452633372f686502c7c2682f9ef0e8a844fa0ff1b0')
+# PHP 5 was built with Visual C++ 2012.
+OLD_RUNTIME = ('msvcr110.dll', 'https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe',
+               '681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064')
 
 UA = 'Mozilla/5.0 (SimpleWAMP build script)'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -116,11 +141,21 @@ def download(url, cache, name, sha256=None, *, refresh_mismatch=False):
 
 
 def php_source(branch):
+    if branch in OLD_PHP:
+        name, sha256 = OLD_PHP[branch]
+        return dict(version=name.split('-')[1], name=name, sha256=sha256,
+                    url='https://windows.php.net/downloads/releases/archives/' + name)
     rel = json.loads(fetch('https://windows.php.net/downloads/releases/releases.json', False))[branch]
     key = next(k for k in rel if k.startswith('ts-') and k.endswith('-x64'))
     z = rel[key]['zip']
     return dict(version=rel['version'], name=z['path'], sha256=z['sha256'],
                 url='https://windows.php.net/downloads/releases/' + z['path'])
+
+
+def pma_source(version, sha256=None):
+    n = f'phpMyAdmin-{version}-all-languages.zip'
+    base = f'https://files.phpmyadmin.net/phpMyAdmin/{version}/{n}'
+    return dict(version=version, name=n, url=base, sha256=sha256 or fetch(base + '.sha256', False).split()[0])
 
 
 def resolve_sources():
@@ -147,9 +182,7 @@ def resolve_sources():
     src['apache'] = dict(version=path.group(2), name=url.rsplit('/', 1)[1], sha256=sha, url=url)
     # phpMyAdmin
     v = fetch('https://www.phpmyadmin.net/home_page/version.txt', False).split()[0]
-    n = f'phpMyAdmin-{v}-all-languages.zip'
-    base = f'https://files.phpmyadmin.net/phpMyAdmin/{v}/{n}'
-    src['pma'] = dict(version=v, name=n, url=base, sha256=fetch(base + '.sha256', False).split()[0])
+    src['pma'] = pma_source(v)
     # CA bundle for curl/openssl in PHP
     src['cacert'] = dict(version='curl.se', name='cacert.pem', url='https://curl.se/ca/cacert.pem',
                          sha256=fetch('https://curl.se/ca/cacert.pem.sha256', False).split()[0])
@@ -247,6 +280,30 @@ def extract_vc_runtime(vc_exe, outdir):
     return v
 
 
+def old_runtime(cache):
+    """Return the path of the Visual C++ 2012 runtime needed by PHP 5."""
+    dll, url, sha256 = OLD_RUNTIME
+    target = os.path.join(cache, 'vcruntime-2012', dll)
+    if not os.path.exists(target):
+        with open(download(url, cache, 'vcredist-2012-x64.exe', sha256)[0], 'rb') as f:
+            data = f.read()
+        for m in re.finditer(b'MSCF\0\0\0\0', data):
+            try:
+                blobs = [b for b in extract_cab(data, m.start()).values() if b.startswith(b'MSCF')]
+                inner = {k.lower(): v for b in blobs for k, v in extract_cab(b).items()}
+            except Exception:
+                continue
+            found = [v for k, v in inner.items() if dll.partition('.')[0] in k]
+            if found:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, 'wb') as f:
+                    f.write(found[0])
+                break
+        else:
+            raise SystemExit(f'{dll} not found in the Visual C++ 2012 package')
+    return target
+
+
 # ------------------------------------------------------------ components
 def build_apache(src_dir, out, vc_dir):
     bindir = os.path.join(src_dir, 'bin')
@@ -271,30 +328,45 @@ def build_apache(src_dir, out, vc_dir):
     return '\n'.join(lines)
 
 
-def build_php(src_dir, out, vc_dir, cacert):
-    start = ['php8apache2_4.dll', 'php.exe'] + [f'php_{e}.dll' for e in PHP_EXTENSIONS]
-    for s in start:
-        if not os.path.exists(os.path.join(src_dir, 'ext' if s.startswith('php_') else '', s)):
-            raise SystemExit(f'PHP file missing: {s}')
-    local, _, files = closure(start, [src_dir, os.path.join(src_dir, 'ext')])
+def build_php(src_dir, out, vc_dir, cacert, folder=PHP_FOLDER, runtime=None):
+    """Works for every offered branch; names of the module and extensions come from the archive."""
+    names = {f.lower() for f in os.listdir(src_dir)}
+    shipped = {f.lower() for f in os.listdir(os.path.join(src_dir, 'ext'))}
+    module = next((n for n in sorted(names) if re.fullmatch(r'php\dapache2_4\.dll', n)), None)
+    if not module or 'php.exe' not in names:
+        raise SystemExit(f'PHP file missing in {src_dir}: php.exe or the Apache module')
+    major = int(module[3])
+    core = f'php{major}ts.dll'
+    # gd was named gd2 before PHP 8, zip and sodium are not separate files in every old branch.
+    wanted = PHP_EXTENSIONS + (['gd2'] if major < 8 else []) + (['mysql'] if major == 5 else [])
+    extensions = [f'php_{e}.dll' for e in wanted if f'php_{e}.dll' in shipped]
+    if folder == PHP_FOLDER and len(extensions) != len(PHP_EXTENSIONS):
+        raise SystemExit(f'PHP file missing: {sorted(set(f"php_{e}.dll" for e in PHP_EXTENSIONS) - set(extensions))}')
+    dst = os.path.join(out, folder)
+    local, _, files = closure([module, 'php.exe'] + extensions, [src_dir, os.path.join(src_dir, 'ext')])
     libs = []
     for n in local:
         in_ext = os.path.dirname(files[n]).endswith(os.sep + 'ext')
-        copy(files[n], os.path.join(out, 'php', 'ext' if in_ext else '', n))
-        if not in_ext and n not in ('php.exe', 'php8apache2_4.dll', 'php8ts.dll'):
+        copy(files[n], os.path.join(dst, 'ext' if in_ext else '', n))
+        if not in_ext and n not in ('php.exe', module, core):
             libs.append(n)
-    for dll in VC_DLLS:
-        copy(os.path.join(vc_dir, dll), os.path.join(out, 'php', dll))
+    first = []
+    if major == 5:
+        copy(runtime, os.path.join(dst, os.path.basename(runtime)))
+        first = [os.path.basename(runtime)]
+    else:
+        for dll in VC_DLLS:
+            copy(os.path.join(vc_dir, dll), os.path.join(dst, dll))
     for f in ('license.txt', 'php.ini-development', 'php.ini-production'):
-        copy(os.path.join(src_dir, f), os.path.join(out, 'php', f))
-    copy(cacert, os.path.join(out, 'php/cacert.pem'))
+        copy(os.path.join(src_dir, f), os.path.join(dst, f))
+    copy(cacert, os.path.join(dst, 'cacert.pem'))
     # Library names differ between PHP branches, so they belong to the component. The folder name
     # does not: httpd.conf defines PHP_DIR, so the same files work from any folder.
     lines = ['# Included by app/settings/httpd.conf, which defines PHP_DIR as this folder.',
              '# This folder is not on the DLL search path of httpd: preload the libraries, dependencies first.',
-             *(f'LoadFile "${{PHP_DIR}}/{n}"' for n in topo_order(set(libs), files)),
-             'LoadModule php_module "${PHP_DIR}/php8apache2_4.dll"', '']
-    with open(os.path.join(out, 'php/httpd-php.conf'), 'w', encoding='ascii', newline='\r\n') as f:
+             *(f'LoadFile "${{PHP_DIR}}/{n}"' for n in first + topo_order(set(libs), files)),
+             f'LoadModule {"php" if major >= 8 else f"php{major}"}_module "${{PHP_DIR}}/{module}"', '']
+    with open(os.path.join(dst, 'httpd-php.conf'), 'w', encoding='ascii', newline='\r\n') as f:
         f.write('\n'.join(lines))
 
 
@@ -312,7 +384,7 @@ def php_ini_template(src_dir):
     def package_path(relative):
         return f'"{{path}}/{relative}"'
 
-    setv('extension_dir', package_path(f'{COMPONENTS}/php/ext'))
+    setv('extension_dir', '"{php}/ext"')
     setv('memory_limit', '256M')
     setv('post_max_size', '64M')
     setv('upload_max_filesize', '64M')
@@ -322,8 +394,8 @@ def php_ini_template(src_dir):
     setv('sys_temp_dir', package_path(TMP))
     setv('error_log', package_path(f'{LOGS}/php_error.log'))
     setv('mysqli.default_port', '{mysqlport}')
-    setv('curl.cainfo', package_path(f'{COMPONENTS}/php/cacert.pem'))
-    setv('openssl.cafile', package_path(f'{COMPONENTS}/php/cacert.pem'))
+    setv('curl.cainfo', '"{cacert}"')
+    setv('openssl.cafile', '"{cacert}"')
     # Removed or deprecated in PHP 8.5; both lines only repeat the default. One template serves every branch.
     for key in ('disable_classes', 'report_memleaks'):
         t = re.sub(rf'^(?={key}\s*=)', ';', t, flags=re.M)
@@ -335,7 +407,9 @@ def php_ini_template(src_dir):
             t = re.sub(r'^(;extension=xsl\s*)$', rf'\1\nextension={e}', t, count=1, flags=re.M)
     header = ('; SimpleWAMP - PHP template.\n'
               '; Placeholders filled by SimpleWAMP.exe at every start: {path}, {mysqlport}\n'
-              f'; Edit THIS file ({SETTINGS}/php.ini); {COMPONENTS}/php/php.ini is regenerated.\n\n')
+              '; {php} = folder of the selected PHP, {cacert} = certificates for HTTPS\n'
+              f'; Edit THIS file ({SETTINGS}/php.ini). It serves every PHP version: extensions that\n'
+              '; a version does not have are skipped, and its own php.ini is regenerated.\n\n')
     return header + t.replace('\r\n', '\n')
 
 
@@ -351,14 +425,15 @@ def build_mariadb(src_dir, out, vc_dir, native_init=False):
         copy(files[n], os.path.join(out, 'mysql/bin', n))
     for dll in VC_DLLS:
         copy(os.path.join(vc_dir, dll), os.path.join(out, 'mysql/bin', dll))
-    for d in ('english', 'charsets'):
+    # phpMyAdmin 4.9 asks the server for messages in its own language and fails to log in without them.
+    for d in ('english', 'czech', 'charsets'):
         shutil.copytree(os.path.join(src_dir, 'share', d), os.path.join(out, 'mysql/share', d))
     for f in ('COPYING', 'README.md', 'THIRDPARTY', 'CREDITS'):
         if os.path.exists(os.path.join(src_dir, f)):
             copy(os.path.join(src_dir, f), os.path.join(out, 'mysql', f))
 
 
-def build_pma(src_dir, out):
+def build_pma(src_dir, out, folder='phpmyadmin'):
     def ign(d, names):
         rel = os.path.relpath(d, src_dir)
         if rel == '.':
@@ -368,7 +443,7 @@ def build_pma(src_dir, out):
         if rel == 'themes':
             return [n for n in names if os.path.isdir(os.path.join(d, n)) and n not in PMA_THEMES]
         return []
-    dst = os.path.join(out, 'phpmyadmin')
+    dst = os.path.join(out, folder)
     shutil.copytree(src_dir, dst, ignore=ign)
     with open(os.path.join(TEMPLATES, 'config.inc.php'), encoding='utf-8') as template:
         cfg = template.read()
@@ -594,18 +669,18 @@ def init_datadir_windows(components, datadir, cache):
     return check
 
 
-def check_dependencies(out):
+def check_dependencies(out, php=PHP_FOLDER):
     """Every non-system DLL imported by any shipped PE file must be present next to it."""
     problems = []
     groups = {
         'apache2/bin': ['apache2/bin', 'apache2/modules'],
-        'php': ['php', 'php/ext'],
+        php: [php, f'{php}/ext'],
         'mysql/bin': ['mysql/bin'],
     }
     for g, dirs in groups.items():
         present = {f.lower() for d in dirs for f in os.listdir(os.path.join(out, d))}
         # PHP module runs inside httpd: Apache's DLLs are available to it
-        if g == 'php':
+        if g == php:
             present |= {f.lower() for f in os.listdir(os.path.join(out, 'apache2/bin'))}
         for d in dirs:
             for f in os.listdir(os.path.join(out, d)):
@@ -796,12 +871,13 @@ def main():
         with open(os.path.join(out, rel), 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(text)
     # placeholders for generated files, temp dir
-    for rel in ('apache2/conf/httpd.conf', 'mysql/my.ini', 'php/php.ini'):
+    for rel in ('apache2/conf/httpd.conf', 'mysql/my.ini', f'{PHP_FOLDER}/php.ini'):
         with open(os.path.join(components, rel), 'w', newline='\r\n') as f:
             f.write('# generated by SimpleWAMP.exe at start\n')
     for rel in (TMP, LOGS):
         os.makedirs(os.path.join(out, rel), exist_ok=True)
     open(os.path.join(out, TMP, '.keep'), 'wb').close()
+    copy(paths['cacert'], os.path.join(out, SETTINGS, 'cacert.pem'))
     datadir = os.path.join(out, MARIA_DATA)
     os.makedirs(os.path.dirname(datadir), exist_ok=True)
 

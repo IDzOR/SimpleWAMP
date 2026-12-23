@@ -26,13 +26,26 @@ def in_branch(version, branch):
     return version.startswith(branch + '.')
 
 
+def target_folder(item):
+    """Old branches need SimpleWAMP 0.6, where versions live side by side; the others also replace the folder of 0.5.2."""
+    if item['component'] == 'php' and item['branch'] in build.OLD_PHP:
+        return f'php-{item["branch"]}'
+    if item['component'] == 'phpmyadmin' and build.OLD_PMA[0].startswith(item['branch'] + '.'):
+        return f'phpmyadmin-{item["branch"]}'
+    return FOLDERS[item['component']]
+
+
 def notes(entry, title, source_url):
-    folder = f'components/{FOLDERS[entry["component"]]}'
+    folder = f'components/{target_folder(entry)}'
     requires = ', '.join(f'{name} {value}' for name, value in entry['requires'].items())
     return (f'{title} {entry["version"]} for SimpleWAMP (x64).\n\n'
             f'Requires: {requires}\n\n'
-            f'1. Stop both servers in SimpleWAMP.\n2. Delete the `{folder}` folder.\n'
-            f'3. Extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers.\n\n'
+            + (f'1. Stop both servers in SimpleWAMP.\n2. Delete the `{folder}` folder.\n'
+               f'3. Extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers.\n\n'
+               if folder == f'components/{FOLDERS[entry["component"]]}' else
+               'No longer supported upstream and without security fixes; use it only to test old sites.\n\n'
+               'SimpleWAMP downloads it from its PHP page. To install it by hand, extract the ZIP into the folder '
+               'with `SimpleWAMP.exe`.\n\n') +
             'Sites, databases and settings are kept.'
             + (' Back up `data/mysql` first: databases cannot return to an older MariaDB series.'
                if entry['component'] == 'mariadb' else '')
@@ -72,24 +85,29 @@ def build_all(config, published, out, cache):
         apache = os.path.join(apache, 'Apache24')
     build.build_apache(apache, stage, vc_dir)
     build.build_mariadb(unpacked(src['mariadb'], 'mariadb'), stage, vc_dir)
-    build.build_pma(unpacked(src['pma'], 'pma'), stage)
 
     packages = []
     for item in config['packages']:
         component, branch = item['component'], item['branch']
-        source = build.php_source(branch) if component == 'php' else src[SOURCE_KEYS[component]]
+        old_pma = component == 'phpmyadmin' and build.OLD_PMA[0].startswith(branch + '.')
+        source = (build.php_source(branch) if component == 'php' else build.pma_source(*build.OLD_PMA) if old_pma
+                  else src[SOURCE_KEYS[component]])
         version = source['version']
         if not in_branch(version, branch):
             raise SystemExit(f'{component} {version} is not in branch {branch}; update the configuration')
         revision = config.get('revisions', {}).get(f'{component}-{version}', 1)
         name = package_id(component, version, revision)
         target = os.path.join(out, name + '.zip')
-        folder = os.path.join(stage, FOLDERS[component])
+        inside = target_folder(item)
+        folder = os.path.join(stage, inside)
         if component == 'php':
             shutil.rmtree(folder, ignore_errors=True)
-            build.build_php(unpacked(source, 'php'), stage, vc_dir, cacert)
-            build.check_dependencies(stage)
+            runtime = build.old_runtime(cache) if branch.startswith('5.') else None
+            build.build_php(unpacked(source, 'php'), stage, vc_dir, cacert, inside, runtime)
+            build.check_dependencies(stage, inside)
             build.check_vc_runtime(stage, vc_ver)
+        elif component == 'phpmyadmin':
+            build.build_pma(unpacked(source, 'pma'), stage, inside)
         requires = dict(item['requires'])
         if component != 'phpmyadmin':
             requires['vcruntime'] = '>=' + '.'.join(map(str, build.newest_linker(folder)))
@@ -103,7 +121,7 @@ def build_all(config, published, out, cache):
             with open(os.path.join(folder, MANIFEST), 'w', encoding='ascii', newline='\n') as f:
                 json.dump(dict(component=component, branch=branch, version=version, revision=revision), f, indent=2)
                 f.write('\n')
-            os.replace(build.archive_package(folder, f'components/{FOLDERS[component]}'), target)
+            os.replace(build.archive_package(folder, f'components/{inside}'), target)
         with open(target, 'rb') as f:
             entry['sha256'] = hashlib.file_digest(f, 'sha256').hexdigest()
         entry['size'] = os.path.getsize(target)
@@ -132,6 +150,8 @@ def main():
     else:
         config = {'download_url': 'https://unpublished.invalid',
                   'packages': [dict(component='php', branch=b, title='PHP', requires={}) for b in a.php]}
+        if any(tuple(map(int, b.split('.'))) < (7, 2) for b in a.php):
+            config['packages'].append(dict(component='phpmyadmin', branch='4.9', title='phpMyAdmin', requires={}))
     published = {}
     if a.index:
         with open(a.index, encoding='utf-8') as f:

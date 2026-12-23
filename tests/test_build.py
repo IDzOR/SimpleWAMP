@@ -150,10 +150,10 @@ class PackageLayoutTests(unittest.TestCase):
         expected = {
             'SimpleWAMP.exe', 'LICENSE', 'README.txt', 'root/', 'data/', 'components/', 'app/',
             'data/mysql/', 'data/mysql/mysql/', 'app/settings/', 'app/logs/', 'app/docs/', 'app/tmp/', 'app/tmp/.keep',
-            'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php',
+            'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php', 'app/settings/cacert.pem',
             'app/settings/lang/', 'app/settings/lang/cs.ini', 'app/settings/lang/en.ini',
             'app/docs/GUIDE.md', 'app/docs/GUIDE.cs.md', 'app/docs/THIRD-PARTY.md', 'app/docs/BUILD-INFO.txt', 'app/docs/CHANGELOG.md',
-            'components/apache2/', 'components/php/', 'components/mysql/', 'components/phpmyadmin/',
+            'components/apache2/', 'components/php-8.4/', 'components/mysql/', 'components/phpmyadmin/',
         }
         self.assertFalse(layout_errors(expected))
         self.assertFalse(layout_errors(expected | {'app/logs/.keep'}))
@@ -210,11 +210,11 @@ class BuildTests(unittest.TestCase):
             with patch.object(build, 'closure', return_value=(local, set(), files)), \
                  patch.object(build, 'imports', side_effect=lambda p: links.get(pathlib.Path(p).name, set())):
                 build.build_php(str(root / 'src'), str(root / 'out'), str(root), str(root / 'cacert.pem'))
-            conf = (root / 'out/php/httpd-php.conf').read_text(encoding='ascii').splitlines()
+            conf = (root / 'out/php-8.4/httpd-php.conf').read_text(encoding='ascii').splitlines()
             self.assertEqual([line for line in conf if not line.startswith('#')],
                              ['LoadFile "${PHP_DIR}/libcrypto-4-x64.dll"', 'LoadFile "${PHP_DIR}/libssl-4-x64.dll"',
                               'LoadModule php_module "${PHP_DIR}/php8apache2_4.dll"'])
-            self.assertTrue((root / 'out/php/cacert.pem').is_file())
+            self.assertTrue((root / 'out/php-8.4/cacert.pem').is_file())
 
     def test_component_index_lists_every_tested_php_set(self):
         import build_components as bc
@@ -821,7 +821,7 @@ Get-ReleasePackageFiles @argsForCheck | ConvertTo-Json -Compress
             for lang in ('en', 'cs'):
                 for theme in ('light', 'dark'):
                     for dpi in (100, 150, 200):
-                        for page in ('general', 'settings', 'about'):
+                        for page in ('general', 'settings', 'php', 'about'):
                             (directory / f'{page}-{theme}-{dpi}-{lang}.png').touch()
             args = [pwsh, '-NoProfile', '-NonInteractive', '-File', str(self.script), '-ScreenshotDirectory', temp]
             result = subprocess.run(args, capture_output=True, text=True, timeout=30)
@@ -1946,7 +1946,7 @@ class OfflinePackageTests(unittest.TestCase):
                     **{f'ext/php_{e}.dll': pe for e in build.PHP_EXTENSIONS}},
             'mariadb': {**{f'bin/{tool}.exe': pe for tool in
                            ('mariadbd', 'mariadb-admin', 'mariadb', 'mariadb-dump', 'mariadb-install-db')},
-                        'share/english/errmsg.sys': 'messages', 'share/charsets/Index.xml': '<charsets/>'},
+                        'share/english/errmsg.sys': 'messages', 'share/czech/errmsg.sys': 'messages', 'share/charsets/Index.xml': '<charsets/>'},
             'mariadb_linux': {'scripts/mariadb-install-db': 'not executable'},
             'pma': {'index.php': '<?php echo "phpMyAdmin";'},
         }
@@ -2105,7 +2105,7 @@ class OfflinePackageTests(unittest.TestCase):
                 extracted = temp / 'extracted'
                 archive.extractall(extracted)
                 build.validate_package_layout(extracted / name)
-                for runtime_file in ('root/nested/leftover.pid', 'components/php/SimpleWAMP.exe.config',
+                for runtime_file in ('root/nested/leftover.pid', 'components/php-8.4/SimpleWAMP.exe.config',
                                      'app/logs/old.log', 'app/tmp/session', 'data/mysql/mysql_error.log'):
                     with self.subTest(runtime_file=runtime_file):
                         mutant = extracted / name / runtime_file
@@ -2125,7 +2125,7 @@ class OfflinePackageTests(unittest.TestCase):
             for name in ('components/apache2/bin/httpd.exe', 'components/mysql/bin/mariadbd.exe', 'LICENSE', 'README.txt',
                          'app/docs/THIRD-PARTY.md', 'app/docs/GUIDE.md', 'app/docs/GUIDE.cs.md', 'app/docs/BUILD-INFO.txt', 'app/docs/CHANGELOG.md',
                          'root/index.php', 'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini',
-                         'components/php/httpd-php.conf', 'components/php/cacert.pem', 'components/phpmyadmin/config.inc.php'):
+                         'components/php-8.4/httpd-php.conf', 'components/php-8.4/cacert.pem', 'app/settings/cacert.pem', 'components/phpmyadmin/config.inc.php'):
                 self.assertIn(name, files)
             self.assertEqual((ROOT / 'CHANGELOG.md').read_bytes(), files['app/docs/CHANGELOG.md'])
             guide_en = files['app/docs/GUIDE.md'].decode('utf-8')
@@ -2137,7 +2137,7 @@ class OfflinePackageTests(unittest.TestCase):
             self.assertEqual({name for name in files if name.startswith('app/settings/lang/')},
                              {'app/settings/lang/cs.ini', 'app/settings/lang/en.ini'})
             self.assertEqual({name for name in files if name.startswith('app/settings/')},
-                             {'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php',
+                             {'app/settings/httpd.conf', 'app/settings/my.ini', 'app/settings/php.ini', 'app/settings/phpmyadmin.php', 'app/settings/cacert.pem',
                                'app/settings/lang/cs.ini', 'app/settings/lang/en.ini'})
             self.assertEqual(files['SimpleWAMP.exe'], exe.read_bytes())
             self.assertEqual(files['app/tmp/.keep'], b'')
@@ -2162,20 +2162,20 @@ class OfflinePackageTests(unittest.TestCase):
                              [f'Build commit: {commit}'.encode(), f'Version: {version}'.encode()])
             self.assertNotIn('SimpleWAMP.exe.config', files)
             self.assertFalse((temp / name / 'SimpleWAMP.exe.config').exists())
-            for directory in ('components/apache2/bin', 'components/php', 'components/mysql/bin'):
+            for directory in ('components/apache2/bin', 'components/php-8.4', 'components/mysql/bin'):
                 for dll in build.VC_DLLS:
                     self.assertIn(f'{directory}/{dll}', files)
             for name, lines in {
                 'httpd.conf': ('ServerRoot "{path}/components/apache2"', 'DocumentRoot "{rootdir}"',
-                               'Define PHP_DIR "{path}/components/php"', 'Include "{path}/components/php/httpd-php.conf"',
-                               'PHPIniDir "{path}/components/php"', 'DefaultRuntimeDir "{path}/app/tmp"',
+                               'Define PHP_DIR "{php}"', 'Include "{phpconf}"',
+                               'PHPIniDir "{phpini}"', 'DefaultRuntimeDir "{path}/app/tmp"',
                                'PidFile "{path}/app/tmp/httpd.pid"', 'ErrorLog "{path}/app/logs/error.log"',
-                               'Alias /phpmyadmin "{path}/components/phpmyadmin/"'),
+                               'Alias /phpmyadmin "{phpmyadmin}/"'),
                 'my.ini': ('basedir = "{path}/components/mysql"', 'datadir = "{path}/data/mysql"',
                            'lc-messages-dir = "{path}/components/mysql/share"',
                            'tmpdir = "{path}/app/tmp"'),
                 'php.ini': ('error_log = "{path}/app/logs/php_error.log"',
-                            'extension_dir = "{path}/components/php/ext"',
+                            'extension_dir = "{php}/ext"', 'curl.cainfo = "{cacert}"',
                             'session.save_path = "{path}/app/tmp"',
                             'upload_tmp_dir = "{path}/app/tmp"',
                             'sys_temp_dir = "{path}/app/tmp"'),

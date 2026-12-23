@@ -1,22 +1,22 @@
 <?php
 // SimpleWAMP start page. Replace or delete it freely; without an index file Apache lists the folder itself.
-declare(strict_types=1);
+// It runs in every selectable PHP, so keep the syntax of PHP 5.6.
 
 if (isset($_GET['phpinfo'])) {
     phpinfo();
     exit;
 }
 
-function h(string $text): string
+function h($text)
 {
     return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 // Read versions from the installed files, so they stay correct after a component is replaced.
-function exe_version(string $path): string
+function exe_version($path)
 {
     $data = is_file($path) ? (string) file_get_contents($path) : '';
-    $name = implode("\0", str_split('FileVersion'));
+    $name = implode('\0', str_split('FileVersion'));
     if (!preg_match('/' . $name . '\0\0\0(?:\0\0)?((?:[\d.]\0)+)/', $data, $match)) {
         return '';
     }
@@ -24,12 +24,18 @@ function exe_version(string $path): string
 }
 
 $package = dirname(__DIR__);
-$pma = array_map(fn($file) => substr(basename($file), 13), glob("$package/components/phpmyadmin/RELEASE-DATE-*") ?: []);
+// Apache knows which phpMyAdmin belongs to the selected PHP.
+$apache = (string) @file_get_contents("$package/components/apache2/conf/httpd.conf");
+$pmaFolder = preg_match('~^Alias /phpmyadmin "(.+?)/?"~m', $apache, $match) ? $match[1] : "$package/components/phpmyadmin";
+$pma = array();
+foreach (glob(addcslashes($pmaFolder, '[]*?') . '/RELEASE-DATE-*') ?: array() as $file) {
+    $pma[] = substr(basename($file), 13);
+}
 usort($pma, 'version_compare');
 
 $settings = @file_get_contents("$package/app/settings/simplewamp.ini") ?: '';
 $czech = preg_match('/^language=(\w+)/m', $settings, $match)
-    ? $match[1] === 'cs' : str_starts_with($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '', 'cs');
+    ? $match[1] === 'cs' : isset($_SERVER['HTTP_ACCEPT_LANGUAGE']) && strpos($_SERVER['HTTP_ACCEPT_LANGUAGE'], 'cs') === 0;
 $text = $czech
     ? ['index' => 'Obsah složky', 'name' => 'Název', 'changed' => 'Změněno', 'info' => 'Informace o PHP',
         'empty' => 'Zatím tu nic není. Své weby vložte do složky', 'tab' => 'Otevřít na nové kartě']
@@ -102,7 +108,7 @@ natcasesort($files);
     <table>
       <thead><tr><th><?= $text['name'] ?></th><th><?= $text['changed'] ?></th></tr></thead>
       <tbody>
-<?php foreach ([[$folders, '/', '📁'], [$files, '', '📄']] as [$names, $slash, $icon]): ?>
+<?php foreach ([[$folders, '/', '📁'], [$files, '', '📄']] as list($names, $slash, $icon)): ?>
 <?php foreach ($names as $name): ?>
         <tr><td><?= $icon ?> <a href="<?= rawurlencode($name) . $slash ?>"><?= h($name) . $slash ?></a></td><td><?= date('Y-m-d H:i', (int) @filemtime(__DIR__ . "/$name")) ?></td></tr>
 <?php endforeach ?>

@@ -6,7 +6,7 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App.Ui
 {
-    // V2 52px vertical icon rail: Overview, Settings (with amber conflict dot), About, plus bottom service status icons.
+    // V2 52px vertical icon rail: Overview, Settings (with amber conflict dot), PHP versions, About, plus bottom service status icons.
     internal sealed class NavRail : Panel
     {
         private readonly Dictionary<Page, FlatButton> buttons = new Dictionary<Page, FlatButton>();
@@ -24,6 +24,7 @@ namespace SimpleWamp.App.Ui
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             AddItem(Page.General, UiIcon.Overview);
             AddItem(Page.Settings, UiIcon.Cog);
+            AddItem(Page.Php, UiIcon.Download);
             AddItem(Page.About, UiIcon.Info);
             statusIcons = new[]
             {
@@ -52,6 +53,7 @@ namespace SimpleWamp.App.Ui
         {
             SetCaption(Page.General, text.Get("Overview"));
             SetCaption(Page.Settings, text.Get("Settings"));
+            SetCaption(Page.Php, text.Get("PhpVersions"));
             SetCaption(Page.About, text.Get("About"));
         }
 
@@ -118,7 +120,7 @@ namespace SimpleWamp.App.Ui
             int top = DrawHelpers.Px(UiLayout.RailTopPadLogical, scale);
             int x = (Width - btnSz) / 2;
             int index = 0;
-            foreach (Page page in new[] { Page.General, Page.Settings, Page.About })
+            foreach (Page page in new[] { Page.General, Page.Settings, Page.Php, Page.About })
             {
                 var b = buttons[page];
                 b.Bounds = new Rectangle(x, top + index * (btnSz + gap), btnSz, btnSz);
@@ -129,8 +131,8 @@ namespace SimpleWamp.App.Ui
             int iconGap = DrawHelpers.Px(UiLayout.RailIconGapLogical, scale);
             int bottomPad = DrawHelpers.Px(UiLayout.RailBottomPadLogical, scale);
             int ix = Math.Max(0, (Width - 1 - iconSz) / 2);
-            int dbY = Math.Max(top + 3 * (btnSz + gap), Height - bottomPad - iconSz);
-            int apacheY = Math.Max(top + 3 * (btnSz + gap), dbY - iconGap - iconSz);
+            int dbY = Math.Max(top + buttons.Count * (btnSz + gap), Height - bottomPad - iconSz);
+            int apacheY = Math.Max(top + buttons.Count * (btnSz + gap), dbY - iconGap - iconSz);
             statusIcons[0].Bounds = new Rectangle(ix, apacheY, iconSz, iconSz);
             statusIcons[1].Bounds = new Rectangle(ix, dbY, iconSz, iconSz);
             statusIcons[0].ApplyStyle(theme, scale);
