@@ -19,7 +19,7 @@ namespace SimpleWamp.App.Ui
         private string FooterText => string.IsNullOrEmpty(copyright) ? text.Get("License") : text.Get("License") + " · " + copyright;
         private readonly string folder;
         private readonly FlatButton githubButton;
-        private readonly KeyValuePair<string, string>[] components;
+        private KeyValuePair<string, string>[] components;
         private UiTheme theme;
         private double scale = 1.0;
         private Font titleFont, verFont, bodyFont, footerFont;
@@ -45,6 +45,13 @@ namespace SimpleWamp.App.Ui
             };
             githubButton.Click += (_, __) => dispatch("GitHub");
             Controls.Add(githubButton);
+        }
+
+        // Components can be replaced while the launcher is open.
+        internal void RefreshVersions()
+        {
+            components = PackageVersions.Read(folder).ToArray();
+            Invalidate();
         }
 
         internal void ApplyLayout(UiTheme palette, double uiScale, Localizer localizer)

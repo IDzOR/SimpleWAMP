@@ -1882,10 +1882,10 @@ class WindowsRootHardeningTests(unittest.TestCase):
         with patch.object(build.subprocess, 'run', side_effect=client) as run, \
              contextlib.redirect_stdout(io.StringIO()) as log:
             if invalid_label is None:
-                build.harden_windows_root('mariadb bin', 33407)
+                build.harden_windows_root('mariadb bin', 33407, 'CREATE DATABASE phpmyadmin;')
             else:
                 with self.assertRaisesRegex(SystemExit, f'{invalid_label}.*expected access denied'):
-                    build.harden_windows_root('mariadb bin', 33407)
+                    build.harden_windows_root('mariadb bin', 33407, 'CREATE DATABASE phpmyadmin;')
         return run.call_args_list, log.getvalue()
 
     def test_build_verifies_both_rejections_after_replacing_root_accounts(self):
@@ -1901,6 +1901,7 @@ class WindowsRootHardeningTests(unittest.TestCase):
         self.assertIn("DELETE FROM mysql.db WHERE Host='' AND User='PUBLIC';", sql)
         self.assertIn("DELETE FROM mysql.global_priv WHERE Host='' AND User='PUBLIC';", sql)
         self.assertIn('DROP DATABASE IF EXISTS test;', sql)
+        self.assertTrue(any('CREATE DATABASE phpmyadmin;' in (c.kwargs.get('input') or '') for c in calls[sql_index + 1:]))
         self.assertIn('diagnostic', log)
         self.assertNotIn(build.ROOT_PASSWORD, log)
         for credential in ('--skip-password', '--password=incorrect-ci-test-password'):
@@ -1964,13 +1965,13 @@ class OfflinePackageTests(unittest.TestCase):
                 (pathlib.Path(dest) / dll).write_bytes((cache / 'vcredist.exe').read_bytes())
             return (14, 52, 0, 0)
 
-        def fake_linux_db(_linux, datadir, _work):
+        def fake_linux_db(_linux, _components, datadir, _work):
             pathlib.Path(datadir, 'mysql').mkdir(parents=True)
             return 'fixture DB'
 
         def fake_windows_db(components, datadir, _cache):
             self.assertTrue(pathlib.Path(components, 'mysql/bin/mariadbd.exe').is_file())
-            return fake_linux_db(None, datadir, None)
+            return fake_linux_db(None, components, datadir, None)
 
         # Only upstream resolution, VC extraction and DB bootstrap are replaced;
         # downloading from cache, extraction, staging and ZIP creation are real.

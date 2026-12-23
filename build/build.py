@@ -385,7 +385,13 @@ def free_port():
     return p
 
 
-def init_datadir(linux_dir, datadir, work):
+def pma_storage_sql(components):
+    """The database phpMyAdmin uses for bookmarks, saved queries and other optional features."""
+    with open(os.path.join(components, 'phpmyadmin/sql/create_tables.sql'), encoding='utf-8') as f:
+        return f.read()
+
+
+def init_datadir(linux_dir, components, datadir, work):
     """Create the MariaDB system tables with the Linux build of the same version."""
     shutil.rmtree(datadir, ignore_errors=True)
     os.makedirs(work, exist_ok=True)
@@ -420,6 +426,9 @@ def init_datadir(linux_dir, datadir, work):
             sql += [f"CREATE USER 'root'@'{h}' IDENTIFIED BY '{pw}';",
                     f"GRANT ALL PRIVILEGES ON *.* TO 'root'@'{h}' WITH GRANT OPTION;"]
         sql += ['FLUSH PRIVILEGES;']
+        # Runs before the accounts change: root has no password yet.
+        subprocess.run([cli, '--no-defaults', f'--socket={sock}', '-uroot'], input=pma_storage_sql(components),
+                       check=True, encoding='utf-8')
         subprocess.run([cli, '--no-defaults', f'--socket={sock}', '-uroot', '-e', '\n'.join(sql)], check=True)
         # verify TCP login exactly like PHP/phpMyAdmin will do it
         r = subprocess.run([cli, '--no-defaults', '-h127.0.0.1', f'-P{port}', '-uroot', f'-p{ROOT_PASSWORD}',
@@ -439,7 +448,7 @@ def init_datadir(linux_dir, datadir, work):
     return r
 
 
-def harden_windows_root(bindir, port):
+def harden_windows_root(bindir, port, storage_sql):
     """Diagnose the installer accounts, then enforce password-only loopback root."""
     tcp = ['--no-defaults', '--protocol=TCP', '--host=127.0.0.1', f'--port={port}',
            '--user=root', '--connect-timeout=5']
@@ -502,6 +511,7 @@ def harden_windows_root(bindir, port):
             'DROP DATABASE IF EXISTS test;', 'FLUSH PRIVILEGES;']
     require_success(query('\n'.join(sql), stage='account hardening'), 'account hardening')
 
+    require_success(query(storage_sql, stage='phpMyAdmin storage'), 'phpMyAdmin storage')
     check = require_success(query('SELECT VERSION(), CURRENT_USER();'), 'root TCP login')
     log(f'DB check over TCP: {check}')
     for label, credential in (('wrong password', wrong), ('empty password', empty)):
@@ -558,7 +568,7 @@ def init_datadir_windows(components, datadir, cache):
                 else:
                     raise SystemExit('Windows MariaDB did not become ready during bootstrap')
 
-                check = harden_windows_root(bindir, port)
+                check = harden_windows_root(bindir, port, pma_storage_sql(components))
                 if srv.wait(timeout=60) != 0:
                     raise SystemExit('Windows MariaDB bootstrap exited with an error after shutdown')
                 with open(errlog, 'rb') as f:
@@ -795,7 +805,7 @@ def main():
         dbcheck = init_datadir_windows(components, datadir, a.cache)
     else:
         linux = component('mariadb_linux')
-        dbcheck = init_datadir(linux, datadir, os.path.join(a.cache, 'dbinit'))
+        dbcheck = init_datadir(linux, components, datadir, os.path.join(a.cache, 'dbinit'))
 
     # checks
     check_dependencies(components)

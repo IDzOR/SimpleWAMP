@@ -14,6 +14,8 @@ changes. Versions before 1.0.0 are part of the development series.
 ### Fixed
 
 - Every extracted package creates its own phpMyAdmin cookie key on first start. The key used to be the same in all downloads of a version.
+- The package contains the `phpmyadmin` database, so phpMyAdmin no longer reports missing configuration storage. With databases copied from an older version, create it once from the link in that message.
+- A component can be replaced while SimpleWAMP is open and its servers are stopped. Starting a server now recreates its configuration, and **About** shows the new version.
 
 ## [0.5.1]
 

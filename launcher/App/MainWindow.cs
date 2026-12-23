@@ -669,6 +669,7 @@ namespace SimpleWamp.App
             serverFailures[idx] = null;
             try
             {
+                if (!server.HasProcesses) RefreshConfiguration(server.Kind);
                 await server.StartAsync(closingToken.Token);
             }
             catch (PortConflictException conflict)
@@ -704,6 +705,24 @@ namespace SimpleWamp.App
                 throw;
             }
         }
+
+        // A component folder replaced while the launcher is open no longer has its generated configuration.
+        private void RefreshConfiguration(ServerKind kind)
+        {
+            try { Configuration.GenerateFor(kind, folder, settings, System.Text.Encoding.Default, null, phpFolder); }
+            catch (Exception e) when (Configuration.IsIoError(e) && HasConfiguration())
+            {
+                log.Write("Warning: keeping the previous configuration: " + e.Message);
+            }
+
+            bool HasConfiguration()
+            {
+                var layout = new PackageLayout(folder);
+                return kind == ServerKind.MariaDb ? File.Exists(layout.At(PackageLayout.Relative.MariaDbIni))
+                    : File.Exists(layout.At(PackageLayout.Relative.ApacheConf)) && File.Exists(layout.At(PackageLayout.Relative.PhpIni));
+            }
+        }
+
         private Task StartBothAsync() => Both(() => Start(apache), () => Start(db));
 
         private async Task RestartMariaDbAsync()

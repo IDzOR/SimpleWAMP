@@ -28,6 +28,20 @@ namespace SimpleWamp.Tests
         }
 
         [Theory]
+        [InlineData(ServerKind.Apache, true, false)]
+        [InlineData(ServerKind.MariaDb, false, true)]
+        public void StartingOneServerRestoresOnlyItsOwnConfiguration(ServerKind kind, bool apache, bool mariaDb)
+        {
+            using var pkg = new TempPackage();
+            foreach (var template in new[] { "httpd.conf", "my.ini", "php.ini" })
+                pkg.Write("app/settings/" + template, "{port}|{mysqlport}");
+            Configuration.GenerateFor(kind, pkg.Folder, new LauncherSettings { ApachePort = 8011, MariaDbPort = 3311 });
+            Assert.Equal(apache, File.Exists(pkg.PathFor("components/apache2/conf/httpd.conf")));
+            Assert.Equal(apache, File.Exists(pkg.PathFor("components/php/php.ini")));
+            Assert.Equal(mariaDb, File.Exists(pkg.PathFor("components/mysql/my.ini")));
+        }
+
+        [Theory]
         [InlineData(@"C:\pkg\", "C:/pkg", "C:/pkg/components/apache2")]
         [InlineData("C:/pkg/", "C:/pkg", "C:/pkg/components/apache2")]
         [InlineData("C:/", "C:", "C:/components/apache2")]

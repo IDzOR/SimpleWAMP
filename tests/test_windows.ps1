@@ -129,10 +129,11 @@ function Read-IniShared([string] $Path) {
     } finally { $fs.Dispose() }
 }
 
-function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized) {
+function Set-Ports([string] $Folder, [int] $WebPort, [int] $DbPort, [switch] $StartMinimized, [switch] $NoAutoStart) {
     $ini = Join-Path $Folder 'app/settings/simplewamp.ini'
     $lines = @('[servers]', "apache_port=$WebPort", "mariadb_port=$DbPort", '[launcher]', 'language=en', 'close_to_tray=1')
     if ($StartMinimized) { $lines += 'start_minimized=1' }
+    if ($NoAutoStart) { $lines += 'auto_start=0' }
     [IO.File]::WriteAllLines($ini, $lines, [Text.UTF8Encoding]::new($false))
 }
 
@@ -231,24 +232,22 @@ function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
         throw 'phpMyAdmin did not log in as root'
     }
     if ($page.Content -match 'blowfish_secret') { throw 'phpMyAdmin rejected its cookie key' }
+    if ($page.Content -match '/check-relations') { throw 'phpMyAdmin has no configuration storage in the packaged database' }
 }
 
 function Invoke-PhpSwapScenarios {
-    # Replace only components/php, exactly like a user who changes the PHP branch.
+    # Replace only components/php in an open launcher with stopped servers, then start them with the Overview buttons.
     foreach ($swap in Get-ChildItem -LiteralPath $PhpSwaps -Directory) {
         $folder = New-Copy "PHP swap $($swap.Name)"
-        $php = Join-Path $folder 'components/php'
-        Remove-Item -LiteralPath $php -Recurse -Force
-        Copy-Item -LiteralPath (Join-Path $swap.FullName 'php') -Destination $php -Recurse
-        [void](Invoke-PhpPathProbe $folder "PHP $($swap.Name) swap" -ExpectedPhp $swap.Name)
+        [void](Invoke-PhpPathProbe $folder "PHP $($swap.Name) swap" -ExpectedPhp $swap.Name -NewPhp (Join-Path $swap.FullName 'php'))
         Assert-NoStackProcesses $folder
     }
 }
 
 function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicode, [switch] $ExplorerDirectory,
-    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '') {
+    [string] $ExpectedMechanism = '', [switch] $ExpectDegraded, [string] $ExpectedPhp = '', [string] $NewPhp = '') {
     $ports = @(New-Ports 2)
-    Set-Ports $Folder $ports[0] $ports[1]
+    Set-Ports $Folder $ports[0] $ports[1] -NoAutoStart:([bool] $NewPhp)
     $probe = Join-Path $Folder 'root/probe-mysqli.php'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ci-mysqli.php') -Destination $probe
     $exitId = [Guid]::NewGuid().ToString('N')
@@ -292,6 +291,20 @@ function Invoke-PhpPathProbe([string] $Folder, [string] $Label, [switch] $Unicod
         }
         if ($ExpectedMechanism -and $mechanism -notlike $ExpectedMechanism) {
             throw "Expected PHP path mechanism '$ExpectedMechanism', got '$mechanism'"
+        }
+        if ($NewPhp) {
+            Wait-Until 'the Start buttons' { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
+            $php = Join-Path $Folder 'components/php'
+            Remove-Item -LiteralPath $php -Recurse -Force
+            Copy-Item -LiteralPath $NewPhp -Destination $php -Recurse
+            # The first server's button changes to Stop, so the second click starts the other one.
+            foreach ($ready in 1, 2) {
+                Wait-Until "Start button $ready" { [SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero }
+                if (![SimpleWampCiWindow]::Click([SimpleWampCiWindow]::FindButton($proc.Id, 'Start'))) { throw 'Could not click Start' }
+                Wait-Until "$ready started server(s)" {
+                    @(Select-String -LiteralPath $launcherLog -Pattern '(Apache|MariaDB): ready on').Count -ge $ready
+                }
+            }
         }
         Wait-StackReady $Folder $ports[0] $ports[1]
         if ($noAlias) {
@@ -622,6 +635,41 @@ public static class SimpleWampCiWindow
         }, IntPtr.Zero);
         return found;
     }
+
+    public static IntPtr FindButton(uint launcherId, string name)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != launcherId || !IsWindowVisible(window)) return true;
+            EnumChildWindows(window, (child, unused) =>
+            {
+                if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+                var kind = new StringBuilder(256);
+                GetClassName(child, kind, kind.Capacity);
+                if (!kind.ToString().StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase)) return true;
+                var text = new StringBuilder(256);
+                IntPtr ignored;
+                SendMessageTimeout(child, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out ignored); // WM_GETTEXT
+                if (text.ToString() != name) return true;
+                found = child;
+                return false;
+            }, IntPtr.Zero);
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static bool Click(IntPtr button)
+    {
+        IntPtr ignored;
+        return SendMessageTimeout(button, 0x00F5, IntPtr.Zero, null, 2, 5000, out ignored) != IntPtr.Zero; // BM_CLICK
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
 
     public static bool ClosePhpPathWarning(IntPtr dialog) => PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
 }

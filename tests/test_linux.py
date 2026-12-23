@@ -164,6 +164,7 @@ try:
     page = op.open(base + 'index.php?route=/', body).read().decode()
     logged = 'logout' in page.lower() and 'pma_username' not in page
     check('phpMyAdmin cookie login root/simplew', logged)
+    check('phpMyAdmin configuration storage is ready', logged and '/check-relations' not in page)
     page = op.open(base + 'index.php?route=/server/databases').read().decode()
     check('phpMyAdmin server info', '11.4' in page or 'MariaDB' in page or 'information_schema' in page)
 

@@ -109,20 +109,25 @@ namespace SimpleWamp.Core
             string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
             WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, fileSystem, sleep);
 
+        // Writes only the files read by one server, so the other server may be running or starting.
+        public static void GenerateFor(ServerKind kind, string folder, LauncherSettings settings, Encoding ansi = null,
+            Action<string> fallback = null, string phpFolder = null) =>
+            WriteConfigs(folder, settings, false, ansi, fallback, phpFolder, null, null, kind);
+
         public static void Save(string folder, LauncherSettings settings, Encoding ansi = null, Action<string> fallback = null,
             string phpFolder = null, IFileSystem fileSystem = null, Action<int> sleep = null) =>
             WriteConfigs(folder, settings, true, ansi, fallback, phpFolder, fileSystem, sleep);
 
         private static void WriteConfigs(string folder, LauncherSettings settings, bool save, Encoding ansi, Action<string> fallback,
-            string phpFolder, IFileSystem fileSystem, Action<int> sleep)
+            string phpFolder, IFileSystem fileSystem, Action<int> sleep, ServerKind? only = null)
         {
             var fs = fileSystem ?? FileIo.Default;
             var layout = new PackageLayout(folder);
             folder = layout.Folder;
             var files = new List<PendingFile>();
-            Add("httpd.conf", PackageLayout.Relative.ApacheConf, settings.ApachePort);
-            Add("my.ini", PackageLayout.Relative.MariaDbIni, settings.MariaDbPort);
-            Add("php.ini", PackageLayout.Relative.PhpIni, settings.ApachePort);
+            if (only != ServerKind.MariaDb) Add("httpd.conf", PackageLayout.Relative.ApacheConf, settings.ApachePort);
+            if (only != ServerKind.Apache) Add("my.ini", PackageLayout.Relative.MariaDbIni, settings.MariaDbPort);
+            if (only != ServerKind.MariaDb) Add("php.ini", PackageLayout.Relative.PhpIni, settings.ApachePort);
             if (save)
             {
                 var settingsPath = layout.At(PackageLayout.Relative.SettingsIni);
