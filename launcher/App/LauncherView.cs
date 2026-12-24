@@ -44,7 +44,7 @@ namespace SimpleWamp.App
         internal Control LogsAnchor => overviewPage.LogsButton;
         internal event Action<LauncherSettings, string> SettingsApplyRequested;
         internal event Action<PhpAction, string> PhpActionRequested;
-        internal event Action<bool> LegacySqlRequested;
+        internal event Action<Action<LauncherSettings>> SettingRequested;
         internal event Action NoticeDismissed;
         internal event Action<bool> NoticeVisibilityChanged;
         internal event Action<Page> PageChanged;
@@ -82,7 +82,7 @@ namespace SimpleWamp.App
             };
             phpPage = new PhpPage(folder, settings, text, preview) { Name = "PhpPage", Visible = false };
             phpPage.ActionRequested += (action, branch) => PhpActionRequested?.Invoke(action, branch);
-            phpPage.LegacySqlRequested += value => LegacySqlRequested?.Invoke(value);
+            phpPage.SettingRequested += change => SettingRequested?.Invoke(change);
             aboutPage = new AboutPage(folder, phpBranch, dispatch) { Name = "AboutPage", Visible = false };
 
             pages = new Dictionary<Page, Control>

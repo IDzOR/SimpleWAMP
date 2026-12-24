@@ -29,7 +29,8 @@ The **PHP versions** page (the arrow in the left rail) shows all offered branche
 - **Use** switches all sites at once and restarts only Apache. If Apache does not start with the new version, the previous one is restored.
 - **Delete** removes the folder of that version. Sites and databases are kept. The version in use cannot be deleted.
 - PHP 8.1 and older no longer receive security fixes. Use them only to test old sites. The first of PHP 5.6 to 7.1 also downloads phpMyAdmin 4.9, because the current one does not support them.
-- **Mode for old sites** turns off strict data checks in MariaDB (an empty `sql_mode`). It helps sites that store, for example, an empty text in a number column. It restarts only MariaDB and applies to all databases.
+- **Show PHP errors** decides whether errors and warnings are printed into the page. Turn it off when an old site prints warnings; it also hides serious errors, so a broken site may show an empty page. Everything stays in the PHP log. A site can turn the output on by itself. It restarts only Apache.
+- **MariaDB strict mode** rejects inexact data. Turn it off (an empty `sql_mode`) when an old site stores, for example, an empty text in a number column. It restarts only MariaDB and applies to all databases.
 
 One `app/settings/php.ini` serves all versions. Extensions that a version does not have are skipped.
 

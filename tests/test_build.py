@@ -765,7 +765,7 @@ Get-ReleasePackageFiles @argsForCheck | ConvertTo-Json -Compress
         pwsh = shutil.which('pwsh')
         if pwsh is None:
             self.skipTest('pwsh not available')
-        fixture = ('[servers]\r\napache_port=8080\r\nmariadb_port=3307\r\nphp=8.4\r\nlegacy_sql=0\r\n\r\n[launcher]\r\n'
+        fixture = ('[servers]\r\napache_port=8080\r\nmariadb_port=3307\r\nphp=8.4\r\nphp_errors=1\r\nstrict_sql=1\r\n\r\n[launcher]\r\n'
                    'root_directory={path}/root\r\nlanguage=en\r\nauto_start=1\r\nopen_browser=0\r\n'
                    'start_minimized=0\r\nminimize_to_tray=0\r\nclose_to_tray=1\r\ntheme=system\r\n')
         smoke = ROOT / 'tests/test_windows_smoke.ps1'
@@ -2175,7 +2175,7 @@ class OfflinePackageTests(unittest.TestCase):
                            'lc-messages-dir = "{path}/components/mysql/share"',
                            'tmpdir = "{path}/app/tmp"'),
                 'php.ini': ('error_log = "{path}/app/logs/php_error.log"',
-                            'extension_dir = "{php}/ext"', 'curl.cainfo = "{cacert}"',
+                            'extension_dir = "{php}/ext"', 'display_errors = {phperrors}', 'curl.cainfo = "{cacert}"',
                             'session.save_path = "{path}/app/tmp"',
                             'upload_tmp_dir = "{path}/app/tmp"',
                             'sys_temp_dir = "{path}/app/tmp"'),

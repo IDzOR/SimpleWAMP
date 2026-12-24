@@ -394,6 +394,7 @@ def php_ini_template(src_dir):
     setv('sys_temp_dir', package_path(TMP))
     setv('error_log', package_path(f'{LOGS}/php_error.log'))
     setv('mysqli.default_port', '{mysqlport}')
+    setv('display_errors', '{phperrors}')
     setv('curl.cainfo', '"{cacert}"')
     setv('openssl.cafile', '"{cacert}"')
     # Removed or deprecated in PHP 8.5; both lines only repeat the default. One template serves every branch.
@@ -408,6 +409,7 @@ def php_ini_template(src_dir):
     header = ('; SimpleWAMP - PHP template.\n'
               '; Placeholders filled by SimpleWAMP.exe at every start: {path}, {mysqlport}\n'
               '; {php} = folder of the selected PHP, {cacert} = certificates for HTTPS\n'
+              '; {phperrors} = "Show PHP errors" on the PHP versions page\n'
               f'; Edit THIS file ({SETTINGS}/php.ini). It serves every PHP version: extensions that\n'
               '; a version does not have are skipped, and its own php.ini is regenerated.\n\n')
     return header + t.replace('\r\n', '\n')

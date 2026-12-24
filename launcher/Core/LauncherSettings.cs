@@ -10,7 +10,8 @@ namespace SimpleWamp.Core
         public int ApachePort { get; set; } = 8080;
         public int MariaDbPort { get; set; } = 3307;
         public string PhpBranch { get; set; } = string.Empty; // Empty: the newest installed PHP.
-        public bool LegacySql { get; set; }
+        public bool ShowPhpErrors { get; set; } = true;
+        public bool StrictSql { get; set; } = true;
         public string RootDirectory { get; set; } = PackageLayout.DefaultRootSetting;
         public string Language { get; set; } = "en";
         public bool AutoStart { get; set; } = true;
@@ -25,7 +26,8 @@ namespace SimpleWamp.Core
             ApachePort = ApachePort,
             MariaDbPort = MariaDbPort,
             PhpBranch = PhpBranch,
-            LegacySql = LegacySql,
+            ShowPhpErrors = ShowPhpErrors,
+            StrictSql = StrictSql,
             RootDirectory = RootDirectory,
             Language = Language,
             AutoStart = AutoStart,
@@ -98,7 +100,8 @@ namespace SimpleWamp.Core
                 writer.WriteLine("apache_port=" + ApachePort.ToString(CultureInfo.InvariantCulture));
                 writer.WriteLine("mariadb_port=" + MariaDbPort.ToString(CultureInfo.InvariantCulture));
                 writer.WriteLine("php=" + PhpBranch);
-                writer.WriteLine("legacy_sql=" + FlagValue(LegacySql));
+                writer.WriteLine("php_errors=" + FlagValue(ShowPhpErrors));
+                writer.WriteLine("strict_sql=" + FlagValue(StrictSql));
                 writer.WriteLine();
                 writer.WriteLine("[launcher]");
                 writer.WriteLine("root_directory=" + RootDirectory);
@@ -121,7 +124,8 @@ namespace SimpleWamp.Core
                 ApachePort = Port(ini.Get("servers", "apache_port"), 8080),
                 MariaDbPort = Port(ini.Get("servers", "mariadb_port"), 3307),
                 PhpBranch = Branch(ini.Get("servers", "php")),
-                LegacySql = Flag(ini.Get("servers", "legacy_sql"), false),
+                ShowPhpErrors = Flag(ini.Get("servers", "php_errors"), true),
+                StrictSql = Flag(ini.Get("servers", "strict_sql"), true),
                 RootDirectory = Launcher("root_directory") ?? PackageLayout.DefaultRootSetting,
                 Language = Localizer.LanguageCode(Launcher("language")) ?? "en",
                 AutoStart = Flag(Launcher("auto_start"), true),

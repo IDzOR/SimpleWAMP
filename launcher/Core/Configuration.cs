@@ -10,7 +10,7 @@ namespace SimpleWamp.Core
     public static class Configuration
     {
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-        private static readonly Regex Placeholders = new Regex(@"\{(?:path|port|rootdir|mysqlport|php|phpini|phpconf|phpmyadmin|cacert|sqlmode)\}", RegexOptions.CultureInvariant);
+        private static readonly Regex Placeholders = new Regex(@"\{(?:path|port|rootdir|mysqlport|php|phpini|phpconf|phpmyadmin|cacert|sqlmode|phperrors)\}", RegexOptions.CultureInvariant);
 
         private static readonly Regex PhpIniDirective = new Regex(@"^([ 	]*PHPIniDir[ 	]+[^\r\n]*)",
             RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
@@ -77,7 +77,8 @@ namespace SimpleWamp.Core
                     case "{cacert}": return Slashes(php == null ? Under(PackageLayout.Relative.Certificates)
                         : php.CertificatesPath(aliased ? pathFolder : null, folder));
                     // MariaDB rejects inexact values by default; an empty mode accepts them like old MySQL did.
-                    case "{sqlmode}": return settings.LegacySql ? "sql_mode = \"\"" : "# sql_mode: MariaDB default";
+                    case "{sqlmode}": return settings.StrictSql ? "# sql_mode: MariaDB default" : "sql_mode = \"\"";
+                    case "{phperrors}": return settings.ShowPhpErrors ? "On" : "Off";
                     default: return settings.MariaDbPort.ToString(CultureInfo.InvariantCulture);
                 }
             });

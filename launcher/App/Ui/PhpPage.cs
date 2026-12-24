@@ -8,7 +8,7 @@ using SimpleWamp.Core;
 
 namespace SimpleWamp.App.Ui
 {
-    // PHP versions as tiles, one line of details with the actions, and the mode for old sites.
+    // PHP versions as tiles, one line of details with the actions, and two switches that help old sites.
     internal sealed class PhpPage : Panel
     {
         private const int Columns = 5;
@@ -16,14 +16,15 @@ namespace SimpleWamp.App.Ui
         private readonly List<PhpTileButton> tiles = new List<PhpTileButton>();
         private readonly FlatButton primary = new FlatButton { Name = "PhpPrimary" };
         private readonly FlatButton secondary = new FlatButton { Name = "PhpSecondary" };
-        private readonly ToggleSwitch legacy = new ToggleSwitch { Name = "LegacySql" };
+        private readonly ToggleSwitch errors = new ToggleSwitch { Name = "ShowPhpErrors" };
+        private readonly ToggleSwitch strict = new ToggleSwitch { Name = "StrictSql" };
         private readonly ToolTip tip = new ToolTip { InitialDelay = 400, AutoPopDelay = 8000 };
         private readonly bool preview;
         private UiTheme theme;
         private double scale = 1.0;
         private Localizer text;
         private Font labelFont, titleFont, noteFont;
-        private Rectangle versionsCard, detailCard, legacyCard;
+        private Rectangle versionsCard, detailCard, errorsCard, strictCard;
         private int supportedLabelY, oldLabelY;
         private PhpDetail detail = new PhpDetail();
         private bool synchronizing, blocked;
@@ -32,7 +33,7 @@ namespace SimpleWamp.App.Ui
         internal string ActiveVersion => Model.ActiveBranch == null ? null : Model.Installation(Model.ActiveBranch)?.Version;
 
         internal event Action<PhpAction, string> ActionRequested;
-        internal event Action<bool> LegacySqlRequested;
+        internal event Action<Action<LauncherSettings>> SettingRequested;
 
         internal PhpPage(string folder, LauncherSettings settings, Localizer text, bool preview)
         {
@@ -42,10 +43,12 @@ namespace SimpleWamp.App.Ui
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             primary.Click += (_, __) => Request(detail.Primary);
             secondary.Click += (_, __) => Request(detail.Secondary);
-            legacy.CheckedChanged += (_, __) => { if (!synchronizing) LegacySqlRequested?.Invoke(legacy.Checked); };
+            errors.CheckedChanged += (_, __) => { if (!synchronizing) SettingRequested?.Invoke(choice => choice.ShowPhpErrors = errors.Checked); };
+            strict.CheckedChanged += (_, __) => { if (!synchronizing) SettingRequested?.Invoke(choice => choice.StrictSql = strict.Checked); };
             Controls.Add(primary);
             Controls.Add(secondary);
-            Controls.Add(legacy);
+            Controls.Add(errors);
+            Controls.Add(strict);
             Sync(settings, text);
         }
 
@@ -53,10 +56,16 @@ namespace SimpleWamp.App.Ui
         {
             text = localizer;
             synchronizing = true;
-            legacy.Checked = settings.LegacySql;
+            errors.Checked = settings.ShowPhpErrors;
+            strict.Checked = settings.StrictSql;
             synchronizing = false;
-            legacy.Text = legacy.AccessibleName = text.Get("LegacySql");
-            legacy.Note = text.Get("LegacySqlNote");
+            foreach (var toggle in new[] { errors, strict })
+            {
+                toggle.Text = toggle.AccessibleName = text.Get(toggle.Name);
+                toggle.Note = text.Get(toggle.Name + "Note");
+                toggle.AccessibleDescription = text.Get(toggle.Name + "Tip");
+                tip.SetToolTip(toggle, toggle.AccessibleDescription);
+            }
             Rescan(settings.PhpBranch);
         }
 
@@ -114,7 +123,7 @@ namespace SimpleWamp.App.Ui
             tip.SetToolTip(this, detail.Note ?? string.Empty);
             Configure(primary, detail.Primary);
             Configure(secondary, detail.Secondary);
-            legacy.Enabled = !blocked;
+            errors.Enabled = strict.Enabled = !blocked;
             if (theme != null) LayoutChildren();
             Invalidate();
         }
@@ -172,9 +181,17 @@ namespace SimpleWamp.App.Ui
                 right = button.Left - Px(8);
             }
 
-            legacyCard = new Rectangle(padX, detailCard.Bottom + gap, width, Px(40));
-            legacy.Bounds = new Rectangle(legacyCard.X + cardX - Px(2), legacyCard.Y + Px(3), width - 2 * cardX + 2 * Px(2), legacyCard.Height - Px(6));
-            legacy.ApplyStyle(theme, scale);
+            int half = (width - gap) / 2;
+            errorsCard = new Rectangle(padX, detailCard.Bottom + gap, half, Px(40));
+            strictCard = new Rectangle(padX + width - half, errorsCard.Y, half, errorsCard.Height);
+            PlaceToggle(errors, errorsCard);
+            PlaceToggle(strict, strictCard);
+
+            void PlaceToggle(ToggleSwitch toggle, Rectangle card)
+            {
+                toggle.Bounds = new Rectangle(card.X + cardX - Px(2), card.Y + Px(3), card.Width - 2 * cardX + 2 * Px(2), card.Height - Px(6));
+                toggle.ApplyStyle(theme, scale);
+            }
 
             int Place(int from, int to, int startY)
             {
@@ -209,9 +226,10 @@ namespace SimpleWamp.App.Ui
             if (detail.Note != null) UiOverflowCheck.Check(overflows, "Php.Note", detail.Note, noteFont, area.Width, noPadding: true);
             if (IsShown(primary)) primary.CollectTextOverflows(overflows, "Php.Primary");
             if (IsShown(secondary)) secondary.CollectTextOverflows(overflows, "Php.Secondary");
-            legacy.CollectTextOverflows(overflows, "Php.Legacy");
-            if (UiLayout.IsVerticallyClipped(legacyCard.Bottom, Height))
-                overflows.Add(UiLayout.FormatVerticalClipMessage("Php.LegacyCard", legacyCard.Bottom, Height));
+            errors.CollectTextOverflows(overflows, "Php.Errors");
+            strict.CollectTextOverflows(overflows, "Php.Strict");
+            if (UiLayout.IsVerticallyClipped(errorsCard.Bottom, Height))
+                overflows.Add(UiLayout.FormatVerticalClipMessage("Php.SwitchCards", errorsCard.Bottom, Height));
             if (!preview) return;
             // Previews check the longest texts of every version, not only the one on display.
             var original = Model.SelectedBranch;
@@ -239,7 +257,7 @@ namespace SimpleWamp.App.Ui
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float radius = DrawHelpers.Px(8, scale), border = Math.Max(1f, (float)Math.Round(scale));
-            foreach (var card in new[] { versionsCard, detailCard, legacyCard })
+            foreach (var card in new[] { versionsCard, detailCard, errorsCard, strictCard })
                 DrawHelpers.FillAndDrawRounded(g, card, radius, theme.Card, theme.Border, border);
 
             int left = versionsCard.X + DrawHelpers.Px(UiLayout.CardPadXLogical, scale), labelH = DrawHelpers.Px(16, scale);

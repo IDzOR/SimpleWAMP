@@ -11,7 +11,7 @@ changes. Versions before 1.0.0 are part of the development series.
 - **PHP versions** page: download PHP 5.6 to 8.6, switch all sites between them and delete the ones you no longer need. SimpleWAMP connects to the internet only after you click **Download**.
 - Versions without security support are marked and meant only for testing old sites. PHP 5.6 to 7.1 come with phpMyAdmin 4.9.
 - PHP is recognized by its files in any folder of `components`. An unmodified x64 Thread Safe archive from php.net works without manual changes.
-- **Mode for old sites** makes MariaDB accept inexact values that old sites send.
+- Two switches for old sites: **Show PHP errors** keeps errors only in the log when off, and **MariaDB strict mode** accepts inexact values when off.
 
 ### Changed
 

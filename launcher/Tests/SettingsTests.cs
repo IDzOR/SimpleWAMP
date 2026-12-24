@@ -23,7 +23,7 @@ namespace SimpleWamp.Tests
             Assert.True(defaults.CloseToTray);
             Assert.Equal("system", defaults.Theme);
             var persisted = File.ReadAllText(path).Replace("\r\n", "\n");
-            Assert.Equal("[servers]\napache_port=8080\nmariadb_port=3307\nphp=\nlegacy_sql=0\n\n[launcher]\n" +
+            Assert.Equal("[servers]\napache_port=8080\nmariadb_port=3307\nphp=\nphp_errors=1\nstrict_sql=1\n\n[launcher]\n" +
                 "root_directory={path}/root\nlanguage=en\nauto_start=1\nopen_browser=0\n" +
                 "start_minimized=0\nminimize_to_tray=0\nclose_to_tray=1\ntheme=system\n", persisted);
             Assert.Equal(8080, LauncherSettings.Load(pkg.Folder).ApachePort);

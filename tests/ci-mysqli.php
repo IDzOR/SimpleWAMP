@@ -9,6 +9,8 @@ $result = [
     'loaded_ini' => php_ini_loaded_file(),
     'extension_dir' => ini_get('extension_dir'),
     'error_log' => ini_get('error_log'),
+    'display_errors' => ini_get('display_errors'),
+    'sql_mode' => null,
     'mysqli_default_port' => ini_get('mysqli.default_port'),
     'mysqli_loaded' => extension_loaded('mysqli'),
     'db_version' => null,
@@ -25,8 +27,8 @@ try {
     }
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     $connection = mysqli_connect('127.0.0.1', 'root', 'simplew', '', $port);
-    $query = mysqli_query($connection, 'SELECT VERSION()');
-    $result['db_version'] = mysqli_fetch_row($query)[0];
+    $query = mysqli_query($connection, 'SELECT VERSION(), @@GLOBAL.sql_mode');
+    list($result['db_version'], $result['sql_mode']) = mysqli_fetch_row($query);
     mysqli_free_result($query);
     mysqli_close($connection);
 } catch (Exception $e) {

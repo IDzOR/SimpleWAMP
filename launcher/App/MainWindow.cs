@@ -205,10 +205,10 @@ namespace SimpleWamp.App
                 new NativeFolderPicker(message => log?.Write(message)), Preview ? (Func<ServerKind, int, PortProbeResult>)null : ProbeSettingsPort,
                 message => log?.Write(message), Preview);
             view.PhpActionRequested += HandlePhpAction;
-            view.LegacySqlRequested += value =>
+            view.SettingRequested += change =>
             {
                 var choice = settings.Clone();
-                choice.LegacySql = value;
+                change(choice);
                 RequestApplySettings(choice, null);
             };
             view.SettingsApplyRequested += RequestApplySettings;

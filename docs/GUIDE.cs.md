@@ -29,7 +29,8 @@ Stránka **Verze PHP** (šipka v levé liště) ukazuje všechny nabízené vět
 - **Použít** přepne všechny weby najednou a restartuje jen Apache. Pokud Apache s novou verzí nenaběhne, vrátí se předchozí.
 - **Smazat** odstraní složku verze. Weby a databáze zůstanou. Používanou verzi smazat nejde.
 - PHP 8.1 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů. S PHP 5.6 až 7.1 se poprvé stáhne i phpMyAdmin 4.9, protože novější tato PHP nepodporuje.
-- **Režim pro staré weby** vypne přísnou kontrolu dat v MariaDB (prázdný `sql_mode`). Pomůže webům, které ukládají třeba prázdný text do číselného pole. Restartuje jen MariaDB a platí pro všechny databáze.
+- **Zobrazovat chyby PHP** určuje, zda se chyby a varování vypisují do stránky. Vypněte ho, když starý web vypisuje varování; skryjí se i závažné chyby, takže rozbitý web může ukázat prázdnou stránku. Vše zůstává v logu PHP. Web si může výpis chyb zapnout sám. Restartuje jen Apache.
+- **Přísný režim MariaDB** odmítá nepřesná data. Vypněte ho (prázdný `sql_mode`), když starý web ukládá třeba prázdný text do číselného pole. Restartuje jen MariaDB a platí pro všechny databáze.
 
 Jedno `app/settings/php.ini` platí pro všechny verze. Rozšíření, která některá verze nemá, se u ní přeskočí.
 

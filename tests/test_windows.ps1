@@ -288,6 +288,10 @@ function Invoke-PhpPageScenario {
         if (![SimpleWampCiWindow]::Click([SimpleWampCiWindow]::FindButton($proc.Id, $Name))) { throw "Could not click $Name" }
     }
     function Count-Log([string] $Pattern) { @(Select-String -LiteralPath $log -Pattern $Pattern).Count }
+    function Get-Probe {
+        # The servers restart meanwhile, so a failed request only means "not yet".
+        try { (Invoke-WebRequest -Uri "http://127.0.0.1:$($ports[0])/probe-mysqli.php?port=$($ports[1])" -NoProxy -TimeoutSec 20).Content | ConvertFrom-Json } catch { }
+    }
     function Use-Php([string] $Branch) {
         Press $Branch
         $ready = Count-Log 'Apache: ready on'
@@ -314,6 +318,14 @@ function Invoke-PhpPageScenario {
         $proc = Start-Launcher $folder $exitId $WorkDirectory
         Wait-StackReady $folder $ports[0] $ports[1]
         Press 'PHP versions'
+        # Each switch must reach its server; the second round turns both back on.
+        foreach ($on in $false, $true) {
+            Press 'Show PHP errors'
+            Wait-Until "PHP errors shown: $on" { $reply = Get-Probe; $reply -and !$reply.error -and ($reply.display_errors -eq '1') -eq $on }
+            Press 'MariaDB strict mode'
+            Wait-Until "strict mode: $on" { $reply = Get-Probe; $reply -and !$reply.error -and [bool] $reply.sql_mode -eq $on }
+        }
+        Write-Host 'PASS PHP page: PHP errors and MariaDB strict mode'
         foreach ($branch in $branches) {
             Press $branch
             Press 'Download'
@@ -338,6 +350,15 @@ function Invoke-PhpPageScenario {
             Use-Php '8.3'
             if (Test-Path -LiteralPath (Join-Path $foreign 'php.ini')) { throw 'The php.net folder was changed' }
             Write-Host 'PASS PHP page: unmodified php.net archive in a folder with an accent'
+            # A PHP whose Apache module cannot be loaded must bring the previous version back.
+            Use-Php '8.4'
+            Copy-Item -LiteralPath (Join-Path $foreign 'php8ts.dll') -Destination (Join-Path $foreign 'php8apache2_4.dll') -Force
+            Press '8.3'
+            Press 'Use'
+            Wait-Until 'the previous PHP after a failed start' { (Count-Log 'PHP 8\.3 could not be started') -eq 1 } 120
+            $reply = Get-Probe
+            if (!$reply -or !$reply.version.StartsWith('8.4.') -or $reply.error) { throw "The previous PHP is not serving: $($reply | ConvertTo-Json -Compress)" }
+            Write-Host 'PASS PHP page: previous PHP restored after a failed start'
         }
         if (@(Get-ChildItem -LiteralPath (Join-Path $folder 'app/tmp') -Directory | Where-Object Name -match '^(download|delete)-').Count) { throw 'Temporary folders were left behind' }
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw 'The launcher did not exit gracefully' }

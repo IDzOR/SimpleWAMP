@@ -24,9 +24,9 @@ namespace SimpleWamp.Core
             bool rootChanged = !string.Equals(Configuration.ResolveRoot(folder, previous.RootDirectory),
                 Configuration.ResolveRoot(folder, choice.RootDirectory), StringComparison.OrdinalIgnoreCase);
             bool phpChanged = previous.PhpBranch != choice.PhpBranch;
-            bool sqlModeChanged = previous.LegacySql != choice.LegacySql;
-            // A running Apache reloads php.ini to pick up mysqli.default_port.
-            bool apacheNeedsRefresh = rootChanged || mariaDbPortChanged;
+            bool sqlModeChanged = previous.StrictSql != choice.StrictSql;
+            // A running Apache reloads php.ini to pick up mysqli.default_port and display_errors.
+            bool apacheNeedsRefresh = rootChanged || mariaDbPortChanged || previous.ShowPhpErrors != choice.ShowPhpErrors;
             // Another PHP means other libraries in the Apache process, which only a new process can load.
             bool apacheNeedsStop = apachePortChanged || phpChanged;
             bool reload = apacheHasProcesses && apacheNeedsRefresh && !apacheNeedsStop && apacheCanReload;

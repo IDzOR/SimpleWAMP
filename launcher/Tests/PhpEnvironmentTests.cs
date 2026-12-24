@@ -102,21 +102,21 @@ namespace SimpleWamp.Tests
         }
 
         [Theory]
-        [InlineData(false, "# sql_mode: MariaDB default\n")]
-        [InlineData(true, "sql_mode = \"\"\n")]
-        public void OldSitesModeOnlyChangesMariaDb(bool legacy, string expected)
+        [InlineData(true, "# sql_mode: MariaDB default\n")]
+        [InlineData(false, "sql_mode = \"\"\n")]
+        public void StrictModeIsWrittenForMariaDb(bool strict, string expected)
         {
             using var pkg = new TempPackage();
             Templates(pkg);
-            var settings = new LauncherSettings { LegacySql = legacy, PhpBranch = "5.6" };
+            var settings = new LauncherSettings { StrictSql = strict, PhpBranch = "5.6" };
             Configuration.Save(pkg.Folder, settings);
             Assert.Equal(expected, File.ReadAllText(pkg.PathFor("components/mysql/my.ini")));
             var loaded = LauncherSettings.Load(pkg.Folder);
-            Assert.Equal((legacy, "5.6"), (loaded.LegacySql, loaded.PhpBranch));
+            Assert.Equal((strict, true, "5.6"), (loaded.StrictSql, loaded.ShowPhpErrors, loaded.PhpBranch));
         }
 
         [Fact]
-        public void PhpChangeStopsApacheAndSqlModeRestartsOnlyMariaDb()
+        public void PhpChangeStopsApacheAndSwitchesRestartOnlyTheirServer()
         {
             var before = new LauncherSettings { PhpBranch = "8.4" };
             var php = before.Clone();
@@ -124,9 +124,22 @@ namespace SimpleWamp.Tests
             var plan = SettingsRestartPlan.ForSave("/pkg", before, php, true, true);
             Assert.Equal((true, false, false), (plan.StopApache, plan.ReloadApache, plan.RestartMariaDb));
             var sql = before.Clone();
-            sql.LegacySql = true;
+            sql.StrictSql = false;
             plan = SettingsRestartPlan.ForSave("/pkg", before, sql, true, true);
             Assert.Equal((false, false, true), (plan.StopApache, plan.ReloadApache, plan.RestartMariaDb));
+            var errors = before.Clone();
+            errors.ShowPhpErrors = false;
+            plan = SettingsRestartPlan.ForSave("/pkg", before, errors, true, true);
+            Assert.Equal((false, true, false), (plan.StopApache, plan.ReloadApache, plan.RestartMariaDb));
+        }
+
+        [Theory]
+        [InlineData(true, "On")]
+        [InlineData(false, "Off")]
+        public void PhpErrorsFollowTheSetting(bool show, string expected)
+        {
+            var settings = new LauncherSettings { ShowPhpErrors = show };
+            Assert.Equal("display_errors = " + expected, Configuration.Render("display_errors = {phperrors}", "/pkg", settings, 8080));
         }
     }
 }

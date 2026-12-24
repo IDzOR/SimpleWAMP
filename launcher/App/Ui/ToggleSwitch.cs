@@ -49,8 +49,8 @@ namespace SimpleWamp.App.Ui
             int trackW = DrawHelpers.Px(32, scale);
             int trackX = Width - trackW - DrawHelpers.Px(2, scale);
             int textAvail = Math.Max(0, trackX - DrawHelpers.Px(10, scale));
-            UiOverflowCheck.Check(overflows, elementName, Text, activeFont, textAvail, noPadding: false);
-            if (Note != null && noteFont != null) UiOverflowCheck.Check(overflows, elementName + ".Note", Note, noteFont, textAvail, noPadding: false);
+            UiOverflowCheck.Check(overflows, elementName, Text, activeFont, textAvail, noPadding: Note != null);
+            if (Note != null && noteFont != null) UiOverflowCheck.Check(overflows, elementName + ".Note", Note, noteFont, textAvail, noPadding: true);
         }
 
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
