@@ -10,7 +10,7 @@ namespace SimpleWamp.Core
 
     public sealed class PhpInstallation
     {
-        public PhpInstallation(string folder, string version, string module, PhpProblem problem, string detail)
+        public PhpInstallation(string folder, string version, string module, PhpProblem problem, string detail, int machine = 0)
         {
             Folder = folder;
             Version = version;
@@ -18,12 +18,15 @@ namespace SimpleWamp.Core
             Module = module;
             Problem = problem;
             Detail = detail;
+            Architecture = machine == PeFile.MachineX64 ? "x64" : machine == PeFile.MachineX86 ? "x86" : null;
         }
 
         public string Folder { get; }
         public string FolderName => Path.GetFileName(Folder);
         public string Version { get; }
         public string Branch { get; }
+        public string Architecture { get; } // Read from php.exe; null when it is neither x64 nor x86.
+        public string VersionLabel => Architecture == null ? Version : Version + " " + Architecture;
         public string Module { get; }
         public PhpProblem Problem { get; }
         public string Detail { get; } // The missing file, runtime or nested folder behind the problem.
@@ -57,7 +60,8 @@ namespace SimpleWamp.Core
                 }
                 var nested = Folders(folder).FirstOrDefault(child => File.Exists(Path.Combine(child, "php.exe")));
                 if (nested != null)
-                    found.Add(new PhpInstallation(folder, ReadVersion(nested, readBinaryVersion), null, PhpProblem.Nested, Path.GetFileName(nested)));
+                    found.Add(new PhpInstallation(folder, ReadVersion(nested, readBinaryVersion), null, PhpProblem.Nested, Path.GetFileName(nested),
+                        PeFile.Machine(Path.Combine(nested, "php.exe"))));
             }
             return found.OrderByDescending(php => php.Version, VersionOrder.Instance)
                 .ThenBy(php => php.FolderName, StringComparer.OrdinalIgnoreCase).ToList();
@@ -90,9 +94,9 @@ namespace SimpleWamp.Core
             var libraries = FileNames(folder, "*.dll");
             var module = libraries.FirstOrDefault(name => ApacheModule.IsMatch(name));
             var core = libraries.FirstOrDefault(name => ThreadSafeCore.IsMatch(name));
-            PhpInstallation Result(PhpProblem problem, string detail) => new PhpInstallation(folder, version, module, problem, detail);
-
             int machine = PeFile.Machine(Path.Combine(folder, "php.exe"));
+            PhpInstallation Result(PhpProblem problem, string detail) => new PhpInstallation(folder, version, module, problem, detail, machine);
+
             if (machine != 0 && machine != PeFile.MachineX64) return Result(PhpProblem.Not64Bit, null);
             if (core == null && libraries.Any(name => OtherCore.IsMatch(name))) return Result(PhpProblem.NotThreadSafe, null);
             if (machine == 0 || version == null || BranchOf(version) == null) return Result(PhpProblem.Incomplete, "php.exe");

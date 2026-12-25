@@ -16,7 +16,7 @@ changes. Versions before 1.0.0 are part of the development series.
 ### Changed
 
 - The packaged PHP is in `components/php-8.4`, next to the versions you download. One `php.ini` template serves all of them.
-- **Overview** shows the PHP version in use.
+- **Overview** shows the PHP version in use and its architecture (x64).
 - If Apache does not start with the selected PHP, the previous version is restored.
 
 ## [0.5.2]

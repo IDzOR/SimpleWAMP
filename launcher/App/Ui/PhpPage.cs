@@ -30,7 +30,7 @@ namespace SimpleWamp.App.Ui
         private bool synchronizing, blocked;
 
         internal PhpPageModel Model { get; } = new PhpPageModel();
-        internal string ActiveVersion => Model.ActiveBranch == null ? null : Model.Installation(Model.ActiveBranch)?.Version;
+        internal string ActiveVersion => Model.ActiveBranch == null ? null : Model.Installation(Model.ActiveBranch)?.VersionLabel;
 
         internal event Action<PhpAction, string> ActionRequested;
         internal event Action<Action<LauncherSettings>> SettingRequested;

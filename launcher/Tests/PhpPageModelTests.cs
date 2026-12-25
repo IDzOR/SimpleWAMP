@@ -49,6 +49,18 @@ namespace SimpleWamp.Tests
             Assert.Equal((true, "Bez bezpečnostních oprav"), (model.Detail(Text).Warning, model.Detail(Text).Note));
         }
 
+        [Theory]
+        [InlineData(0x8664, PhpProblem.None, "PHP 5.6.40 x64 · stažená")]
+        [InlineData(0x14c, PhpProblem.Not64Bit, "PHP 5.6.40 x86 ve složce old nejde použít")]
+        [InlineData(0, PhpProblem.None, "PHP 5.6.40 · stažená")]
+        public void ArchitectureFollowsTheVersion(int machine, PhpProblem problem, string title)
+        {
+            var model = Model("8.4", Php("a", "8.4.29"),
+                new PhpInstallation(Path.Combine("components", "old"), "5.6.40", "php5apache2_4.dll", problem, null, machine));
+            model.Select("5.6");
+            Assert.Equal(title, model.Detail(Text).Title);
+        }
+
         [Fact]
         public void DownloadReportsProgressErrorAndRetry()
         {

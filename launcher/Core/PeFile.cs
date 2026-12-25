@@ -9,6 +9,7 @@ namespace SimpleWamp.Core
     public static class PeFile
     {
         public const int MachineX64 = 0x8664;
+        public const int MachineX86 = 0x14c;
 
         public static int Machine(string path)
         {

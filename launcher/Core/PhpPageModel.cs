@@ -140,7 +140,7 @@ namespace SimpleWamp.Core
             }
             if (!php.Usable)
             {
-                detail.Title = text.Format("PhpUnusable", php.Version ?? branch, php.FolderName);
+                detail.Title = text.Format("PhpUnusable", php.Version == null ? branch : php.VersionLabel, php.FolderName);
                 detail.Note = Problem(php, text);
                 detail.Warning = true;
                 detail.Primary = PhpAction.AskDelete;
@@ -153,7 +153,7 @@ namespace SimpleWamp.Core
                 detail.Warning = true;
             }
             bool active = branch == ActiveBranch;
-            detail.Title = text.Format(active ? "PhpActive" : "PhpInstalled", php.Version);
+            detail.Title = text.Format(active ? "PhpActive" : "PhpInstalled", php.VersionLabel);
             detail.Primary = active ? PhpAction.Blocked : PhpAction.Use;
             detail.Secondary = active ? PhpAction.None : PhpAction.AskDelete;
             return detail;
