@@ -26,11 +26,19 @@ def in_branch(version, branch):
     return version.startswith(branch + '.')
 
 
+def needs_old_pma(branch):
+    return tuple(map(int, branch.split('.'))) < (7, 2)
+
+
+def is_old_pma(item):
+    return item['component'] == 'phpmyadmin' and build.OLD_PMA[0].startswith(item['branch'] + '.')
+
+
 def target_folder(item):
     """Old branches need SimpleWAMP 0.6, where versions live side by side; the others also replace the folder of 0.5.2."""
     if item['component'] == 'php' and item['branch'] in build.OLD_PHP:
         return f'php-{item["branch"]}'
-    if item['component'] == 'phpmyadmin' and build.OLD_PMA[0].startswith(item['branch'] + '.'):
+    if is_old_pma(item):
         return f'phpmyadmin-{item["branch"]}'
     return FOLDERS[item['component']]
 
@@ -43,7 +51,8 @@ def notes(entry, title, source_url):
             + (f'1. Stop both servers in SimpleWAMP.\n2. Delete the `{folder}` folder.\n'
                f'3. Extract the ZIP into the folder with `SimpleWAMP.exe` and start the servers.\n\n'
                if folder == f'components/{FOLDERS[entry["component"]]}' else
-               'No longer supported upstream and without security fixes; use it only to test old sites.\n\n'
+               ('For PHP 5.6 to 7.1, which newer phpMyAdmin does not support.\n\n' if entry['component'] == 'phpmyadmin' else
+                'No longer supported upstream and without security fixes; use it only to test old sites.\n\n') +
                'SimpleWAMP downloads it from its PHP page. To install it by hand, extract the ZIP into the folder '
                'with `SimpleWAMP.exe`.\n\n') +
             'Sites, databases and settings are kept.'
@@ -54,9 +63,11 @@ def notes(entry, title, source_url):
 
 
 def tested_sets(packages):
-    """The Windows test installs all packages of a build together, once for every PHP."""
-    others = {p['component']: f'{p["version"]}-{p["revision"]}' for p in packages if p['component'] != 'php'}
-    return [{'php': f'{p["version"]}-{p["revision"]}', **others} for p in packages if p['component'] == 'php']
+    """The Windows test runs every PHP with all other components and the phpMyAdmin series SimpleWAMP selects for it."""
+    def others(branch):
+        return {p['component']: f'{p["version"]}-{p["revision"]}' for p in packages if p['component'] != 'php'
+                and (p['component'] != 'phpmyadmin' or is_old_pma(p) == needs_old_pma(branch))}
+    return [{'php': f'{p["version"]}-{p["revision"]}', **others(p['branch'])} for p in packages if p['component'] == 'php']
 
 
 def build_all(config, published, out, cache):
@@ -89,8 +100,7 @@ def build_all(config, published, out, cache):
     packages = []
     for item in config['packages']:
         component, branch = item['component'], item['branch']
-        old_pma = component == 'phpmyadmin' and build.OLD_PMA[0].startswith(branch + '.')
-        source = (build.php_source(branch) if component == 'php' else build.pma_source(*build.OLD_PMA) if old_pma
+        source = (build.php_source(branch) if component == 'php' else build.pma_source(*build.OLD_PMA) if is_old_pma(item)
                   else src[SOURCE_KEYS[component]])
         version = source['version']
         if not in_branch(version, branch):
@@ -150,7 +160,7 @@ def main():
     else:
         config = {'download_url': 'https://unpublished.invalid',
                   'packages': [dict(component='php', branch=b, title='PHP', requires={}) for b in a.php]}
-        if any(tuple(map(int, b.split('.'))) < (7, 2) for b in a.php):
+        if any(map(needs_old_pma, a.php)):
             config['packages'].append(dict(component='phpmyadmin', branch='4.9', title='phpMyAdmin', requires={}))
     published = {}
     if a.index:

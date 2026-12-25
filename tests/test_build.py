@@ -218,10 +218,12 @@ class BuildTests(unittest.TestCase):
 
     def test_component_index_lists_every_tested_php_set(self):
         import build_components as bc
-        packages = [dict(component=c, version=v, revision=r)
-                    for c, v, r in (('php', '8.5.14', 1), ('php', '8.6.1', 2), ('apache', '2.4.72', 1))]
-        self.assertEqual(bc.tested_sets(packages), [{'php': '8.5.14-1', 'apache': '2.4.72-1'},
-                                                    {'php': '8.6.1-2', 'apache': '2.4.72-1'}])
+        packages = [dict(component=c, branch=b, version=v, revision=r)
+                    for c, b, v, r in (('php', '7.1', '7.1.33', 1), ('php', '7.2', '7.2.34', 1), ('php', '8.6', '8.6.1', 2),
+                                       ('apache', '2.4', '2.4.72', 1), ('phpmyadmin', '5.2', '5.2.3', 1), ('phpmyadmin', '4.9', '4.9.11', 1))]
+        self.assertEqual(bc.tested_sets(packages), [{'php': '7.1.33-1', 'apache': '2.4.72-1', 'phpmyadmin': '4.9.11-1'},
+                                                    {'php': '7.2.34-1', 'apache': '2.4.72-1', 'phpmyadmin': '5.2.3-1'},
+                                                    {'php': '8.6.1-2', 'apache': '2.4.72-1', 'phpmyadmin': '5.2.3-1'}])
         self.assertTrue(bc.in_branch('8.4.29', '8.4'))
         self.assertFalse(bc.in_branch('8.40.1', '8.4'))
 

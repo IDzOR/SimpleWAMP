@@ -232,6 +232,8 @@ function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
         if ($name) { $form[$name] = [Net.WebUtility]::HtmlDecode([regex]::Match($field.Value, 'value="([^"]*)"').Groups[1].Value) }
     }
     if (!$form.token) { throw 'phpMyAdmin did not show its login form' }
+    # Series 4.9 asks the server for Czech messages, so an English login would hide a missing language.
+    if ($page.Content -notmatch 'lang="cs"') { throw 'phpMyAdmin is not in Czech by default' }
     $form.pma_username = 'root'
     $form.pma_password = 'simplew'
     $form.server = '1'
