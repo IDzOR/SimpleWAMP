@@ -225,15 +225,17 @@ function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
     $secret = [IO.File]::ReadAllText((Join-Path $Folder 'app/settings/phpmyadmin.secret'))
     if ($secret -cnotmatch '\A[0-9a-f]{32}\z') { throw 'The launcher did not create the phpMyAdmin cookie key' }
     $base = "http://127.0.0.1:$Port/phpmyadmin/"
-    $page = Invoke-WebRequest -Uri "${base}index.php" -SessionVariable session -NoProxy -TimeoutSec 60
+    # Series 4.9 asks the server for messages in the page language, so an English login would hide a missing one.
+    # PowerShell names en-US in its User-Agent and phpMyAdmin prefers that to its default language.
+    $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+    $session.Headers['Accept-Language'] = 'cs'
+    $page = Invoke-WebRequest -Uri "${base}index.php" -WebSession $session -NoProxy -TimeoutSec 60
     $form = @{}
     foreach ($field in [regex]::Matches($page.Content, '<input[^>]*type="hidden"[^>]*>')) {
         $name = [regex]::Match($field.Value, 'name="([^"]+)"').Groups[1].Value
         if ($name) { $form[$name] = [Net.WebUtility]::HtmlDecode([regex]::Match($field.Value, 'value="([^"]*)"').Groups[1].Value) }
     }
     if (!$form.token) { throw 'phpMyAdmin did not show its login form' }
-    # Series 4.9 asks the server for Czech messages, so an English login would hide a missing language.
-    if ($page.Content -notmatch 'lang="cs"') { throw 'phpMyAdmin is not in Czech by default' }
     $form.pma_username = 'root'
     $form.pma_password = 'simplew'
     $form.server = '1'
@@ -246,6 +248,7 @@ function Assert-PhpMyAdminLogin([string] $Folder, [int] $Port) {
     # The first page can look logged in although the login cookies were never set.
     $page = Invoke-WebRequest -Uri "$base$(if ($old) { 'server_databases.php' } else { 'index.php?route=/server/databases' })" -WebSession $session -NoProxy -TimeoutSec 60
     if ($page.Content -match 'name="pma_username"' -or $page.Content -notmatch 'logout') { throw 'phpMyAdmin did not stay logged in as root' }
+    if ($page.Content -notmatch '<html lang=["'']cs["'']') { throw 'phpMyAdmin was not tested in Czech' }
 }
 
 function Invoke-ComponentScenarios {
