@@ -40,6 +40,7 @@ namespace SimpleWamp.App
 
         internal Page CurrentPage { get; private set; } = Page.General;
         internal bool IsNoticeVisible => noticeBar.Visible;
+        internal string NoticeMessage => noticeBar.Message;
         internal int RequiredLogicalHeight => UiLayout.ComputeRequiredClientLogicalHeight(IsNoticeVisible);
         internal Control LogsAnchor => overviewPage.LogsButton;
         internal event Action<LauncherSettings, string> SettingsApplyRequested;

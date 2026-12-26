@@ -51,6 +51,7 @@ namespace SimpleWamp.App
         private bool closing, forceExit, canClose, resourcesDisposed;
         private TrayState? lastTrayState;
         private string lastTrayTooltip;
+        private string errorNotice;
         internal int ExitCode { get; private set; }
 
         internal MainWindow(string folder, LauncherSettings settings, Localizer text, LauncherLog log,
@@ -1046,6 +1047,8 @@ namespace SimpleWamp.App
         private async void BeginOperation(Func<Task> action)
         {
             if (closing || !pending.IsCompleted) return;
+            if (errorNotice != null && view.NoticeMessage == errorNotice) view.HideNotice();
+            errorNotice = null;
             pending = RunSafely(action);
             RefreshStatus();
             await pending;
@@ -1175,14 +1178,14 @@ namespace SimpleWamp.App
 
         private string Describe(Exception e) => ComponentFailure.Describe(e, folder, settings, text);
 
+        // Never modal: a dialog would keep the operation pending, and with the window in the tray nobody may see it.
         private void Report(string message)
         {
             log.Write("Error: " + message);
-            if (!closing)
-            {
-                if (Visible) MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                else MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            if (closing) return;
+            errorNotice = message.Replace(Environment.NewLine, "  •  ");
+            view.ShowNotice(errorNotice);
+            if (!Visible) tray?.ShowBalloonTip(6000, Text, errorNotice.Substring(0, Math.Min(errorNotice.Length, 250)), ToolTipIcon.Error);
         }
 
         protected override void Dispose(bool disposing)

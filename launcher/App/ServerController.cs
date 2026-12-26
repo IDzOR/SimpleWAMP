@@ -217,6 +217,8 @@ namespace SimpleWamp.App
             finally { phase = ServerPhase.None; }
         }
 
+        // True when the server ended safely. MariaDB must confirm a clean shutdown because of its data. Apache has nothing
+        // to save, and a worker holding an idle browser connection would keep it running for up to a minute.
         internal async Task<bool> StopAsync()
         {
             wasRunning = false;
@@ -231,7 +233,8 @@ namespace SimpleWamp.App
             try
             {
                 var wait = Stopwatch.StartNew();
-                var timeout = TimeSpan.FromSeconds(kind == ServerKind.Apache ? 15 : 30);
+                bool apache = kind == ServerKind.Apache;
+                var timeout = TimeSpan.FromSeconds(apache ? 4 : 30);
                 bool signaled = false, eventError = false;
                 while (wait.Elapsed < timeout)
                 {
@@ -239,7 +242,7 @@ namespace SimpleWamp.App
                     {
                         bool clean = signaled && process != null && process.Wait(1000) && process.ExitCode == 0;
                         log.Write($"{Name}: {(clean ? "stopped gracefully" : "exited without a confirmed graceful stop")}");
-                        return clean;
+                        return clean || apache;
                     }
                     if (!signaled && !eventError && ParentAlive)
                     {
@@ -259,22 +262,31 @@ namespace SimpleWamp.App
                 }
                 if (!job.IsEmpty)
                 {
-                    log.Write($"{Name}: graceful stop timed out after {timeout.TotalSeconds:0} seconds; killing owned job");
+                    log.Write(apache ? "Apache: closing connections that are still open"
+                        : $"{Name}: graceful stop timed out after {timeout.TotalSeconds:0} seconds; killing owned job");
                     job.Terminate();
                     var reap = Stopwatch.StartNew();
                     while (!job.IsEmpty && reap.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(100);
                     if (!job.IsEmpty) throw new InvalidOperationException($"{Name}: job did not become empty after termination.");
-                    return false;
+                    if (apache) RemovePidFile();
+                    return apache;
                 }
                 bool stopped = signaled && process != null && process.Wait(1000) && process.ExitCode == 0;
                 log.Write($"{Name}: {(stopped ? "stopped gracefully" : "exited without a confirmed graceful stop")}");
-                return stopped;
+                return stopped || apache;
             }
             finally
             {
                 phase = ServerPhase.None;
                 if (job.IsEmpty) ReleaseProcess();
             }
+        }
+
+        // Otherwise the next start would log an unclean shutdown.
+        private void RemovePidFile()
+        {
+            try { File.Delete(Path.Combine(new PackageLayout(folder).TmpDir, "httpd.pid")); }
+            catch (Exception e) when (Configuration.IsIoError(e)) { log.Write("Apache: cannot delete the PID file: " + e.Message); }
         }
 
         internal async Task RestartApacheAsync(CancellationToken cancel)

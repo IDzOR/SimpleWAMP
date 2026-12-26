@@ -338,7 +338,19 @@ function Invoke-PhpPageScenario {
             Use-Php $branch
         }
         $source = @(Get-ChildItem -Path (Join-Path $PSScriptRoot '../.cache/php-8.3.*-x64.zip'))[-1]
-        Use-Php '8.4'
+        # Browsers keep silent connections open; Apache alone would wait for them for up to a minute.
+        $idle = @(1..3 | ForEach-Object { [Net.Sockets.TcpClient]::new('127.0.0.1', $ports[0]) })
+        try {
+            Start-Sleep -Seconds 1
+            $forced = Count-Log 'Apache: closing connections that are still open'
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            Use-Php '8.4'
+            if ((Count-Log 'Apache: closing connections that are still open') -ne $forced + 1) { throw 'The silent connections did not hold Apache, so this test proves nothing' }
+            if ((Count-Log 'Settings apply failed') -or (Select-String -LiteralPath (Join-Path $folder 'app/logs/error.log') -SimpleMatch 'AH00098' -Quiet)) {
+                throw 'Switching PHP with open connections was reported as a failure'
+            }
+            Write-Host "PASS PHP page: switched with open browser connections in $([int] $watch.Elapsed.TotalSeconds) s including the page checks"
+        } finally { $idle | ForEach-Object { $_.Dispose() } }
         foreach ($branch in $branches) {
             Press $branch
             Press 'Delete'
@@ -365,6 +377,22 @@ function Invoke-PhpPageScenario {
             if (!$reply -or !$reply.version.StartsWith('8.4.') -or $reply.error) { throw "The previous PHP is not serving: $($reply | ConvertTo-Json -Compress)" }
             Write-Host 'PASS PHP page: previous PHP restored after a failed start'
         }
+        # A reported error must not block the launcher while nobody confirms it.
+        Press 'Overview'
+        foreach ($i in 1, 2) { Press 'Stop' }
+        Wait-Until 'both servers to stop' { !(Get-Process httpd, mariadbd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$folder*" }) }
+        $exe = Join-Path $folder 'components/apache2/bin/httpd.exe'
+        Move-Item -LiteralPath $exe -Destination "$exe.away"
+        $errors = Count-Log ' Error: '
+        foreach ($i in 1, 2) { if ((Count-Log ' Error: ') -eq $errors) { Press 'Start'; Start-Sleep -Seconds 2 } }
+        Wait-Until 'the reported error' { (Count-Log ' Error: ') -eq $errors + 1 }
+        Move-Item -LiteralPath "$exe.away" -Destination $exe
+        for ($try = 1; !($reply = Get-Probe) -or !$reply.db_version; $try++) {
+            if ($try -gt 12) { throw 'The servers did not start after the reported error' }
+            if ([SimpleWampCiWindow]::FindButton($proc.Id, 'Start') -ne [IntPtr]::Zero) { Press 'Start' }
+            Start-Sleep -Seconds 3
+        }
+        Write-Host 'PASS PHP page: the launcher keeps working after a reported error'
         if (@(Get-ChildItem -LiteralPath (Join-Path $folder 'app/tmp') -Directory | Where-Object Name -match '^(download|delete)-').Count) { throw 'Temporary folders were left behind' }
         if (!$signal.Set() -or !$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0) { throw 'The launcher did not exit gracefully' }
         Assert-NoStackProcesses $folder
