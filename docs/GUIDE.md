@@ -26,7 +26,7 @@ Drag the window with the left mouse button from any non-interactive area, includ
 The **PHP versions** page (the arrow in the left rail) shows all offered branches. A filled tile is in use, a tile with a check mark is downloaded and a dashed one can be downloaded. Clicking a tile only selects it; the actions are on the buttons below.
 
 - **Download** is the only place where SimpleWAMP connects to the internet. It reads the package list from GitHub, downloads the selected branch, verifies its SHA-256 and stores it in its own folder, for example `components/php-8.6`. The version is not used until you click **Use**.
-- **Use** switches all sites at once and restarts only Apache. If Apache does not start with the new version, the previous one is restored.
+- **Use** switches all sites at once and restarts only Apache; requests still running are ended after a few seconds. If Apache does not start with the new version, the previous one is restored.
 - **Delete** removes the folder of that version. Sites and databases are kept. The version in use cannot be deleted.
 - PHP 8.1 and older no longer receive security fixes. Use them only to test old sites. The first of PHP 5.6 to 7.1 also downloads phpMyAdmin 4.9, because the current one does not support them.
 - **Show PHP errors** decides whether errors and warnings are printed into the page. Turn it off when an old site prints warnings; it also hides serious errors, so a broken site may show an empty page. Everything stays in the PHP log. A site can turn the output on by itself. It restarts only Apache.
@@ -56,7 +56,7 @@ Versions shown in **About** are read directly from the actual files (`httpd.exe`
 - **Branch compatibility:** supported branches are Apache **2.4.x** (x64), PHP **5.6 to 8.6 Thread Safe (TS) x64**, MariaDB **11.4.x** (x64), and phpMyAdmin **5.2.x** (**4.9.x** for PHP 5.6 to 7.1). Other branches may require updating templates in `app/settings/`.
 - **Missing system tables:** if `data/mysql/mysql/` is missing, the launcher and Apache can still run, but MariaDB cannot. Exit SimpleWAMP and restore `data/mysql/` from a backup. If you have no databases to recover, extract a fresh package into a separate folder. The launcher does not initialize an empty database.
 - **MariaDB cannot be downgraded:** the `data/mysql/` format is forward-only. Back up `data/mysql/` or create a SQL dump (`mariadb-dump`) before upgrading MariaDB.
-- **VC++ runtime pairing:** newer Apache and PHP builds (e.g. VS17/VS18) may require matching or newer Visual C++ runtime DLLs. If a DLL load fails, update `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` in all three directories: `components\apache2\bin\`, `components\php\`, and `components\mysql\bin\`.
+- **VC++ runtime pairing:** newer Apache and PHP builds (e.g. VS17/VS18) may require matching or newer Visual C++ runtime DLLs. If a DLL load fails, update `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` in all three directories: `components\apache2\bin\`, the PHP folder (for example `components\php-8.4\`), and `components\mysql\bin\`.
 - **Troubleshooting:** check `app/logs/simplewamp.log`, `app/logs/apache-console.log`, `app/logs/mariadb-console.log`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log`, and `data/mysql/mysql_error.log`, or run `SimpleWAMP.exe --selftest`.
 
 ### System tray

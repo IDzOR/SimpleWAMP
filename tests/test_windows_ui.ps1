@@ -575,6 +575,8 @@ function Get-UiLabel([string] $Lang, [string] $Key) {
         'Overview'    { if ($cs) { 'P' + [char]0x0159 + 'ehled' } else { 'Overview' } }
         'Settings'    { if ($cs) { 'Nastaven' + [char]0x00ED } else { 'Settings' } }
         'About'       { if ($cs) { 'O programu' } else { 'About' } }
+        'PhpVersions' { if ($cs) { 'Verze PHP' } else { 'PHP versions' } }
+        'ShowPhpErrors' { if ($cs) { 'Zobrazovat chyby PHP' } else { 'Show PHP errors' } }
         'StartMinimized' { if ($cs) { 'Spou' + [char]0x0161 + 't' + [char]0x011B + 't v syst' + [char]0x00E9 + 'mov' + [char]0x00E9 + ' li' + [char]0x0161 + 't' + [char]0x011B } else { 'Start in the system tray' } }
         'MinimizeToTray' { if ($cs) { 'Minimalizovat do syst' + [char]0x00E9 + 'mov' + [char]0x00E9 + ' li' + [char]0x0161 + 'ty' } else { 'Minimize to the system tray' } }
         'CloseToTray' { if ($cs) { 'Zav' + [char]0x00ED + 'rat do syst' + [char]0x00E9 + 'mov' + [char]0x00E9 + ' li' + [char]0x0161 + 'ty' } else { 'Close to the system tray' } }
@@ -1560,6 +1562,7 @@ function Get-ExpectedRealWindowPngs {
                 "settings-$tag.png"
                 if ($dpi -in $aboutDpis) {
                     "about-$tag.png"
+                    "php-$tag.png"
                     "dropdown-$tag.png"
                 }
                 if ($dpi -in $langDropdownDpis) {
@@ -1598,7 +1601,7 @@ function Assert-RealWindowPngInventory([string] $Directory) {
     if ($missing.Count -or $unexpected.Count -or $actual.Count -ne $wanted.Count) {
         throw "Expected $($wanted.Count) real-window PNGs, got $($actual.Count). Missing: [$($missing -join ', ')]. Unexpected: [$($unexpected -join ', ')]."
     }
-    $breakdown = foreach ($group in 'first-start','overview-restart','Settings','About','dropdown','after-apply','state') {
+    $breakdown = foreach ($group in 'first-start','overview-restart','Settings','About','php','dropdown','after-apply','state') {
         $count = @($wanted | Where-Object { $_ -like "$group-*" }).Count
         $label = if ($group -eq 'state') { 'states' } else { $group }
         "$count $label"
@@ -1746,6 +1749,10 @@ try {
                         }
                         $aboutFile = Join-Path $OutputDirectory "about-$tag.png"
                         Save-WindowPng $hwnd $aboutFile -TestDpi $dpi -IsDark $isDark -CheckAboutLogo
+                        $phpSwitch = Get-UiLabel $lang 'ShowPhpErrors'
+                        Invoke-Button $hwnd (Get-UiLabel $lang 'PhpVersions')
+                        Wait-Until "PHP page [$tag]" { [RealLauncherWindow]::FindVisibleButton($hwnd, $phpSwitch, $true) -ne [IntPtr]::Zero }
+                        Save-WindowPng $hwnd (Join-Path $OutputDirectory "php-$tag.png") -TestDpi $dpi -IsDark $isDark
                     }
 
                     $overflows = @(Select-String -LiteralPath $matrixLog -SimpleMatch 'Text overflow:' | ForEach-Object { $_.Line })

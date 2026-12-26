@@ -26,7 +26,7 @@ Okno lze táhnout levým tlačítkem myši za libovolnou neinteraktivní plochu,
 Stránka **Verze PHP** (šipka v levé liště) ukazuje všechny nabízené větve. Plná dlaždice se právě používá, dlaždice s fajfkou je stažená a čárkovanou lze stáhnout. Kliknutí verzi jen vybere; akce jsou na tlačítkách pod dlaždicemi.
 
 - **Stáhnout** je jediné místo, kde se SimpleWAMP připojuje k internetu. Načte seznam balíčků z GitHubu, stáhne vybranou větev, ověří SHA-256 a uloží ji do vlastní složky, například `components/php-8.6`. Používat se začne až tlačítkem **Použít**.
-- **Použít** přepne všechny weby najednou a restartuje jen Apache. Pokud Apache s novou verzí nenaběhne, vrátí se předchozí.
+- **Použít** přepne všechny weby najednou a restartuje jen Apache; právě běžící požadavky se nejpozději po několika sekundách ukončí. Pokud Apache s novou verzí nenaběhne, vrátí se předchozí.
 - **Smazat** odstraní složku verze. Weby a databáze zůstanou. Používanou verzi smazat nejde.
 - PHP 8.1 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů. S PHP 5.6 až 7.1 se poprvé stáhne i phpMyAdmin 4.9, protože novější tato PHP nepodporuje.
 - **Zobrazovat chyby PHP** určuje, zda se chyby a varování vypisují do stránky. Vypněte ho, když starý web vypisuje varování; skryjí se i závažné chyby, takže rozbitý web může ukázat prázdnou stránku. Vše zůstává v logu PHP. Web si může výpis chyb zapnout sám. Restartuje jen Apache.
@@ -56,7 +56,7 @@ Verze v části **O programu** se čtou přímo ze skutečných souborů (`httpd
 - **Kompatibilita větví:** podporované větve jsou Apache **2.4.x** (x64), PHP **5.6 až 8.6 Thread Safe (TS) x64**, MariaDB **11.4.x** (x64) a phpMyAdmin **5.2.x** (pro PHP 5.6 až 7.1 **4.9.x**). Jiná větev může vyžadovat úpravu šablon v `app/settings/`.
 - **Chybějící systémové tabulky:** pokud chybí `data/mysql/mysql/`, aplikace i Apache dál fungují, ale neběží MariaDB. Ukončete SimpleWAMP a obnovte `data/mysql/` ze zálohy. Pokud žádné databáze nepotřebujete obnovit, rozbalte nový balík do jiné složky. Spouštěč prázdnou databázi nevytváří.
 - **MariaDB nelze downgradovat:** formát datového adresáře `data/mysql/` je dopředný. Před každou aktualizací MariaDB si zazálohujte `data/mysql/` nebo udělejte SQL dump (`mariadb-dump`).
-- **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17/VS18) můžou vyžadovat přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy. Při chybě načtení DLL aktualizujte i knihovny Microsoft Visual C++ (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) ve třech složkách: `components\apache2\bin\`, `components\php\` a `components\mysql\bin\`.
+- **Párování VC++ runtime:** novější buildy Apache a PHP (např. VS17/VS18) můžou vyžadovat přibalený Microsoft Visual C++ runtime stejné nebo novější verze, než se kterou byly přeloženy. Při chybě načtení DLL aktualizujte i knihovny Microsoft Visual C++ (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) ve třech složkách: `components\apache2\bin\`, složka PHP (například `components\php-8.4\`) a `components\mysql\bin\`.
 - **Když něco selže:** zkontrolujte `app/logs/simplewamp.log`, `app/logs/apache-console.log`, `app/logs/mariadb-console.log`, `app/logs/error.log`, `app/logs/access.log`, `app/logs/php_error.log` a `data/mysql/mysql_error.log`, případně spusťte `SimpleWAMP.exe --selftest`.
 
 ### Oznamovací oblast (tray)
