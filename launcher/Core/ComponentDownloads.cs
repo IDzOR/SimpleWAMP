@@ -206,9 +206,11 @@ namespace SimpleWamp.Core
         }
 
         public string Branch { get; }
-        public string SupportedUntil { get; } // yyyy-MM-dd, null when support ended before this release
+        public string SupportedUntil { get; } // yyyy-MM-dd, the last day with security fixes; null when it was over before this release
         public double Megabytes { get; }
-        public bool Supported => SupportedUntil != null;
+        // Compared with the calendar, so a branch moves among the unsupported ones without a new release.
+        public bool SupportedOn(DateTime day) => SupportedUntil != null &&
+            day.Date <= DateTime.ParseExact(SupportedUntil, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
         public static IReadOnlyList<PhpOffer> All { get; } = new[]
         {

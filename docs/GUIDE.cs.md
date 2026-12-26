@@ -28,7 +28,7 @@ Stránka **Verze PHP** (šipka v levé liště) ukazuje všechny nabízené vět
 - **Stáhnout** je jediné místo, kde se SimpleWAMP připojuje k internetu. Načte seznam balíčků z GitHubu, stáhne vybranou větev, ověří SHA-256 a uloží ji do vlastní složky, například `components/php-8.6`. Používat se začne až tlačítkem **Použít**.
 - **Použít** přepne všechny weby najednou a restartuje jen Apache; právě běžící požadavky se nejpozději po několika sekundách ukončí. Pokud Apache s novou verzí nenaběhne, vrátí se předchozí.
 - **Smazat** odstraní složku verze. Weby a databáze zůstanou. Používanou verzi smazat nejde.
-- PHP 8.1 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů. S PHP 5.6 až 7.1 se poprvé stáhne i phpMyAdmin 4.9, protože novější tato PHP nepodporuje.
+- PHP 8.2 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů. Verze, které skončí podpora, se na stránce sama přesune mezi nepodporované. S PHP 5.6 až 7.1 se poprvé stáhne i phpMyAdmin 4.9, protože novější tato PHP nepodporuje.
 - **Zobrazovat chyby PHP** určuje, zda se chyby a varování vypisují do stránky. Vypněte ho, když starý web vypisuje varování; skryjí se i závažné chyby, takže rozbitý web může ukázat prázdnou stránku. Vše zůstává v logu PHP. Web si může výpis chyb zapnout sám. Restartuje jen Apache.
 - **Přísný režim MariaDB** odmítá nepřesná data. Vypněte ho (prázdný `sql_mode`), když starý web ukládá třeba prázdný text do číselného pole. Restartuje jen MariaDB a platí pro všechny databáze.
 

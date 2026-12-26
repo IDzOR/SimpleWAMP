@@ -15,7 +15,7 @@ namespace SimpleWamp.Tests
 
         private static PhpPageModel Model(string active, params PhpInstallation[] installed)
         {
-            var model = new PhpPageModel();
+            var model = new PhpPageModel(() => new DateTime(2026, 12, 31));
             model.Update(installed, active, false);
             return model;
         }
@@ -29,6 +29,21 @@ namespace SimpleWamp.Tests
             Assert.Equal((PhpTileState.Active, PhpTileState.Installed, PhpTileState.Installed, PhpTileState.Unusable, PhpTileState.Available),
                 (tiles["8.4"], tiles["7.4"], tiles["5.5"], tiles["8.1"], tiles["8.6"]));
             Assert.Equal(5, model.Tiles().Count(tile => tile.Supported));
+        }
+
+        [Theory]
+        [InlineData("2026-12-31", 5, false, "8.2")]
+        [InlineData("2027-01-01", 4, true, "8.3")]
+        [InlineData("2028-01-01", 3, true, "8.4")]
+        public void BranchMovesAmongUnsupportedAfterItsLastDay(string day, int supported, bool warning, string oldest)
+        {
+            var model = new PhpPageModel(() => DateTime.Parse(day, System.Globalization.CultureInfo.InvariantCulture));
+            model.Update(new[] { Php("a", "8.4.29") }, "8.4", false);
+            var tiles = model.Tiles();
+            Assert.Equal((supported, oldest), (tiles.Count(tile => tile.Supported), tiles.Last(tile => tile.Supported).Branch));
+            Assert.True(tiles.Take(supported).All(tile => tile.Supported)); // The page draws the groups in this order.
+            model.Select("8.2");
+            Assert.Equal((warning, warning), (model.Detail(Text).Warning, model.Detail(Text).Note == "Bez bezpečnostních oprav"));
         }
 
         [Fact]

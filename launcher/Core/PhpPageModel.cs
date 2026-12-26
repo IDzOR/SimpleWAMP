@@ -41,6 +41,9 @@ namespace SimpleWamp.Core
         private string selected;
         private string downloadError;
         private bool asking;
+        private readonly Func<DateTime> today;
+
+        public PhpPageModel(Func<DateTime> today = null) => this.today = today ?? (() => DateTime.Today);
 
         public string ActiveBranch { get; private set; }
         public bool HasOldPhpMyAdmin { get; private set; }
@@ -92,7 +95,7 @@ namespace SimpleWamp.Core
         public IReadOnlyList<PhpTile> Tiles()
         {
             var branches = PhpOffer.All.Select(offer => offer.Branch).ToList();
-            var result = PhpOffer.All.Select(offer => new PhpTile(offer.Branch, State(offer.Branch), offer.Supported)).ToList();
+            var result = PhpOffer.All.Select(offer => new PhpTile(offer.Branch, State(offer.Branch), offer.SupportedOn(today()))).ToList();
             // A PHP outside the offer still gets its own tile while there is room for one.
             result.AddRange(installed.Where(php => php.Branch != null && !branches.Contains(php.Branch)).Select(php => php.Branch).Distinct()
                 .Take(MaxOldTiles - result.Count(tile => !tile.Supported)).Select(branch => new PhpTile(branch, State(branch), false)));
@@ -129,7 +132,7 @@ namespace SimpleWamp.Core
                     Primary = PhpAction.Delete, Secondary = PhpAction.Keep
                 };
 
-            var detail = new PhpDetail { Warning = offer?.Supported != true, Note = Life(offer, text) };
+            var detail = new PhpDetail { Warning = offer?.SupportedOn(today()) != true, Note = Life(offer, text) };
             if (php == null)
             {
                 bool admin = PhpMyAdminInstallations.NeedsOldSeries(branch) && !HasOldPhpMyAdmin;
@@ -159,12 +162,12 @@ namespace SimpleWamp.Core
             return detail;
         }
 
-        private static string Life(PhpOffer offer, Localizer text)
+        private string Life(PhpOffer offer, Localizer text)
         {
             if (offer == null) return text.Get("PhpUntested");
-            if (!offer.Supported) return text.Get("PhpNoSupport");
+            if (!offer.SupportedOn(today())) return text.Get("PhpNoSupport");
             var until = DateTime.ParseExact(offer.SupportedUntil, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-            return until < DateTime.Today ? text.Get("PhpNoSupport") : text.Format("PhpSupportedUntil", until.Month, until.Year);
+            return text.Format("PhpSupportedUntil", until.Month, until.Year);
         }
 
         public static string Problem(PhpInstallation php, Localizer text)

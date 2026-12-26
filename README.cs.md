@@ -70,7 +70,7 @@ SimpleWAMP spojuje moderní 64bitový balík **Apache + PHP + MariaDB + phpMyAdm
 
 Každá verze má vlastní složku v `components\` a na téže stránce ji můžete smazat. Fungují i původní archivy **x64 Thread Safe** z [windows.php.net](https://windows.php.net/download/): stačí je rozbalit do libovolně pojmenované složky v `components\`.
 
-> PHP 8.1 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů na vlastním počítači.
+> PHP 8.2 a starší už nedostává bezpečnostní opravy. Používejte ho jen k testování starých webů na vlastním počítači.
 
 ## Výměna ostatních komponent
 

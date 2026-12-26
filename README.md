@@ -70,7 +70,7 @@ SimpleWAMP bundles a modern 64-bit **Apache + PHP + MariaDB + phpMyAdmin** stack
 
 Every version has its own folder in `components\` and can be deleted on the same page. Original **x64 Thread Safe** archives from [windows.php.net](https://windows.php.net/download/) work too: extract them into a folder with any name in `components\`.
 
-> PHP 8.1 and older no longer receive security fixes. Use them only to test old sites on your own computer.
+> PHP 8.2 and older no longer receive security fixes. Use them only to test old sites on your own computer.
 
 ## Changing other components
 

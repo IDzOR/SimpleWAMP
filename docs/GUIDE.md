@@ -28,7 +28,7 @@ The **PHP versions** page (the arrow in the left rail) shows all offered branche
 - **Download** is the only place where SimpleWAMP connects to the internet. It reads the package list from GitHub, downloads the selected branch, verifies its SHA-256 and stores it in its own folder, for example `components/php-8.6`. The version is not used until you click **Use**.
 - **Use** switches all sites at once and restarts only Apache; requests still running are ended after a few seconds. If Apache does not start with the new version, the previous one is restored.
 - **Delete** removes the folder of that version. Sites and databases are kept. The version in use cannot be deleted.
-- PHP 8.1 and older no longer receive security fixes. Use them only to test old sites. The first of PHP 5.6 to 7.1 also downloads phpMyAdmin 4.9, because the current one does not support them.
+- PHP 8.2 and older no longer receive security fixes. Use them only to test old sites. A version whose support ends moves among the unsupported ones by itself. The first of PHP 5.6 to 7.1 also downloads phpMyAdmin 4.9, because the current one does not support them.
 - **Show PHP errors** decides whether errors and warnings are printed into the page. Turn it off when an old site prints warnings; it also hides serious errors, so a broken site may show an empty page. Everything stays in the PHP log. A site can turn the output on by itself. It restarts only Apache.
 - **MariaDB strict mode** rejects inexact data. Turn it off (an empty `sql_mode`) when an old site stores, for example, an empty text in a number column. It restarts only MariaDB and applies to all databases.
 
